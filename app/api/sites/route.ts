@@ -5,6 +5,12 @@ import {
   validateSiteSubdomain,
 } from '@/lib/domainRules';
 import { readWorkspaceStore, writeWorkspaceStore } from '@/lib/serverStore';
+import {
+  DEFAULT_BLOG_SETTINGS,
+  DEFAULT_BUILDER_SETTINGS,
+  DEFAULT_BUSINESS_SETTINGS,
+  findTemplateForService,
+} from '@/lib/templates';
 import type {
   BuilderAccountMode,
   ServiceType,
@@ -143,6 +149,7 @@ export async function POST(req: NextRequest) {
       accountMode?: unknown;
       slug?: unknown;
       rootDomain?: unknown;
+      templateId?: unknown;
       seoDescription?: unknown;
       ownerEmail?: unknown;
     };
@@ -205,6 +212,11 @@ export async function POST(req: NextRequest) {
         ? body.ownerEmail.trim().slice(0, 120)
         : 'nabhan@vz.gay';
 
+    // Strictly resolve starter template ONLY within effectiveService (rejects cross-service template IDs)
+    const requestedTemplateId =
+      typeof body.templateId === 'string' ? body.templateId.trim().slice(0, 64) : undefined;
+    const starterTemplate = findTemplateForService(effectiveService, requestedTemplateId);
+
     const newSite: SiteProject = {
       id: siteId,
       name,
@@ -217,13 +229,36 @@ export async function POST(req: NextRequest) {
       ownerEmail,
       seoTitle: `${name} · ${validation.hostname}`,
       seoDescription: seoDesc,
-      theme: {
-        accentHex: effectiveService === 'business' ? '#0F766E' : '#2563EB',
-        surfaceMode: 'light',
-        fontStyle: effectiveService === 'blog' ? 'editorial' : 'modern',
-        borderRadius: 'medium',
-      },
-      blocks: createDefaultBlocks(name, validation.hostname, effectiveService),
+      templateId: starterTemplate?.id,
+      builderSettings:
+        effectiveService === 'builder'
+          ? starterTemplate && starterTemplate.service === 'builder'
+            ? { ...starterTemplate.defaultSettings }
+            : { ...DEFAULT_BUILDER_SETTINGS }
+          : undefined,
+      businessSettings:
+        effectiveService === 'business'
+          ? starterTemplate && starterTemplate.service === 'business'
+            ? { ...starterTemplate.defaultSettings }
+            : { ...DEFAULT_BUSINESS_SETTINGS }
+          : undefined,
+      blogSettings:
+        effectiveService === 'blog'
+          ? starterTemplate && starterTemplate.service === 'blog'
+            ? { ...starterTemplate.defaultSettings }
+            : { ...DEFAULT_BLOG_SETTINGS }
+          : undefined,
+      theme: starterTemplate
+        ? { ...starterTemplate.theme }
+        : {
+            accentHex: effectiveService === 'business' ? '#0F766E' : '#2563EB',
+            surfaceMode: 'light',
+            fontStyle: effectiveService === 'blog' ? 'editorial' : 'modern',
+            borderRadius: 'medium',
+          },
+      blocks: starterTemplate
+        ? starterTemplate.buildBlocks(name, validation.hostname)
+        : createDefaultBlocks(name, validation.hostname, effectiveService),
       posts:
         effectiveService === 'blog'
           ? [

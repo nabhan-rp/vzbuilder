@@ -9,6 +9,7 @@ import {
 } from '@/lib/domainRules';
 import { UI_COPY } from '@/lib/i18n';
 import { SERVICE_BRANDS } from '@/lib/serviceBrand';
+import { getTemplatesForService } from '@/lib/templates';
 import type {
   BuilderAccountMode,
   Language,
@@ -41,9 +42,13 @@ export function CreateSiteModal({
   const initialMode: BuilderAccountMode =
     initialService === 'business' ? 'business' : 'personal';
   const initialRules = getAllowedDomainsForService(initialService, initialMode);
+  const initialTemplates = getTemplatesForService(initialService);
 
   const [service, setService] = useState<ServiceType>(initialService);
   const [accountMode, setAccountMode] = useState<BuilderAccountMode>(initialMode);
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string>(
+    initialTemplates[0]?.id ?? ''
+  );
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
   const [slugTouched, setSlugTouched] = useState(false);
@@ -55,24 +60,30 @@ export function CreateSiteModal({
   const effectiveService: ServiceType =
     service === 'builder' && accountMode === 'business' ? 'business' : service;
   const domainRules = getAllowedDomainsForService(effectiveService, accountMode);
+  const serviceTemplates = getTemplatesForService(effectiveService);
+  const effectiveTemplateId = serviceTemplates.some((tpl) => tpl.id === selectedTemplateId)
+    ? selectedTemplateId
+    : (serviceTemplates[0]?.id ?? '');
 
   const handleSelectService = (nextService: ServiceType) => {
     const nextMode: BuilderAccountMode =
       nextService === 'business' ? 'business' : 'personal';
     const rules = getAllowedDomainsForService(nextService, nextMode);
+    const nextTemplates = getTemplatesForService(nextService);
     setService(nextService);
     setAccountMode(nextMode);
     setRootDomain(rules.defaultDomain);
+    setSelectedTemplateId(nextTemplates[0]?.id ?? '');
     setServerError(null);
   };
 
   const handleSelectBuilderMode = (nextMode: BuilderAccountMode) => {
     setAccountMode(nextMode);
-    const rules = getAllowedDomainsForService(
-      nextMode === 'business' ? 'business' : 'builder',
-      nextMode
-    );
+    const resolvedService: ServiceType = nextMode === 'business' ? 'business' : 'builder';
+    const rules = getAllowedDomainsForService(resolvedService, nextMode);
+    const nextTemplates = getTemplatesForService(resolvedService);
     setRootDomain(rules.defaultDomain);
+    setSelectedTemplateId(nextTemplates[0]?.id ?? '');
     setServerError(null);
   };
 
@@ -110,6 +121,7 @@ export function CreateSiteModal({
           accountMode,
           slug: liveValidation.normalizedSlug,
           rootDomain,
+          templateId: effectiveTemplateId,
           seoDescription: seoDescription.trim(),
           ownerEmail,
         }),
@@ -134,7 +146,7 @@ export function CreateSiteModal({
       aria-modal="true"
       aria-label={t.title}
     >
-      <div className="w-full max-w-xl rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] p-6 space-y-5 my-8">
+      <div className="w-full max-w-xl rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] p-6 space-y-5 my-8 max-h-[90vh] overflow-y-auto">
         <div className="flex items-start justify-between gap-4">
           <div>
             <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
@@ -233,6 +245,41 @@ export function CreateSiteModal({
               </div>
             </div>
           )}
+
+          {/* Service-Isolated Initial Template Selector */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="create-site-template"
+                className="block text-xs font-semibold text-slate-700 dark:text-slate-200"
+              >
+                {lang === 'id'
+                  ? `Template Awal Khusus ${
+                      effectiveService === 'blog'
+                        ? 'Go-Blog'
+                        : effectiveService === 'business'
+                          ? 'Marketplace'
+                          : 'Web Builder'
+                    } (${serviceTemplates.length})`
+                  : `Starter Template (${serviceTemplates.length})`}
+              </label>
+              <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                {lang === 'id' ? 'Setelan terpisah per layanan' : 'Isolated per service'}
+              </span>
+            </div>
+            <select
+              id="create-site-template"
+              value={effectiveTemplateId}
+              onChange={(e) => setSelectedTemplateId(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+            >
+              {serviceTemplates.map((tpl) => (
+                <option key={tpl.id} value={tpl.id}>
+                  {tpl.name} — {tpl.category}
+                </option>
+              ))}
+            </select>
+          </div>
 
           {/* Site Name */}
           <div>

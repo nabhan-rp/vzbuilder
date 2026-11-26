@@ -90,6 +90,29 @@ export interface SiteThemeConfig {
   borderRadius: 'sharp' | 'medium' | 'soft';
 }
 
+export interface BuilderTemplateSettings {
+  containerWidth: 'compact' | 'standard' | 'wide';
+  heroVariant: 'split' | 'centered' | 'editorial';
+  showSectionIndex: boolean;
+  ctaStyle: 'solid' | 'outline';
+}
+
+export interface BusinessTemplateSettings {
+  catalogColumns: 2 | 3;
+  showStockCount: boolean;
+  showSku: boolean;
+  buyButtonLabel: string;
+  promoBanner: string;
+}
+
+export interface BlogTemplateSettings {
+  feedLayout: 'grid' | 'list' | 'magazine';
+  showReadingTime: boolean;
+  showAuthorMeta: boolean;
+  showTags: boolean;
+  showRssButton: boolean;
+}
+
 export interface BlogPost {
   id: string;
   slug: string;
@@ -139,6 +162,9 @@ export interface SiteProject {
   shortUrl?: string;
   templateId?: string;
   blogLimitConfig?: BlogPostLimitConfig;
+  builderSettings?: BuilderTemplateSettings;
+  businessSettings?: BusinessTemplateSettings;
+  blogSettings?: BlogTemplateSettings;
   theme: SiteThemeConfig;
   blocks: SiteBlock[];
   posts: BlogPost[];

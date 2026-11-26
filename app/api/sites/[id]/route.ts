@@ -4,6 +4,15 @@ import {
   validateSiteSubdomain,
 } from '@/lib/domainRules';
 import { readWorkspaceStore, writeWorkspaceStore } from '@/lib/serverStore';
+import {
+  findTemplateForService,
+  resolveBlogSettings,
+  resolveBuilderSettings,
+  resolveBusinessSettings,
+  sanitizeBlogSettings,
+  sanitizeBuilderSettings,
+  sanitizeBusinessSettings,
+} from '@/lib/templates';
 import type { SiteProject, WildcardRootDomain } from '@/lib/types';
 
 export async function GET(
@@ -103,6 +112,34 @@ export async function PATCH(
         ? patch.status
         : current.status;
 
+    // Strictly prevent cross-service templateId assignment via API
+    const nextTemplateId =
+      typeof patch.templateId === 'string'
+        ? findTemplateForService(current.service, patch.templateId)?.id ?? current.templateId
+        : current.templateId;
+
+    // Strictly isolate per-service template settings (zero cross-service mixing)
+    const nextBuilderSettings =
+      current.service === 'builder'
+        ? patch.builderSettings
+          ? sanitizeBuilderSettings(patch.builderSettings, resolveBuilderSettings(current))
+          : current.builderSettings
+        : undefined;
+
+    const nextBusinessSettings =
+      current.service === 'business'
+        ? patch.businessSettings
+          ? sanitizeBusinessSettings(patch.businessSettings, resolveBusinessSettings(current))
+          : current.businessSettings
+        : undefined;
+
+    const nextBlogSettings =
+      current.service === 'blog'
+        ? patch.blogSettings
+          ? sanitizeBlogSettings(patch.blogSettings, resolveBlogSettings(current))
+          : current.blogSettings
+        : undefined;
+
     const updated: SiteProject = {
       ...current,
       name:
@@ -121,9 +158,11 @@ export async function PATCH(
           : current.seoDescription,
       shortUrl:
         typeof patch.shortUrl === 'string' ? patch.shortUrl.slice(0, 160) : current.shortUrl,
-      templateId:
-        typeof patch.templateId === 'string' ? patch.templateId.slice(0, 64) : current.templateId,
+      templateId: nextTemplateId,
       blogLimitConfig: nextBlogLimitConfig,
+      builderSettings: nextBuilderSettings,
+      businessSettings: nextBusinessSettings,
+      blogSettings: nextBlogSettings,
       theme: patch.theme ? { ...current.theme, ...patch.theme } : current.theme,
       blocks: Array.isArray(patch.blocks) ? patch.blocks : current.blocks,
       posts: nextPosts,

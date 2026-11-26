@@ -1,4 +1,7 @@
 import type {
+  BlogTemplateSettings,
+  BuilderTemplateSettings,
+  BusinessTemplateSettings,
   ServiceType,
   SiteBlock,
   SiteProject,
@@ -7,26 +10,171 @@ import type {
 
 export interface SiteThemePreset {
   id: string;
+  service: ServiceType;
   name: string;
   description: string;
   theme: SiteThemeConfig;
 }
 
-export interface SiteTemplateDefinition {
+export interface SiteTemplateBase {
   id: string;
   service: ServiceType;
   name: string;
-  tagline: string;
   category: string;
+  tagline: string;
   theme: SiteThemeConfig;
   buildBlocks: (siteName: string, hostname: string) => SiteBlock[];
 }
 
-export const SITE_THEME_PRESETS: readonly SiteThemePreset[] = [
+export interface BuilderSiteTemplate extends SiteTemplateBase {
+  service: 'builder';
+  defaultSettings: BuilderTemplateSettings;
+}
+
+export interface BusinessSiteTemplate extends SiteTemplateBase {
+  service: 'business';
+  defaultSettings: BusinessTemplateSettings;
+}
+
+export interface BlogSiteTemplate extends SiteTemplateBase {
+  service: 'blog';
+  defaultSettings: BlogTemplateSettings;
+}
+
+export type SiteTemplateDefinition =
+  | BuilderSiteTemplate
+  | BusinessSiteTemplate
+  | BlogSiteTemplate;
+
+export const DEFAULT_BUILDER_SETTINGS: BuilderTemplateSettings = {
+  containerWidth: 'standard',
+  heroVariant: 'split',
+  showSectionIndex: false,
+  ctaStyle: 'solid',
+};
+
+export const DEFAULT_BUSINESS_SETTINGS: BusinessTemplateSettings = {
+  catalogColumns: 3,
+  showStockCount: true,
+  showSku: true,
+  buyButtonLabel: 'Tambah ke Keranjang',
+  promoBanner: '',
+};
+
+export const DEFAULT_BLOG_SETTINGS: BlogTemplateSettings = {
+  feedLayout: 'grid',
+  showReadingTime: true,
+  showAuthorMeta: true,
+  showTags: true,
+  showRssButton: true,
+};
+
+export function sanitizeBuilderSettings(
+  input: Partial<BuilderTemplateSettings> | undefined,
+  fallback: BuilderTemplateSettings = DEFAULT_BUILDER_SETTINGS
+): BuilderTemplateSettings {
+  return {
+    containerWidth:
+      input?.containerWidth === 'compact' ||
+      input?.containerWidth === 'standard' ||
+      input?.containerWidth === 'wide'
+        ? input.containerWidth
+        : fallback.containerWidth,
+    heroVariant:
+      input?.heroVariant === 'split' ||
+      input?.heroVariant === 'centered' ||
+      input?.heroVariant === 'editorial'
+        ? input.heroVariant
+        : fallback.heroVariant,
+    showSectionIndex:
+      typeof input?.showSectionIndex === 'boolean'
+        ? input.showSectionIndex
+        : fallback.showSectionIndex,
+    ctaStyle:
+      input?.ctaStyle === 'solid' || input?.ctaStyle === 'outline'
+        ? input.ctaStyle
+        : fallback.ctaStyle,
+  };
+}
+
+export function sanitizeBusinessSettings(
+  input: Partial<BusinessTemplateSettings> | undefined,
+  fallback: BusinessTemplateSettings = DEFAULT_BUSINESS_SETTINGS
+): BusinessTemplateSettings {
+  const buyLabel =
+    typeof input?.buyButtonLabel === 'string' && input.buyButtonLabel.trim().length > 0
+      ? input.buyButtonLabel.trim().slice(0, 40)
+      : fallback.buyButtonLabel;
+  const promo =
+    typeof input?.promoBanner === 'string'
+      ? input.promoBanner.trim().slice(0, 140)
+      : fallback.promoBanner;
+  return {
+    catalogColumns:
+      input?.catalogColumns === 2 || input?.catalogColumns === 3
+        ? input.catalogColumns
+        : fallback.catalogColumns,
+    showStockCount:
+      typeof input?.showStockCount === 'boolean'
+        ? input.showStockCount
+        : fallback.showStockCount,
+    showSku:
+      typeof input?.showSku === 'boolean' ? input.showSku : fallback.showSku,
+    buyButtonLabel: buyLabel,
+    promoBanner: promo,
+  };
+}
+
+export function sanitizeBlogSettings(
+  input: Partial<BlogTemplateSettings> | undefined,
+  fallback: BlogTemplateSettings = DEFAULT_BLOG_SETTINGS
+): BlogTemplateSettings {
+  return {
+    feedLayout:
+      input?.feedLayout === 'grid' ||
+      input?.feedLayout === 'list' ||
+      input?.feedLayout === 'magazine'
+        ? input.feedLayout
+        : fallback.feedLayout,
+    showReadingTime:
+      typeof input?.showReadingTime === 'boolean'
+        ? input.showReadingTime
+        : fallback.showReadingTime,
+    showAuthorMeta:
+      typeof input?.showAuthorMeta === 'boolean'
+        ? input.showAuthorMeta
+        : fallback.showAuthorMeta,
+    showTags:
+      typeof input?.showTags === 'boolean' ? input.showTags : fallback.showTags,
+    showRssButton:
+      typeof input?.showRssButton === 'boolean'
+        ? input.showRssButton
+        : fallback.showRssButton,
+  };
+}
+
+export function resolveBuilderSettings(site: SiteProject): BuilderTemplateSettings {
+  return sanitizeBuilderSettings(site.builderSettings, DEFAULT_BUILDER_SETTINGS);
+}
+
+export function resolveBusinessSettings(site: SiteProject): BusinessTemplateSettings {
+  return sanitizeBusinessSettings(site.businessSettings, DEFAULT_BUSINESS_SETTINGS);
+}
+
+export function resolveBlogSettings(site: SiteProject): BlogTemplateSettings {
+  return sanitizeBlogSettings(site.blogSettings, DEFAULT_BLOG_SETTINGS);
+}
+
+// =============================================================================
+// ISOLATED PER-SERVICE THEME PRESETS (5 per service, zero cross-service sharing)
+// =============================================================================
+
+export const BUILDER_THEME_PRESETS: readonly SiteThemePreset[] = [
   {
-    id: 'cobalt-clean',
-    name: 'Cobalt Clean',
-    description: 'Terang, modern, aksen biru presisi untuk landing page & SaaS.',
+    id: 'builder-studio-cobalt',
+    service: 'builder',
+    name: 'Studio Cobalt',
+    description: 'Biru tegas di latar putih bersih untuk agensi, SaaS, dan profil jasa.',
     theme: {
       accentHex: '#2563EB',
       surfaceMode: 'light',
@@ -35,154 +183,303 @@ export const SITE_THEME_PRESETS: readonly SiteThemePreset[] = [
     },
   },
   {
-    id: 'obsidian-studio',
-    name: 'Obsidian Studio',
-    description: 'Gelap elegan berkontras tinggi untuk kreator & pengembang.',
+    id: 'builder-midnight-slate',
+    service: 'builder',
+    name: 'Midnight Terminal',
+    description: 'Kanvas gelap kontras tinggi dengan tipografi mono untuk portofolio developer.',
     theme: {
-      accentHex: '#4F46E5',
+      accentHex: '#38BDF8',
       surfaceMode: 'dark',
       fontStyle: 'mono',
       borderRadius: 'sharp',
     },
   },
   {
-    id: 'emerald-market',
-    name: 'Emerald Market',
-    description: 'Etalase katalog segar bernuansa hijau zamrud & tombol beli tegas.',
+    id: 'builder-violet-event',
+    service: 'builder',
+    name: 'Indigo Komunitas',
+    description: 'Aksen ungu elegan dan sudut lembut untuk event, kelas, dan bio link.',
     theme: {
-      accentHex: '#0F766E',
+      accentHex: '#4F46E5',
       surfaceMode: 'light',
       fontStyle: 'modern',
       borderRadius: 'soft',
     },
   },
   {
-    id: 'espresso-editorial',
-    name: 'Espresso Editorial',
-    description: 'Nuansa hangat bergaya majalah cetak untuk publikasi Go-Blog.',
+    id: 'builder-architect-graphite',
+    service: 'builder',
+    name: 'Architectural Graphite',
+    description: 'Monokrom arsitektural berbingkai tajam untuk studio visual & interior.',
     theme: {
-      accentHex: '#B45309',
+      accentHex: '#1E293B',
       surfaceMode: 'light',
       fontStyle: 'editorial',
+      borderRadius: 'sharp',
+    },
+  },
+  {
+    id: 'builder-obsidian-launch',
+    service: 'builder',
+    name: 'Obsidian Launch',
+    description: 'Mode gelap modern beraksen zamrud untuk peluncuran produk digital.',
+    theme: {
+      accentHex: '#10B981',
+      surfaceMode: 'dark',
+      fontStyle: 'modern',
+      borderRadius: 'medium',
+    },
+  },
+];
+
+export const BUSINESS_THEME_PRESETS: readonly SiteThemePreset[] = [
+  {
+    id: 'biz-emerald-market',
+    service: 'business',
+    name: 'Emerald Storefront',
+    description: 'Hijau tepercaya dengan keterbacaan harga tinggi untuk etalase & QRIS.',
+    theme: {
+      accentHex: '#0F766E',
+      surfaceMode: 'light',
+      fontStyle: 'modern',
       borderRadius: 'medium',
     },
   },
   {
-    id: 'crimson-journal',
-    name: 'Crimson Journal',
-    description: 'Gelap editorial dengan aksen merah tua untuk media opini & berita.',
+    id: 'biz-amber-kuliner',
+    service: 'business',
+    name: 'Roastery Amber',
+    description: 'Nuansa hangat karamel & kopi yang menggugah selera untuk toko F&B.',
     theme: {
-      accentHex: '#BE123C',
+      accentHex: '#B45309',
+      surfaceMode: 'light',
+      fontStyle: 'editorial',
+      borderRadius: 'soft',
+    },
+  },
+  {
+    id: 'biz-cyber-digital',
+    service: 'business',
+    name: 'Digital Vault Dark',
+    description: 'Tema gelap modern untuk toko lisensi, software, dan gadget.',
+    theme: {
+      accentHex: '#3B82F6',
       surfaceMode: 'dark',
+      fontStyle: 'mono',
+      borderRadius: 'sharp',
+    },
+  },
+  {
+    id: 'biz-rose-boutique',
+    service: 'business',
+    name: 'Atelier Rose',
+    description: 'Sentuhan lembut elegan untuk butik fashion, florist, dan skincare.',
+    theme: {
+      accentHex: '#BE185D',
+      surfaceMode: 'light',
+      fontStyle: 'editorial',
+      borderRadius: 'soft',
+    },
+  },
+  {
+    id: 'biz-slate-wholesale',
+    service: 'business',
+    name: 'Wholesale Steel',
+    description: 'Tampilan rapi bergaya katalog B2B untuk grosir & pemesanan partai.',
+    theme: {
+      accentHex: '#334155',
+      surfaceMode: 'light',
+      fontStyle: 'modern',
+      borderRadius: 'sharp',
+    },
+  },
+];
+
+export const BLOG_THEME_PRESETS: readonly SiteThemePreset[] = [
+  {
+    id: 'blog-editorial-paper',
+    service: 'blog',
+    name: 'Editorial Paper',
+    description: 'Nuansa kertas baca klasik dengan aksen merah bata untuk majalah & esai.',
+    theme: {
+      accentHex: '#B45309',
+      surfaceMode: 'light',
       fontStyle: 'editorial',
       borderRadius: 'sharp',
     },
   },
   {
-    id: 'graphite-minimal',
-    name: 'Graphite Minimal',
-    description: 'Monokrom bersih tanpa distraksi untuk portofolio & dokumentasi.',
+    id: 'blog-mono-docs',
+    service: 'blog',
+    name: 'Docs Mono Dark',
+    description: 'Tema gelap berorientasi teks & catatan teknis untuk engineering blog.',
     theme: {
-      accentHex: '#0F172A',
-      surfaceMode: 'light',
+      accentHex: '#38BDF8',
+      surfaceMode: 'dark',
       fontStyle: 'mono',
       borderRadius: 'sharp',
     },
   },
-] as const;
-
-export const SITE_TEMPLATES: readonly SiteTemplateDefinition[] = [
-  // ======================== VZ WEB BUILDER TEMPLATES ========================
   {
-    id: 'builder-agency-launch',
-    service: 'builder',
-    name: 'Studio & Agensi Kreatif',
-    tagline: 'Hero tegas, daftar layanan 3 kolom, paket harga, dan CTA konsultasi.',
-    category: 'Agensi & Jasa',
+    id: 'blog-calm-journal',
+    service: 'blog',
+    name: 'Calm Ink Light',
+    description: 'Tenang, lega, dan bebas distraksi untuk jurnal pribadi & catatan harian.',
+    theme: {
+      accentHex: '#334155',
+      surfaceMode: 'light',
+      fontStyle: 'editorial',
+      borderRadius: 'soft',
+    },
+  },
+  {
+    id: 'blog-cobalt-digest',
+    service: 'blog',
+    name: 'Cobalt Newsletter',
+    description: 'Biru jurnalisme modern untuk buletin mingguan & changelog produk.',
     theme: {
       accentHex: '#2563EB',
       surfaceMode: 'light',
       fontStyle: 'modern',
       borderRadius: 'medium',
     },
+  },
+  {
+    id: 'blog-forest-travel',
+    service: 'blog',
+    name: 'Botanical Essay',
+    description: 'Hijau rimba segar untuk cerita perjalanan, kuliner, dan kurasi buku.',
+    theme: {
+      accentHex: '#047857',
+      surfaceMode: 'light',
+      fontStyle: 'editorial',
+      borderRadius: 'medium',
+    },
+  },
+];
+
+export const SERVICE_THEME_PRESETS: Record<ServiceType, readonly SiteThemePreset[]> = {
+  builder: BUILDER_THEME_PRESETS,
+  business: BUSINESS_THEME_PRESETS,
+  blog: BLOG_THEME_PRESETS,
+};
+
+export const SITE_THEME_PRESETS: readonly SiteThemePreset[] = [
+  ...BUILDER_THEME_PRESETS,
+  ...BUSINESS_THEME_PRESETS,
+  ...BLOG_THEME_PRESETS,
+];
+
+export function getThemePresetsForService(
+  service: ServiceType
+): readonly SiteThemePreset[] {
+  return SERVICE_THEME_PRESETS[service];
+}
+
+function makeBlockId(prefix: string, idx: number): string {
+  return `blk_${prefix}_${idx}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+// =============================================================================
+// VZ WEB BUILDER TEMPLATES (8 Curated Templates — builder.vz.gay)
+// =============================================================================
+
+export const BUILDER_TEMPLATES: readonly BuilderSiteTemplate[] = [
+  {
+    id: 'builder-agency-launch',
+    service: 'builder',
+    name: 'Studio & Agensi Kreatif',
+    category: 'Agensi & Jasa',
+    tagline: 'Landing page tajam untuk agensi desain, konsultan digital, dan jasa kreatif.',
+    theme: {
+      accentHex: '#2563EB',
+      surfaceMode: 'light',
+      fontStyle: 'modern',
+      borderRadius: 'medium',
+    },
+    defaultSettings: {
+      containerWidth: 'standard',
+      heroVariant: 'split',
+      showSectionIndex: true,
+      ctaStyle: 'solid',
+    },
     buildBlocks: (siteName, hostname) => [
       {
-        id: 'tpl_hero_agency',
+        id: makeBlockId('hero', 1),
         type: 'hero',
         visible: true,
         eyebrow: `${hostname} · Studio Digital`,
-        heading: `${siteName} membantu brand bertumbuh lebih cepat`,
+        heading: `${siteName} — Desain & Produk Web yang Terukur`,
         subheading:
-          'Desain antarmuka, pengembangan web cepat, dan optimasi konversi dalam satu tim berdedikasi.',
-        ctaLabel: 'Jadwalkan Diskusi',
+          'Kami membantu tim dan UMKM membangun identitas web cepat, rapi, dan siap menerima pengunjung dari seluruh perangkat.',
+        ctaLabel: 'Lihat Paket Layanan',
         ctaHref: '#pricing',
-        secondaryCtaLabel: 'Lihat Layanan',
+        secondaryCtaLabel: 'Diskusi Proyek',
         alignment: 'left',
       },
       {
-        id: 'tpl_feat_agency',
+        id: makeBlockId('feat', 2),
         type: 'features',
         visible: true,
-        eyebrow: 'Keunggulan Kami',
-        heading: 'Layanan Inti yang Terukur',
-        subheading: 'Fokus pada kejelasan struktur, kecepatan muat, dan hasil bisnis nyata.',
+        eyebrow: 'Kapabilitas Inti',
+        heading: 'Fokus pada Kecepatan & Kejelasan Pesan',
         items: [
           {
             id: 'ag_1',
-            title: 'Perancangan Identitas & UI',
-            description: 'Sistem desain konsisten yang nyaman dibaca di desktop maupun ponsel.',
-            meta: '01 · Desain',
+            title: 'Arsitektur Landing Page',
+            description: 'Struktur pesan teruji untuk konversi pengunjung menjadi prospek.',
+            meta: '01 · Strategi',
           },
           {
             id: 'ag_2',
-            title: 'Pengembangan Web Cepat',
-            description: 'Arsitektur modern dengan waktu muat singkat dan struktur SEO rapi.',
-            meta: '02 · Teknis',
+            title: 'Sistem Desain Modular',
+            description: 'Komponen konsisten yang mudah diperbarui tanpa menyentuh kode.',
+            meta: '02 · Desain',
           },
           {
             id: 'ag_3',
-            title: 'Dukungan Berkelanjutan',
-            description: 'Pembaruan konten rutin dan optimasi halaman tanpa hambatan teknis.',
-            meta: '03 · Support',
+            title: 'Performa Edge CDN',
+            description: 'Halaman ringan dengan gambar terkompresi WebP/AVIF dan SEO otomatis.',
+            meta: '03 · Performa',
           },
         ],
       },
       {
-        id: 'tpl_price_agency',
+        id: makeBlockId('price', 3),
         type: 'pricing',
         visible: true,
-        eyebrow: 'Investasi Transparan',
-        heading: 'Pilihan Paket Kolaborasi',
+        eyebrow: 'Transparansi Harga',
+        heading: 'Paket Kemitraan Fleksibel',
         items: [
           {
             id: 'pr_1',
-            title: 'Paket Landing Page',
-            description: 'Cocok untuk peluncuran produk atau profil bisnis cepat dengan 1 halaman penuh.',
+            title: 'Starter Page',
+            description: '1 halaman penuh, optimasi SEO dasar, dan revisi 2 kali.',
             meta: 'Rp 1.500.000',
           },
           {
             id: 'pr_2',
-            title: 'Paket Perusahaan',
-            description: 'Hingga 5 halaman utama, optimasi SEO, dan integrasi formulir kontak.',
+            title: 'Growth Studio',
+            description: 'Multi-seksi lengkap, integrasi analitik, dan aset visual kustom.',
             meta: 'Rp 3.900.000',
           },
           {
             id: 'pr_3',
             title: 'Retainer Bulanan',
-            description: 'Pemeliharaan konten, pembaruan fitur berkala, dan prioritas dukungan.',
-            meta: 'Rp 2.200.000 / bln',
+            description: 'Pembaruan konten rutin, eksperimen CTA, dan dukungan prioritas.',
+            meta: 'Rp 6.500.000/bln',
           },
         ],
       },
       {
-        id: 'tpl_cta_agency',
+        id: makeBlockId('cta', 4),
         type: 'cta',
         visible: true,
-        eyebrow: 'Mulai Proyek',
-        heading: 'Siap membangun situs baru bersama kami?',
-        subheading: 'Kirim ringkasan kebutuhan Anda dan terima estimasi dalam 1 hari kerja.',
-        ctaLabel: 'Hubungi Tim',
-        ctaHref: 'mailto:hello@vz.gay',
+        eyebrow: 'Mulai Sekarang',
+        heading: 'Jadwalkan Sesi Konsultasi 20 Menit',
+        subheading: 'Ceritakan target proyek Anda dan dapatkan estimasi pengerjaan di hari yang sama.',
+        ctaLabel: 'Hubungi Tim Kami',
+        ctaHref: '#pricing',
         alignment: 'center',
       },
     ],
@@ -191,72 +488,67 @@ export const SITE_TEMPLATES: readonly SiteTemplateDefinition[] = [
     id: 'builder-dev-portfolio',
     service: 'builder',
     name: 'Portofolio Kreator & Developer',
-    tagline: 'Mode gelap monospaced dengan sorotan karya, tulisan teknis, dan FAQ.',
     category: 'Portofolio',
+    tagline: 'Tampilan gelap minimal bergaya terminal untuk engineer, penulis, dan maker.',
     theme: {
-      accentHex: '#4F46E5',
+      accentHex: '#38BDF8',
       surfaceMode: 'dark',
       fontStyle: 'mono',
       borderRadius: 'sharp',
     },
+    defaultSettings: {
+      containerWidth: 'compact',
+      heroVariant: 'editorial',
+      showSectionIndex: true,
+      ctaStyle: 'outline',
+    },
     buildBlocks: (siteName, hostname) => [
       {
-        id: 'tpl_hero_dev',
+        id: makeBlockId('hero', 1),
         type: 'hero',
         visible: true,
-        eyebrow: hostname,
-        heading: `Halo, ini ruang karya digital ${siteName}`,
+        eyebrow: `~/ ${hostname}`,
+        heading: `${siteName} — Membangun Perangkat Lunak Ringkas & Cepat`,
         subheading:
-          'Membangun perangkat lunak web, eksperimen desain, dan catatan rekayasa yang terbuka.',
-        ctaLabel: 'Lihat Proyek',
+          'Arsip karya pilihan, eksperimen open-source, dan catatan teknis seputar Cloudflare Workers, Next.js, dan sistem terdistribusi.',
+        ctaLabel: 'Jelajahi Karya',
         ctaHref: '#features',
         alignment: 'left',
       },
       {
-        id: 'tpl_feat_dev',
+        id: makeBlockId('feat', 2),
         type: 'features',
         visible: true,
-        eyebrow: 'Karya Pilihan',
-        heading: 'Proyek Terbaru',
+        eyebrow: 'Proyek Pilihan',
+        heading: 'Karya yang Sedang Berjalan di Produksi',
         items: [
           {
             id: 'dv_1',
-            title: 'Aplikasi Web Multi-Tenant',
-            description: 'Arsitektur cepat untuk mengelola banyak halaman dalam satu panel terpadu.',
-            meta: 'TypeScript · Next.js',
+            title: 'Edge Router & Proxy',
+            description: 'Routing multi-tenant nol-latensi berbasis Cloudflare Workers + KV.',
+            meta: 'TypeScript · Edge',
           },
           {
             id: 'dv_2',
-            title: 'Sistem Kompresi Media',
-            description: 'Konversi gambar otomatis ke WebP dan AVIF langsung di sisi browser.',
-            meta: 'Canvas API · Media',
+            title: 'Media Optimizer CLI',
+            description: 'Kompresi otomatis WebP & AVIF untuk memangkas ukuran aset hingga 75%.',
+            meta: 'WebAssembly · R2',
           },
           {
             id: 'dv_3',
-            title: 'Alat Otomasi Konten',
-            description: 'Penjadwalan terbit artikel dan integrasi tautan pendek otomatis.',
-            meta: 'Automation · RSS',
+            title: 'Shortlink Gateway',
+            description: 'Pemendek tautan cepat dengan analitik ringan dan API publik.',
+            meta: 'Workers · D1',
           },
         ],
       },
       {
-        id: 'tpl_faq_dev',
-        type: 'faq',
+        id: makeBlockId('rich', 3),
+        type: 'richtext',
         visible: true,
-        eyebrow: 'Informasi',
-        heading: 'Pertanyaan Umum',
-        items: [
-          {
-            id: 'fq_1',
-            title: 'Apakah terbuka untuk proyek freelance atau kolaborasi?',
-            description: 'Ya, silakan hubungi melalui email atau tautan kontak di bagian bawah.',
-          },
-          {
-            id: 'fq_2',
-            title: 'Teknologi apa yang paling sering digunakan?',
-            description: 'TypeScript, React, Next.js, Tailwind CSS, dan layanan web modern.',
-          },
-        ],
+        eyebrow: 'Tentang Saya',
+        heading: 'Prinsip Kerja & Ketersediaan',
+        body: '## Terbuka untuk Kolaborasi\n\nSaya fokus membangun aplikasi web berkinerja tinggi dengan antarmuka bersih.\n\n- Audit performa & arsitektur frontend\n- Pengembangan MVP SaaS siap produksi\n- Konsultasi migrasi ke Cloudflare Edge',
       },
     ],
   },
@@ -264,126 +556,598 @@ export const SITE_TEMPLATES: readonly SiteTemplateDefinition[] = [
     id: 'builder-event-community',
     service: 'builder',
     name: 'Komunitas, Event & Bio Hub',
-    tagline: 'Tata letak terpusat untuk acara, pendaftaran komunitas, dan testimoni anggota.',
     category: 'Komunitas & Event',
+    tagline: 'Cocok untuk acara meetup, komunitas hobi, dan halaman profil tautan terpusat.',
     theme: {
-      accentHex: '#0F766E',
+      accentHex: '#4F46E5',
       surfaceMode: 'light',
       fontStyle: 'modern',
       borderRadius: 'soft',
     },
+    defaultSettings: {
+      containerWidth: 'standard',
+      heroVariant: 'centered',
+      showSectionIndex: false,
+      ctaStyle: 'solid',
+    },
     buildBlocks: (siteName, hostname) => [
       {
-        id: 'tpl_hero_evt',
+        id: makeBlockId('hero', 1),
         type: 'hero',
         visible: true,
-        eyebrow: `${hostname} · Komunitas`,
-        heading: `Bergabung bersama komunitas ${siteName}`,
+        eyebrow: `${hostname} · Komunitas Terbuka`,
+        heading: `${siteName} — Bertemu, Berbagi & Berkarya Bersama`,
         subheading:
-          'Diskusi mingguan, lokakarya praktik langsung, dan arsip materi terbuka untuk seluruh anggota.',
-        ctaLabel: 'Daftar Gratis',
-        ctaHref: '#cta',
+          'Agenda rutin mingguan, sesi diskusi terbuka, dan direktori sumber daya yang dikurasi langsung oleh anggota.',
+        ctaLabel: 'Lihat Agenda & FAQ',
+        ctaHref: '#faq',
         alignment: 'center',
       },
       {
-        id: 'tpl_testi_evt',
+        id: makeBlockId('testi', 2),
         type: 'testimonials',
         visible: true,
         eyebrow: 'Cerita Anggota',
-        heading: 'Manfaat yang Dirasakan Peserta',
+        heading: 'Dampak Nyata dari Sesi Rutin',
         items: [
           {
-            id: 'ts_1',
+            id: 'ev_1',
             title: 'Raka Pratama',
-            description: 'Materinya langsung bisa dipraktikkan dan sesama anggota sangat saling membantu.',
-            meta: 'Desainer Produk',
+            description: 'Sesi bedah proyek hari Sabtu sangat membantu saya merilis situs pertama.',
+            meta: 'Anggota sejak 2025',
           },
           {
-            id: 'ts_2',
+            id: 'ev_2',
             title: 'Nadia Kusuma',
-            description: 'Dari acara temu rutin ini saya mendapat rekan kolaborasi proyek pertama.',
-            meta: 'Pengembang Web',
-          },
-          {
-            id: 'ts_3',
-            title: 'Dimas Wijaya',
-            description: 'Ringkasan arsipnya rapi sehingga mudah diulang kapan saja.',
-            meta: 'Kreator Konten',
+            description: 'Jaringannya suportif, materinya praktis, dan semua arsip bisa diakses ulang.',
+            meta: 'Desainer Produk',
           },
         ],
       },
       {
-        id: 'tpl_cta_evt',
-        type: 'cta',
+        id: makeBlockId('faq', 3),
+        type: 'faq',
         visible: true,
-        eyebrow: 'Agenda Berikutnya',
-        heading: 'Amankan kursi sesi pekan ini',
-        subheading: 'Terbuka untuk pemula maupun praktisi tanpa biaya pendaftaran.',
-        ctaLabel: 'Konfirmasi Kehadiran',
-        ctaHref: '#',
-        alignment: 'center',
+        eyebrow: 'Pertanyaan Umum',
+        heading: 'Cara Bergabung dengan Komunitas',
+        items: [
+          {
+            id: 'fq_1',
+            title: 'Apakah keanggotaan gratis?',
+            description: 'Ya, seluruh sesi diskusi daring dan dokumentasi terbuka untuk umum tanpa biaya.',
+          },
+          {
+            id: 'fq_2',
+            title: 'Bagaimana cara mendaftar menjadi pembicara?',
+            description: 'Kirimkan ringkasan topik 1 paragraf melalui tautan pendaftaran di bawah ini.',
+          },
+        ],
       },
     ],
   },
-
-  // ======================== VZ BUSINESS MARKETPLACE TEMPLATES ========================
   {
-    id: 'biz-kuliner-store',
-    service: 'business',
-    name: 'Etalase Kuliner & Kopi UMKM',
-    tagline: 'Banner toko hangat, katalog menu langsung beli, dan info pengiriman cepat.',
-    category: 'Kuliner & F&B',
+    id: 'builder-saas-product',
+    service: 'builder',
+    name: 'Peluncuran Produk SaaS & Aplikasi',
+    category: 'SaaS & Produk',
+    tagline: 'Halaman peluncuran aplikasi dengan sorotan fitur, testimoni, dan paket langganan.',
     theme: {
-      accentHex: '#0F766E',
+      accentHex: '#10B981',
+      surfaceMode: 'dark',
+      fontStyle: 'modern',
+      borderRadius: 'medium',
+    },
+    defaultSettings: {
+      containerWidth: 'wide',
+      heroVariant: 'split',
+      showSectionIndex: false,
+      ctaStyle: 'solid',
+    },
+    buildBlocks: (siteName, hostname) => [
+      {
+        id: makeBlockId('hero', 1),
+        type: 'hero',
+        visible: true,
+        eyebrow: `${hostname} · Rilis v2.0`,
+        heading: `${siteName} — Otomasi Alur Kerja Tim dalam Satu Dasbor`,
+        subheading:
+          'Pangkas pekerjaan berulang hingga 60% dengan sinkronisasi real-time, webhook instan, dan laporan yang selalu mutakhir.',
+        ctaLabel: 'Coba Gratis 14 Hari',
+        ctaHref: '#pricing',
+        secondaryCtaLabel: 'Lihat Fitur',
+        alignment: 'left',
+      },
+      {
+        id: makeBlockId('feat', 2),
+        type: 'features',
+        visible: true,
+        eyebrow: 'Mengapa Tim Beralih',
+        heading: 'Dibangun untuk Kecepatan Eksekusi Harian',
+        items: [
+          {
+            id: 'ss_1',
+            title: 'Sinkronisasi Real-Time',
+            description: 'Perubahan status proyek terlihat seluruh tim tanpa refresh manual.',
+            meta: 'Latency < 80ms',
+          },
+          {
+            id: 'ss_2',
+            title: 'Integrasi API & Webhook',
+            description: 'Hubungkan Slack, Telegram, atau pipeline internal dalam 3 menit.',
+            meta: 'REST & Webhook',
+          },
+          {
+            id: 'ss_3',
+            title: 'Kontrol Akses Berperan',
+            description: 'Atur hak akses admin, editor, dan peninjau dengan audit log lengkap.',
+            meta: 'SSO Ready',
+          },
+        ],
+      },
+      {
+        id: makeBlockId('price', 3),
+        type: 'pricing',
+        visible: true,
+        eyebrow: 'Langganan',
+        heading: 'Mulai Gratis, Tingkatkan Sesuai Skala',
+        items: [
+          {
+            id: 'sp_1',
+            title: 'Gratis',
+            description: 'Hingga 3 proyek aktif, 2 anggota tim, dan ekspor CSV.',
+            meta: 'Rp 0 / bln',
+          },
+          {
+            id: 'sp_2',
+            title: 'Pro Tim',
+            description: 'Proyek tanpa batas, otomasi webhook, dan dukungan prioritas.',
+            meta: 'Rp 149.000 / bln',
+          },
+          {
+            id: 'sp_3',
+            title: 'Enterprise',
+            description: 'SSO kustom, SLA 99,9%, dan pendampingan onboarding.',
+            meta: 'Hubungi Sales',
+          },
+        ],
+      },
+      {
+        id: makeBlockId('faq', 4),
+        type: 'faq',
+        visible: true,
+        eyebrow: 'FAQ Produk',
+        heading: 'Pertanyaan Seputar Uji Coba',
+        items: [
+          {
+            id: 'sf_1',
+            title: 'Apakah uji coba 14 hari butuh kartu kredit?',
+            description: 'Tidak perlu. Anda langsung mendapatkan akses penuh dan bisa berhenti kapan saja.',
+          },
+          {
+            id: 'sf_2',
+            title: 'Apakah data dapat diekspor keluar?',
+            description: 'Ya, seluruh data dapat diekspor dalam format JSON dan CSV kapan pun dibutuhkan.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'builder-link-bio',
+    service: 'builder',
+    name: 'Halaman Profil & Tautan Bio',
+    category: 'Profil & Bio',
+    tagline: 'Halaman ringkas terpusat untuk semua tautan sosial, karya, dan kontak cepat.',
+    theme: {
+      accentHex: '#2563EB',
       surfaceMode: 'light',
       fontStyle: 'modern',
       borderRadius: 'soft',
     },
+    defaultSettings: {
+      containerWidth: 'compact',
+      heroVariant: 'centered',
+      showSectionIndex: false,
+      ctaStyle: 'solid',
+    },
     buildBlocks: (siteName, hostname) => [
       {
-        id: 'tpl_hero_food',
+        id: makeBlockId('hero', 1),
+        type: 'hero',
+        visible: true,
+        eyebrow: `@${hostname.split('.')[0]}`,
+        heading: siteName,
+        subheading:
+          'Kreator digital, penulis catatan singkat, dan pembangun produk web mandiri. Semua tautan penting ada di sini.',
+        ctaLabel: 'Kirim Pesan Langsung',
+        ctaHref: '#cta',
+        alignment: 'center',
+      },
+      {
+        id: makeBlockId('feat', 2),
+        type: 'features',
+        visible: true,
+        eyebrow: 'Tautan Utama',
+        heading: 'Pilih Tujuan Anda',
+        items: [
+          {
+            id: 'lb_1',
+            title: 'Karya & Studi Kasus Terbaru',
+            description: 'Lihat kumpulan proyek pilihan yang dirilis tahun ini.',
+            meta: 'Portofolio',
+          },
+          {
+            id: 'lb_2',
+            title: 'Template & Sumber Daya Gratis',
+            description: 'Koleksi starter kit, preset, dan panduan praktis siap pakai.',
+            meta: 'Unduh',
+          },
+          {
+            id: 'lb_3',
+            title: 'Jadwal Sesi 1-on-1',
+            description: 'Diskusi singkat 30 menit untuk ulasan produk atau kolaborasi.',
+            meta: 'Booking',
+          },
+        ],
+      },
+      {
+        id: makeBlockId('cta', 3),
+        type: 'cta',
+        visible: true,
+        eyebrow: 'Kolaborasi & Endorsement',
+        heading: 'Ingin Bekerja Sama?',
+        subheading: 'Kirim brief singkat proyek atau undangan acara melalui email resmi.',
+        ctaLabel: 'Buka Kontak',
+        ctaHref: '#features',
+        alignment: 'center',
+      },
+    ],
+  },
+  {
+    id: 'builder-clinic-consultant',
+    service: 'builder',
+    name: 'Konsultan, Klinik & Jasa Profesional',
+    category: 'Konsultan & Jasa',
+    tagline: 'Tampilan kredibel dan menenangkan untuk praktik dokter, psikolog, hukum, atau pajak.',
+    theme: {
+      accentHex: '#0284C7',
+      surfaceMode: 'light',
+      fontStyle: 'editorial',
+      borderRadius: 'medium',
+    },
+    defaultSettings: {
+      containerWidth: 'standard',
+      heroVariant: 'editorial',
+      showSectionIndex: true,
+      ctaStyle: 'solid',
+    },
+    buildBlocks: (siteName, hostname) => [
+      {
+        id: makeBlockId('hero', 1),
+        type: 'hero',
+        visible: true,
+        eyebrow: `${hostname} · Layanan Profesional`,
+        heading: `${siteName} — Pendampingan Terstruktur & Rahasia Terjaga`,
+        subheading:
+          'Jadwalkan sesi konsultasi tatap muka atau daring dengan tenaga berpengalaman serta transparansi biaya sejak awal.',
+        ctaLabel: 'Jadwalkan Konsultasi',
+        ctaHref: '#cta',
+        secondaryCtaLabel: 'Lihat Bidang Layanan',
+        alignment: 'left',
+      },
+      {
+        id: makeBlockId('feat', 2),
+        type: 'features',
+        visible: true,
+        eyebrow: 'Bidang Layanan',
+        heading: 'Fokus Pendampingan Kami',
+        items: [
+          {
+            id: 'cl_1',
+            title: 'Asesmen Awal Komprehensif',
+            description: 'Pemetaan kebutuhan menyeluruh sebelum menentukan langkah lanjutan.',
+            meta: '45 Menit',
+          },
+          {
+            id: 'cl_2',
+            title: 'Sesi Daring & Tatap Muka',
+            description: 'Jadwal fleksibel hari kerja dan akhir pekan sesuai kenyamanan Anda.',
+            meta: 'Hybrid',
+          },
+          {
+            id: 'cl_3',
+            title: 'Ringkasan Tertulis & Tindak Lanjut',
+            description: 'Setiap sesi dilengkapi ringkasan rekomendasi yang jelas dan mudah dipahami.',
+            meta: 'Dokumentasi',
+          },
+        ],
+      },
+      {
+        id: makeBlockId('faq', 3),
+        type: 'faq',
+        visible: true,
+        eyebrow: 'Informasi Praktik',
+        heading: 'Jam Operasional & Kerahasiaan',
+        items: [
+          {
+            id: 'cf_1',
+            title: 'Apakah informasi klien dijaga kerahasiaannya?',
+            description: 'Seluruh berkas dan percakapan dilindungi standar etika profesi dan enkripsi.',
+          },
+          {
+            id: 'cf_2',
+            title: 'Bagaimana cara menjadwal ulang janji temu?',
+            description: 'Perubahan jadwal dapat dilakukan maksimal 12 jam sebelum sesi berlangsung.',
+          },
+        ],
+      },
+      {
+        id: makeBlockId('cta', 4),
+        type: 'cta',
+        visible: true,
+        eyebrow: 'Reservasi',
+        heading: 'Siap Memilih Jadwal Sesi Anda?',
+        subheading: 'Admin kami siap membantu mencocokkan slot waktu terbaik dalam 1×24 jam.',
+        ctaLabel: 'Buat Janji Temu',
+        ctaHref: '#features',
+        alignment: 'center',
+      },
+    ],
+  },
+  {
+    id: 'builder-course-workshop',
+    service: 'builder',
+    name: 'Kelas Online, Bootcamp & Workshop',
+    category: 'Edukasi & Kelas',
+    tagline: 'Struktur silabus, jadwal cohort, testimoni alumni, dan pendaftaran peserta.',
+    theme: {
+      accentHex: '#4F46E5',
+      surfaceMode: 'light',
+      fontStyle: 'modern',
+      borderRadius: 'medium',
+    },
+    defaultSettings: {
+      containerWidth: 'standard',
+      heroVariant: 'split',
+      showSectionIndex: true,
+      ctaStyle: 'solid',
+    },
+    buildBlocks: (siteName, hostname) => [
+      {
+        id: makeBlockId('hero', 1),
+        type: 'hero',
+        visible: true,
+        eyebrow: `${hostname} · Pendaftaran Batch Baru`,
+        heading: `${siteName} — Belajar Praktis dari Studi Kasus Nyata`,
+        subheading:
+          'Program intensif 4 minggu bersama mentor praktisi, lengkap dengan sesi live review, rekaman seumur hidup, dan proyek portofolio.',
+        ctaLabel: 'Daftar Batch Ini',
+        ctaHref: '#pricing',
+        secondaryCtaLabel: 'Lihat Kurikulum',
+        alignment: 'left',
+      },
+      {
+        id: makeBlockId('feat', 2),
+        type: 'features',
+        visible: true,
+        eyebrow: 'Kurikulum Terstruktur',
+        heading: 'Apa yang Akan Anda Bangun',
+        items: [
+          {
+            id: 'cw_1',
+            title: 'Minggu 1–2: Fondasi & Arsitektur',
+            description: 'Memahami pola kerja standar industri dari nol hingga prototipe.',
+            meta: 'Modul 01–04',
+          },
+          {
+            id: 'cw_2',
+            title: 'Minggu 3: Proyek Mandiri',
+            description: 'Membangun aplikasi atau karya nyata dengan umpan balik langsung mentor.',
+            meta: 'Studi Kasus',
+          },
+          {
+            id: 'cw_3',
+            title: 'Minggu 4: Rilis & Demo Day',
+            description: 'Presentasi karya akhir dan penyiapan portofolio siap dilamar.',
+            meta: 'Sertifikat',
+          },
+        ],
+      },
+      {
+        id: makeBlockId('testi', 3),
+        type: 'testimonials',
+        visible: true,
+        eyebrow: 'Suara Alumni',
+        heading: 'Pengalaman Peserta Batch Sebelumnya',
+        items: [
+          {
+            id: 'ct_1',
+            title: 'Bagas Mahendra',
+            description: 'Materinya langsung bisa dipraktikkan di kantor dan review tugasnya sangat detail.',
+            meta: 'Alumni Batch 03',
+          },
+          {
+            id: 'ct_2',
+            title: 'Sinta Dewi',
+            description: 'Dari nol sampai punya 2 proyek live dalam sebulan. Mentornya responsif.',
+            meta: 'Alumni Batch 04',
+          },
+        ],
+      },
+      {
+        id: makeBlockId('price', 4),
+        type: 'pricing',
+        visible: true,
+        eyebrow: 'Investasi Belajar',
+        heading: 'Pilih Jalur Peserta',
+        items: [
+          {
+            id: 'cp_1',
+            title: 'Self-Paced',
+            description: 'Akses seluruh rekaman video, modul PDF, dan forum komunitas.',
+            meta: 'Rp 299.000',
+          },
+          {
+            id: 'cp_2',
+            title: 'Live Cohort + Review',
+            description: '8 sesi live interaktif, bedah proyek mingguan, dan sertifikat kelulusan.',
+            meta: 'Rp 799.000',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'builder-architecture-studio',
+    service: 'builder',
+    name: 'Studio Arsitektur, Interior & Fotografi',
+    category: 'Kreatif & Visual',
+    tagline: 'Estetika editorial lebar bergaris tajam untuk memamerkan karya ruang & visual.',
+    theme: {
+      accentHex: '#1E293B',
+      surfaceMode: 'light',
+      fontStyle: 'editorial',
+      borderRadius: 'sharp',
+    },
+    defaultSettings: {
+      containerWidth: 'wide',
+      heroVariant: 'editorial',
+      showSectionIndex: true,
+      ctaStyle: 'outline',
+    },
+    buildBlocks: (siteName, hostname) => [
+      {
+        id: makeBlockId('hero', 1),
+        type: 'hero',
+        visible: true,
+        eyebrow: `${hostname} · Studio Visual & Ruang`,
+        heading: `${siteName} — Merancang Ruang yang Tenang & Fungsional`,
+        subheading:
+          'Karya arsitektur hunian tropis, tata interior komersial, dan dokumentasi visual yang mengutamakan cahaya alami serta kejujuran material.',
+        ctaLabel: 'Lihat Karya Terpilih',
+        ctaHref: '#features',
+        alignment: 'left',
+      },
+      {
+        id: makeBlockId('feat', 2),
+        type: 'features',
+        visible: true,
+        eyebrow: 'Karya Terpilih 2024–2026',
+        heading: 'Indeks Proyek Studio',
+        items: [
+          {
+            id: 'ar_1',
+            title: 'Rumah Teduh Bintaro',
+            description: 'Hunian dua lantai dengan taman dalam dan ventilasi silang alami.',
+            meta: 'Residensial · 240 m²',
+          },
+          {
+            id: 'ar_2',
+            title: 'Kedai Ruang Utara',
+            description: 'Renovasi ruang kopi berbahan batu alam, kayu jati, dan baja ekspos.',
+            meta: 'Komersial · 110 m²',
+          },
+          {
+            id: 'ar_3',
+            title: 'Galeri Mini Kemang',
+            description: 'Ruang pamer modular dengan pencahayaan terarah untuk pameran bergilir.',
+            meta: 'Kultural · 180 m²',
+          },
+        ],
+      },
+      {
+        id: makeBlockId('richtext', 3),
+        type: 'richtext',
+        visible: true,
+        eyebrow: 'Pendekatan Studio',
+        heading: 'Dari Sketsa Awal Hingga Serah Terima',
+        body: '## Proses Kolaboratif\n\nSetiap proyek dimulai dari riset tapak, arah matahari, dan kebiasaan penghuni.\n\n- Survei lokasi & studi kelayakan ruang\n- Pengembangan konsep 3D & pemilihan material\n- Gambar kerja lengkap & supervisi berkala di lapangan',
+      },
+      {
+        id: makeBlockId('cta', 4),
+        type: 'cta',
+        visible: true,
+        eyebrow: 'Komisi Proyek Baru',
+        heading: 'Diskusikan Rencana Ruang Anda',
+        subheading: 'Tersedia slot pengerjaan baru untuk kuartal mendatang di Jabodetabek, Bandung, dan Bali.',
+        ctaLabel: 'Kirim Brief Proyek',
+        ctaHref: '#features',
+        alignment: 'center',
+      },
+    ],
+  },
+];
+
+// =============================================================================
+// VZ BUSINESS MARKETPLACE TEMPLATES (8 Curated Templates — business.vz.gay)
+// =============================================================================
+
+export const BUSINESS_TEMPLATES: readonly BusinessSiteTemplate[] = [
+  {
+    id: 'biz-kuliner-store',
+    service: 'business',
+    name: 'Etalase Kuliner & Kopi UMKM',
+    category: 'Kuliner & F&B',
+    tagline: 'Katalog produk responsif + keranjang QRIS untuk kopi, bakery, dan kuliner lokal.',
+    theme: {
+      accentHex: '#B45309',
+      surfaceMode: 'light',
+      fontStyle: 'editorial',
+      borderRadius: 'soft',
+    },
+    defaultSettings: {
+      catalogColumns: 3,
+      showStockCount: true,
+      showSku: true,
+      buyButtonLabel: 'Tambah ke Keranjang',
+      promoBanner: 'Gratis ongkir area kota min. belanja Rp100.000 · Pembayaran QRIS instan',
+    },
+    buildBlocks: (siteName, hostname) => [
+      {
+        id: makeBlockId('hero', 1),
         type: 'hero',
         visible: true,
         eyebrow: `${hostname} · Etalase Resmi`,
-        heading: `${siteName} — Pesan Menu Segar Langsung dari Dapur`,
+        heading: `${siteName} — Segar Setiap Hari, Pesan Langsung dari Dapur`,
         subheading:
-          'Dibuat segar setiap hari dengan pilihan pembayaran QRIS praktis dan pengiriman instan.',
-        ctaLabel: 'Lihat Katalog Menu',
+          'Pilih menu favorit Anda langsung dari katalog di bawah dan selesaikan transaksi cepat melalui QRIS tanpa potongan perantara.',
+        ctaLabel: 'Belanja Sekarang',
         ctaHref: '#catalog',
         alignment: 'left',
       },
       {
-        id: 'tpl_cat_food',
+        id: makeBlockId('cat', 2),
         type: 'catalog',
         visible: true,
-        eyebrow: 'Menu Terlaris',
-        heading: 'Katalog Produk Pilihan',
-        subheading: 'Klik Tambah ke Keranjang untuk langsung memesan lewat checkout QRIS.',
+        eyebrow: 'Menu & Katalog Aktif',
+        heading: 'Produk Tersedia Hari Ini',
+        subheading: 'Stok diperbarui langsung dari studio VZ Business.',
+        alignment: 'left',
       },
       {
-        id: 'tpl_feat_food',
+        id: makeBlockId('feat', 3),
         type: 'features',
         visible: true,
-        eyebrow: 'Jaminan Belanja',
-        heading: 'Kenapa Belanja di Toko Kami',
+        eyebrow: 'Jaminan Mutu',
+        heading: 'Kenapa Pesan Langsung di Toko Kami',
         items: [
           {
-            id: 'fd_1',
-            title: 'Bahan Segar Pilihan',
-            description: 'Diproses harian tanpa bahan pengawet berlebih untuk rasa terbaik.',
-            meta: 'Kualitas',
+            id: 'ku_1',
+            title: 'Diproses Segar Harian',
+            description: 'Pesanan dikirim di hari yang sama setelah konfirmasi pembayaran.',
+            meta: 'Fresh Batch',
           },
           {
-            id: 'fd_2',
-            title: 'Checkout QRIS Cepat',
-            description: 'Pembayaran instan dari semua e-wallet dan mobile banking Indonesia.',
-            meta: 'Pembayaran',
+            id: 'ku_2',
+            title: 'Pembayaran QRIS Instan',
+            description: 'Dukung seluruh e-wallet dan m-banking Indonesia tanpa biaya tambahan.',
+            meta: 'QRIS Dinamis',
           },
           {
-            id: 'fd_3',
-            title: 'Pengemasan Aman',
-            description: 'Segel rapi agar produk tetap terjaga sampai di alamat Anda.',
-            meta: 'Pengiriman',
+            id: 'ku_3',
+            title: 'Harga Resmi Tanpa Markup',
+            description: 'Lebih hemat dibandingkan memesan melalui aplikasi pihak ketiga.',
+            meta: 'Harga Langsung',
           },
         ],
       },
@@ -393,51 +1157,59 @@ export const SITE_TEMPLATES: readonly SiteTemplateDefinition[] = [
     id: 'biz-digital-goods',
     service: 'business',
     name: 'Toko Produk Digital & Lisensi',
-    tagline: 'Tampilan gelap premium untuk jual preset, template, e-book, dan akses kursus.',
     category: 'Produk Digital',
+    tagline: 'Etalase modern untuk jual preset, e-book, UI kit, atau template produktivitas.',
     theme: {
-      accentHex: '#2563EB',
+      accentHex: '#3B82F6',
       surfaceMode: 'dark',
-      fontStyle: 'modern',
-      borderRadius: 'medium',
+      fontStyle: 'mono',
+      borderRadius: 'sharp',
+    },
+    defaultSettings: {
+      catalogColumns: 2,
+      showStockCount: false,
+      showSku: true,
+      buyButtonLabel: 'Beli Lisensi Instan',
+      promoBanner: 'Unduhan otomatis setelah konfirmasi QRIS · Termasuk pembaruan minor gratis',
     },
     buildBlocks: (siteName, hostname) => [
       {
-        id: 'tpl_hero_dig',
+        id: makeBlockId('hero', 1),
         type: 'hero',
         visible: true,
-        eyebrow: `${hostname} · Digital Store`,
-        heading: `Aset Digital & Template Siap Pakai dari ${siteName}`,
+        eyebrow: `${hostname} · Digital Storefront`,
+        heading: `${siteName} — Aset Digital Siap Pakai untuk Kreator`,
         subheading:
-          'Unduh instan setelah pembayaran terkonfirmasi. Cocok untuk kreator, tim desain, dan UMKM.',
-        ctaLabel: 'Jelajahi Aset',
+          'Unduh instan setelah pembayaran terverifikasi. Termasuk pembaruan versi minor gratis dan lisensi penggunaan komersial.',
+        ctaLabel: 'Lihat Katalog Digital',
         ctaHref: '#catalog',
         alignment: 'left',
       },
       {
-        id: 'tpl_cat_dig',
+        id: makeBlockId('cat', 2),
         type: 'catalog',
         visible: true,
-        eyebrow: 'Rilis Terbaru',
-        heading: 'Katalog Produk Digital',
-        subheading: 'Lisensi jelas dengan pembaruan berkala tanpa biaya tersembunyi.',
+        eyebrow: 'Produk Digital',
+        heading: 'Koleksi Template & Lisensi',
+        subheading: 'Setiap pembelian disertai tautan unduhan cepat dan catatan rilis.',
+        alignment: 'left',
       },
       {
-        id: 'tpl_faq_dig',
+        id: makeBlockId('faq', 3),
         type: 'faq',
         visible: true,
-        eyebrow: 'Panduan Pembelian',
-        heading: 'Pertanyaan Seputar Lisensi & Unduhan',
+        eyebrow: 'Lisensi & Pengiriman',
+        heading: 'Informasi Pembelian Produk Digital',
         items: [
           {
             id: 'dg_1',
-            title: 'Bagaimana cara menerima file setelah checkout?',
-            description: 'Tautan unduhan aktif langsung tersedia segera setelah transaksi QRIS berhasil.',
+            title: 'Bagaimana cara mendapatkan file setelah membayar?',
+            description: 'Tautan unduhan otomatis dikirim ke email Anda segera setelah QRIS terverifikasi.',
           },
           {
             id: 'dg_2',
-            title: 'Apakah boleh dipakai untuk proyek klien?',
-            description: 'Ya, setiap produk dilengkapi ringkasan lisensi komersial standar.',
+            title: 'Apakah boleh digunakan untuk proyek klien?',
+            description: 'Ya, lisensi standar mencakup penggunaan pribadi dan proyek klien komersial.',
           },
         ],
       },
@@ -447,100 +1219,435 @@ export const SITE_TEMPLATES: readonly SiteTemplateDefinition[] = [
     id: 'biz-boutique-fashion',
     service: 'business',
     name: 'Butik & Gaya Hidup Minimalis',
-    tagline: 'Tipografi editorial dengan katalog produk rapi dan ulasan pelanggan.',
     category: 'Fashion & Gaya Hidup',
+    tagline: 'Tata letak lapang beraksen hangat untuk brand lokal, aksesori, dan kerajinan.',
+    theme: {
+      accentHex: '#BE185D',
+      surfaceMode: 'light',
+      fontStyle: 'editorial',
+      borderRadius: 'soft',
+    },
+    defaultSettings: {
+      catalogColumns: 3,
+      showStockCount: true,
+      showSku: false,
+      buyButtonLabel: 'Masukkan Tas Belanja',
+      promoBanner: 'Koleksi Kapsul Terbatas · Tukar ukuran gratis dalam 7 hari',
+    },
+    buildBlocks: (siteName, hostname) => [
+      {
+        id: makeBlockId('hero', 1),
+        type: 'hero',
+        visible: true,
+        eyebrow: `${hostname} · Koleksi Musim Ini`,
+        heading: `${siteName} — Dibuat Terbatas, Dipakai Bertahun-tahun`,
+        subheading:
+          'Koleksi kapsul produksi lokal dalam jumlah terbatas dengan bahan pilihan dan pengemasan ramah lingkungan.',
+        ctaLabel: 'Eksplorasi Koleksi',
+        ctaHref: '#catalog',
+        alignment: 'center',
+      },
+      {
+        id: makeBlockId('cat', 2),
+        type: 'catalog',
+        visible: true,
+        eyebrow: 'Katalog Butik',
+        heading: 'Edisi Tersedia',
+        subheading: 'Stok diperbarui otomatis untuk setiap ukuran dan warna.',
+        alignment: 'left',
+      },
+      {
+        id: makeBlockId('cta', 3),
+        type: 'cta',
+        visible: true,
+        eyebrow: 'Pesanan Khusus & Grosir',
+        heading: 'Butuh Paket Kado atau Kerja Sama Stokis?',
+        subheading: 'Hubungi tim butik kami untuk penawaran khusus pembelian rombongan.',
+        ctaLabel: 'Hubungi Butik',
+        ctaHref: '#catalog',
+        alignment: 'center',
+      },
+    ],
+  },
+  {
+    id: 'biz-tech-gadgets',
+    service: 'business',
+    name: 'Toko Gadget, Aksesori & Elektronik',
+    category: 'Elektronik',
+    tagline: 'Katalog presisi dengan kode SKU, stok real-time, dan info garansi resmi.',
+    theme: {
+      accentHex: '#0F766E',
+      surfaceMode: 'light',
+      fontStyle: 'modern',
+      borderRadius: 'sharp',
+    },
+    defaultSettings: {
+      catalogColumns: 3,
+      showStockCount: true,
+      showSku: true,
+      buyButtonLabel: 'Pesan Unit Sekarang',
+      promoBanner: 'Garansi resmi 12 bulan · Cek nomor seri & SKU langsung di katalog',
+    },
+    buildBlocks: (siteName, hostname) => [
+      {
+        id: makeBlockId('hero', 1),
+        type: 'hero',
+        visible: true,
+        eyebrow: `${hostname} · Authorized Gear`,
+        heading: `${siteName} — Perangkat Pilihan Bergaransi Resmi`,
+        subheading:
+          'Keyboard mekanikal, charger GaN, hub USB-C, dan aksesori kerja yang sudah melalui uji kualitas sebelum dikirim.',
+        ctaLabel: 'Lihat Katalog Unit',
+        ctaHref: '#catalog',
+        alignment: 'left',
+      },
+      {
+        id: makeBlockId('cat', 2),
+        type: 'catalog',
+        visible: true,
+        eyebrow: 'Stok Gudang Hari Ini',
+        heading: 'Unit & Aksesori Siap Kirim',
+        subheading: 'Kode SKU tercantum jelas untuk verifikasi varian & garansi.',
+        alignment: 'left',
+      },
+      {
+        id: makeBlockId('feat', 3),
+        type: 'features',
+        visible: true,
+        eyebrow: 'Standar Pengiriman',
+        heading: 'Aman Sampai Tujuan',
+        items: [
+          {
+            id: 'tg_1',
+            title: 'Segel Pabrik & QC Cek',
+            description: 'Setiap unit diverifikasi nomor serinya sebelum dikemas.',
+            meta: '100% Original',
+          },
+          {
+            id: 'tg_2',
+            title: 'Kemas Kardus + Bubble Ganda',
+            description: 'Perlindungan benturan standar ekspedisi seluruh Indonesia.',
+            meta: 'Asuransi Aktif',
+          },
+          {
+            id: 'tg_3',
+            title: 'Klaim Garansi Dibantu Penuh',
+            description: 'Cukup simpan nomor invoice & SKU untuk proses penggantian cepat.',
+            meta: '12 Bulan',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'biz-florist-hampers',
+    service: 'business',
+    name: 'Toko Bunga, Kado & Hampers Musiman',
+    category: 'Kado & Hampers',
+    tagline: 'Etalase 2 kolom yang lapang untuk rangkaian bunga, bingkisan, dan kado korporat.',
+    theme: {
+      accentHex: '#0F766E',
+      surfaceMode: 'light',
+      fontStyle: 'editorial',
+      borderRadius: 'soft',
+    },
+    defaultSettings: {
+      catalogColumns: 2,
+      showStockCount: true,
+      showSku: false,
+      buyButtonLabel: 'Pesan & Tulis Kartu',
+      promoBanner: 'Pengiriman Same-Day tersedia untuk pesanan sebelum pukul 14.00 WIB',
+    },
+    buildBlocks: (siteName, hostname) => [
+      {
+        id: makeBlockId('hero', 1),
+        type: 'hero',
+        visible: true,
+        eyebrow: `${hostname} · Studio Bunga & Kado`,
+        heading: `${siteName} — Rangkaian Segar & Hampers Penuh Makna`,
+        subheading:
+          'Dirangkai manual setiap pagi dengan bunga segar pilihan dan kartu ucapan personal yang ditulis sesuai pesan Anda.',
+        ctaLabel: 'Pilih Rangkaian',
+        ctaHref: '#catalog',
+        alignment: 'center',
+      },
+      {
+        id: makeBlockId('cat', 2),
+        type: 'catalog',
+        visible: true,
+        eyebrow: 'Pilihan Populer',
+        heading: 'Buket & Paket Hampers Tersedia',
+        subheading: 'Setiap paket sudah termasuk kartu ucapan dan kotak pelindung.',
+        alignment: 'left',
+      },
+      {
+        id: makeBlockId('testi', 3),
+        type: 'testimonials',
+        visible: true,
+        eyebrow: 'Ulasan Pembeli',
+        heading: 'Dipercaya untuk Momen Penting',
+        items: [
+          {
+            id: 'fh_1',
+            title: 'Dina Larasati',
+            description: 'Bunganya masih sangat segar saat sampai dan pengemasannya elegan.',
+            meta: 'Pesanan Same-Day',
+          },
+          {
+            id: 'fh_2',
+            title: 'Tim HR Nusantara',
+            description: 'Pesan 35 box hampers akhir tahun, semua terkirim rapi tepat waktu.',
+            meta: 'Klien Korporat',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'biz-beauty-skincare',
+    service: 'business',
+    name: 'Brand Skincare, Parfum & Perawatan',
+    category: 'Kecantikan',
+    tagline: 'Etalase bersih berfokus pada manfaat bahan aktif, testimoni, dan paket bundling.',
+    theme: {
+      accentHex: '#BE185D',
+      surfaceMode: 'light',
+      fontStyle: 'modern',
+      borderRadius: 'soft',
+    },
+    defaultSettings: {
+      catalogColumns: 3,
+      showStockCount: false,
+      showSku: false,
+      buyButtonLabel: 'Tambah ke Keranjang',
+      promoBanner: 'BPOM terdaftar · Gratis pouch travel untuk pembelian paket bundling',
+    },
+    buildBlocks: (siteName, hostname) => [
+      {
+        id: makeBlockId('hero', 1),
+        type: 'hero',
+        visible: true,
+        eyebrow: `${hostname} · Official Store`,
+        heading: `${siteName} — Formula Lembut untuk Rutinitas Harian`,
+        subheading:
+          'Dikembangkan dengan bahan aktif teruji dermatologis, tanpa pewangi berlebih, dan aman dipakai setiap hari di iklim tropis.',
+        ctaLabel: 'Lihat Produk',
+        ctaHref: '#catalog',
+        alignment: 'left',
+      },
+      {
+        id: makeBlockId('cat', 2),
+        type: 'catalog',
+        visible: true,
+        eyebrow: 'Rangkaian Perawatan',
+        heading: 'Produk & Paket Bundling',
+        subheading: 'Pilih satuan atau paket hemat untuk perawatan pagi & malam.',
+        alignment: 'left',
+      },
+      {
+        id: makeBlockId('faq', 3),
+        type: 'faq',
+        visible: true,
+        eyebrow: 'Panduan Pemakaian',
+        heading: 'Pertanyaan Seputar Formula',
+        items: [
+          {
+            id: 'bs_1',
+            title: 'Apakah cocok untuk kulit sensitif?',
+            description: 'Formula kami bebas alkohol keras dan telah melewati uji iritasi ringan.',
+          },
+          {
+            id: 'bs_2',
+            title: 'Bagaimana urutan pemakaian yang disarankan?',
+            description: 'Mulai dari pembersih lembut, serum hidrasi, lalu pelembap dan tabir surya di pagi hari.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'biz-service-booking',
+    service: 'business',
+    name: 'Paket Jasa, Foto & Reservasi Studio',
+    category: 'Jasa & Booking',
+    tagline: 'Jual paket pemotretan, sewa studio, atau jasa kreatif langsung lewat checkout QRIS.',
+    theme: {
+      accentHex: '#0F766E',
+      surfaceMode: 'light',
+      fontStyle: 'modern',
+      borderRadius: 'medium',
+    },
+    defaultSettings: {
+      catalogColumns: 2,
+      showStockCount: true,
+      showSku: true,
+      buyButtonLabel: 'Amankan Slot Booking',
+      promoBanner: 'DP aman via QRIS · Konfirmasi jadwal langsung setelah pembayaran',
+    },
+    buildBlocks: (siteName, hostname) => [
+      {
+        id: makeBlockId('hero', 1),
+        type: 'hero',
+        visible: true,
+        eyebrow: `${hostname} · Booking Langsung`,
+        heading: `${siteName} — Pilih Paket Jasa & Kunci Jadwal Anda`,
+        subheading:
+          'Harga transparan tanpa biaya tersembunyi. Pilih paket yang sesuai, bayar tanda jadi via QRIS, dan jadwal otomatis terkunci.',
+        ctaLabel: 'Lihat Paket Booking',
+        ctaHref: '#catalog',
+        alignment: 'left',
+      },
+      {
+        id: makeBlockId('cat', 2),
+        type: 'catalog',
+        visible: true,
+        eyebrow: 'Paket Tersedia',
+        heading: 'Katalog Layanan & Slot Studio',
+        subheading: 'Angka stok menunjukkan kuota slot yang tersisa minggu ini.',
+        alignment: 'left',
+      },
+      {
+        id: makeBlockId('cta', 3),
+        type: 'cta',
+        visible: true,
+        eyebrow: 'Butuh Paket Kustom?',
+        heading: 'Produksi Skala Besar atau Proyek Multi-Hari?',
+        subheading: 'Tim produksi kami siap menyiapkan penawaran khusus sesuai daftar kebutuhan Anda.',
+        ctaLabel: 'Minta Penawaran',
+        ctaHref: '#catalog',
+        alignment: 'center',
+      },
+    ],
+  },
+  {
+    id: 'biz-wholesale-reseller',
+    service: 'business',
+    name: 'Katalog Grosir, Pre-Order & Reseller',
+    category: 'Grosir & B2B',
+    tagline: 'Katalog padat bergaya B2B dengan SKU, stok gudang, dan alur pemesanan partai.',
+    theme: {
+      accentHex: '#334155',
+      surfaceMode: 'light',
+      fontStyle: 'modern',
+      borderRadius: 'sharp',
+    },
+    defaultSettings: {
+      catalogColumns: 3,
+      showStockCount: true,
+      showSku: true,
+      buyButtonLabel: 'Tambah ke Order Grosir',
+      promoBanner: 'Harga bertingkat untuk mitra reseller · Minimum order fleksibel',
+    },
+    buildBlocks: (siteName, hostname) => [
+      {
+        id: makeBlockId('hero', 1),
+        type: 'hero',
+        visible: true,
+        eyebrow: `${hostname} · Portal Grosir & Mitra`,
+        heading: `${siteName} — Suplai Stabil & Harga Pabrik Langsung`,
+        subheading:
+          'Pantau ketersediaan stok harian per SKU dan ajukan pesanan grosir atau pre-order langsung dari katalog resmi kami.',
+        ctaLabel: 'Buka Daftar Harga Grosir',
+        ctaHref: '#catalog',
+        alignment: 'left',
+      },
+      {
+        id: makeBlockId('cat', 2),
+        type: 'catalog',
+        visible: true,
+        eyebrow: 'Katalog B2B & SKU',
+        heading: 'Daftar Produk Siap Distribusi',
+        subheading: 'Gunakan kode SKU saat menghubungi admin untuk pengiriman kargo.',
+        alignment: 'left',
+      },
+      {
+        id: makeBlockId('feat', 3),
+        type: 'features',
+        visible: true,
+        eyebrow: 'Keuntungan Mitra',
+        heading: 'Dukungan Penuh untuk Reseller',
+        items: [
+          {
+            id: 'ws_1',
+            title: 'Stok Terpantau Real-Time',
+            description: 'Tidak perlu menunggu balasan manual untuk mengecek ketersediaan.',
+            meta: 'Sinkron Gudang',
+          },
+          {
+            id: 'ws_2',
+            title: 'Invoice & Faktur Rapi',
+            description: 'Setiap pesanan tercatat lengkap dengan kode SKU dan rincian jumlah.',
+            meta: 'Siap Pembukuan',
+          },
+          {
+            id: 'ws_3',
+            title: 'Pengiriman Kargo Nasional',
+            description: 'Bekerja sama dengan ekspedisi darat, laut, dan udara ke seluruh kota.',
+            meta: 'Kargo Cepat',
+          },
+        ],
+      },
+    ],
+  },
+];
+
+// =============================================================================
+// GO-BLOG TEMPLATES (8 Curated Templates — go-blog.vz.gay)
+// =============================================================================
+
+export const BLOG_TEMPLATES: readonly BlogSiteTemplate[] = [
+  {
+    id: 'blog-editorial-magazine',
+    service: 'blog',
+    name: 'Majalah & Publikasi Editorial',
+    category: 'Editorial & Opini',
+    tagline: 'Layout majalah dengan artikel sorotan utama, waktu baca, dan RSS 2.0 penuh.',
     theme: {
       accentHex: '#B45309',
       surfaceMode: 'light',
       fontStyle: 'editorial',
       borderRadius: 'sharp',
     },
-    buildBlocks: (siteName, hostname) => [
-      {
-        id: 'tpl_hero_boutique',
-        type: 'hero',
-        visible: true,
-        eyebrow: `${hostname} · Koleksi Musiman`,
-        heading: `${siteName} — Koleksi Kurasi Berkualitas`,
-        subheading:
-          'Potongan klasik, bahan nyaman dipakai seharian, diproduksi dalam jumlah terbatas.',
-        ctaLabel: 'Belanja Koleksi',
-        ctaHref: '#catalog',
-        alignment: 'center',
-      },
-      {
-        id: 'tpl_cat_boutique',
-        type: 'catalog',
-        visible: true,
-        eyebrow: 'Koleksi Aktif',
-        heading: 'Produk Tersedia',
-      },
-      {
-        id: 'tpl_testi_boutique',
-        type: 'testimonials',
-        visible: true,
-        eyebrow: 'Ulasan Pembeli',
-        heading: 'Kesan Pelanggan Kami',
-        items: [
-          {
-            id: 'bt_1',
-            title: 'Sinta Larasati',
-            description: 'Jahitannya sangat rapi dan pengirimannya cepat sekali.',
-            meta: 'Pembeli Terverifikasi',
-          },
-          {
-            id: 'bt_2',
-            title: 'Bagas Mahendra',
-            description: 'Warna sesuai foto dan bahannya adem dipakai harian.',
-            meta: 'Pembeli Terverifikasi',
-          },
-        ],
-      },
-    ],
-  },
-
-  // ======================== GO-BLOG TEMPLATES ========================
-  {
-    id: 'blog-editorial-magazine',
-    service: 'blog',
-    name: 'Majalah & Publikasi Editorial',
-    tagline: 'Fokus keterbacaan artikel, arsip RSS 2.0, dan pengantar redaksi yang rapi.',
-    category: 'Editorial & Opini',
-    theme: {
-      accentHex: '#B45309',
-      surfaceMode: 'light',
-      fontStyle: 'editorial',
-      borderRadius: 'medium',
+    defaultSettings: {
+      feedLayout: 'magazine',
+      showReadingTime: true,
+      showAuthorMeta: true,
+      showTags: true,
+      showRssButton: true,
     },
     buildBlocks: (siteName, hostname) => [
       {
-        id: 'tpl_hero_mag',
+        id: makeBlockId('hero', 1),
         type: 'hero',
         visible: true,
-        eyebrow: `${hostname} · Go-Blog Editorial`,
-        heading: `${siteName} — Esai, Catatan & Perspektif`,
+        eyebrow: `${hostname} · Publikasi Go-Blog`,
+        heading: `${siteName} — Esai, Analisis & Catatan Mendalam`,
         subheading:
-          'Publikasi independen dengan tata letak bersih, cepat diakses, dan terindeks rapi di mesin pencari.',
-        ctaLabel: 'Baca Artikel Terbaru',
+          'Ruang baca independen tanpa iklan pop-up. Terhubung dengan RSS 2.0 dan penjadwalan auto-posting harian.',
+        ctaLabel: 'Mulai Membaca',
         ctaHref: '#blog-feed',
-        secondaryCtaLabel: 'Langganan RSS',
+        secondaryCtaLabel: 'Berlangganan RSS',
         alignment: 'left',
       },
       {
-        id: 'tpl_feed_mag',
+        id: makeBlockId('feed', 2),
         type: 'blog_feed',
         visible: true,
-        eyebrow: 'Terbitan Terbaru',
-        heading: 'Arsip Artikel',
-        subheading: 'Setiap tulisan memiliki tautan permanen dan umpan RSS 2.0 otomatis.',
+        eyebrow: 'Edisi Terbaru',
+        heading: 'Artikel Pilihan Redaksi',
+        subheading: 'Artikel pertama tampil sebagai sorotan utama majalah diikuti grid edisi terbaru.',
+        alignment: 'left',
       },
       {
-        id: 'tpl_about_mag',
-        type: 'richtext',
+        id: makeBlockId('cta', 3),
+        type: 'cta',
         visible: true,
-        eyebrow: 'Tentang Publikasi',
-        heading: `Mengenal ${siteName}`,
-        body: '## Catatan Redaksi\n\nPublikasi ini ditulis untuk membagikan ide, rangkuman riset, dan pengalaman lapangan secara jernih.\n\n- Artikel diterbitkan secara berkala melalui Go-Blog.\n- Tersedia umpan RSS 2.0 bagi pembaca setia.',
+        eyebrow: 'Umpan Terbuka',
+        heading: 'Ikuti Tulisan Baru Lewat Pembaca RSS Favorit Anda',
+        subheading: 'Salin tautan RSS 2.0 di pojok kanan atas untuk menerima artikel terbaru secara otomatis.',
+        ctaLabel: 'Baca Arsip',
+        ctaHref: '#blog-feed',
+        alignment: 'center',
       },
     ],
   },
@@ -548,45 +1655,42 @@ export const SITE_TEMPLATES: readonly SiteTemplateDefinition[] = [
     id: 'blog-tech-notes',
     service: 'blog',
     name: 'Dokumentasi & Tech Blog',
-    tagline: 'Mode gelap monospaced ideal untuk tutorial koding, changelog, dan panduan teknis.',
     category: 'Teknologi & Tutorial',
+    tagline: 'Blog teknis mode gelap dengan daftar rapi, tag topik, dan dukungan auto-post.',
     theme: {
-      accentHex: '#2563EB',
+      accentHex: '#38BDF8',
       surfaceMode: 'dark',
       fontStyle: 'mono',
       borderRadius: 'sharp',
     },
+    defaultSettings: {
+      feedLayout: 'list',
+      showReadingTime: true,
+      showAuthorMeta: true,
+      showTags: true,
+      showRssButton: true,
+    },
     buildBlocks: (siteName, hostname) => [
       {
-        id: 'tpl_hero_tech',
+        id: makeBlockId('hero', 1),
         type: 'hero',
         visible: true,
         eyebrow: `${hostname} · Engineering Notes`,
-        heading: `${siteName} — Catatan Teknis & Panduan`,
+        heading: `${siteName} — Catatan Rekayasa & Panduan Praktis`,
         subheading:
-          'Tutorial praktis, arsitektur web modern, dan catatan rilis yang disusun ringkas.',
-        ctaLabel: 'Mulai Membaca',
+          'Dokumentasi arsitektur, tutorial langkah demi langkah, dan post-mortem teknis yang diterbitkan rutin.',
+        ctaLabel: 'Buka Daftar Artikel',
         ctaHref: '#blog-feed',
-        secondaryCtaLabel: 'Feed RSS 2.0',
         alignment: 'left',
       },
       {
-        id: 'tpl_feed_tech',
+        id: makeBlockId('feed', 2),
         type: 'blog_feed',
         visible: true,
-        eyebrow: 'Publikasi Teknis',
-        heading: 'Daftar Panduan & Artikel',
-      },
-      {
-        id: 'tpl_cta_tech',
-        type: 'cta',
-        visible: true,
-        eyebrow: 'Kontribusi',
-        heading: 'Punya topik teknis yang ingin dibahas?',
-        subheading: 'Kirim saran topik atau ikuti pembaruan terbaru lewat RSS.',
-        ctaLabel: 'Hubungi Penulis',
-        ctaHref: 'mailto:hello@vz.gay',
-        alignment: 'center',
+        eyebrow: 'Catatan Terkini',
+        heading: 'Arsip Tutorial & Riset',
+        subheading: 'Terbit otomatis via Go-Blog Studio dan Webhook CI/CD.',
+        alignment: 'left',
       },
     ],
   },
@@ -594,114 +1698,404 @@ export const SITE_TEMPLATES: readonly SiteTemplateDefinition[] = [
     id: 'blog-personal-journal',
     service: 'blog',
     name: 'Jurnal Pribadi Minimalis',
-    tagline: 'Ringan, lapang, dan tenang untuk cerita harian, perjalanan, atau ulasan buku.',
     category: 'Jurnal Pribadi',
+    tagline: 'Fokus murni pada teks tanpa distraksi meta, cocok untuk refleksi dan catatan harian.',
     theme: {
-      accentHex: '#0F172A',
+      accentHex: '#334155',
       surfaceMode: 'light',
       fontStyle: 'editorial',
       borderRadius: 'soft',
     },
+    defaultSettings: {
+      feedLayout: 'list',
+      showReadingTime: false,
+      showAuthorMeta: false,
+      showTags: false,
+      showRssButton: true,
+    },
     buildBlocks: (siteName, hostname) => [
       {
-        id: 'tpl_hero_jrn',
+        id: makeBlockId('hero', 1),
         type: 'hero',
         visible: true,
         eyebrow: hostname,
         heading: siteName,
-        subheading: 'Kumpulan cerita singkat, refleksi, dan dokumentasi perjalanan yang ditulis santai.',
-        ctaLabel: 'Lihat Tulisan',
+        subheading:
+          'Kumpulan catatan singkat tentang perjalanan, buku yang baru selesai dibaca, dan ide-ide harian.',
+        ctaLabel: 'Baca Catatan',
         ctaHref: '#blog-feed',
         alignment: 'center',
       },
       {
-        id: 'tpl_feed_jrn',
+        id: makeBlockId('feed', 2),
         type: 'blog_feed',
         visible: true,
-        eyebrow: 'Tulisan Pilihan',
+        eyebrow: 'Linimasa Tulisan',
         heading: 'Catatan Terbaru',
+        alignment: 'left',
       },
     ],
   },
-] as const;
+  {
+    id: 'blog-newsletter-digest',
+    service: 'blog',
+    name: 'Buletin Mingguan & Newsletter',
+    category: 'Buletin & Opini',
+    tagline: 'Format digest terstruktur untuk edisi mingguan, rangkuman berita, dan kurasi tautan.',
+    theme: {
+      accentHex: '#2563EB',
+      surfaceMode: 'light',
+      fontStyle: 'modern',
+      borderRadius: 'medium',
+    },
+    defaultSettings: {
+      feedLayout: 'magazine',
+      showReadingTime: true,
+      showAuthorMeta: true,
+      showTags: false,
+      showRssButton: true,
+    },
+    buildBlocks: (siteName, hostname) => [
+      {
+        id: makeBlockId('hero', 1),
+        type: 'hero',
+        visible: true,
+        eyebrow: `${hostname} · Terbit Setiap Minggu Pagi`,
+        heading: `${siteName} — Satu Edisi Ringkas Setiap Pekan`,
+        subheading:
+          'Kurasi gagasan terpenting seputar industri, teknologi, dan produktivitas yang bisa selesai dibaca sambil minum kopi.',
+        ctaLabel: 'Baca Edisi Terbaru',
+        ctaHref: '#blog-feed',
+        secondaryCtaLabel: 'Feed RSS',
+        alignment: 'center',
+      },
+      {
+        id: makeBlockId('feed', 2),
+        type: 'blog_feed',
+        visible: true,
+        eyebrow: 'Arsip Edisi',
+        heading: 'Edisi Buletin Terbitan Terbaru',
+        subheading: 'Diterbitkan tepat waktu setiap minggu melalui penjadwal otomatis Go-Blog.',
+        alignment: 'left',
+      },
+      {
+        id: makeBlockId('richtext', 3),
+        type: 'richtext',
+        visible: true,
+        eyebrow: 'Tentang Buletin',
+        heading: 'Format Setiap Edisi',
+        body: '## Ringkas & Langsung ke Inti\n\nSetiap edisi disusun agar mudah dipindai dalam 4 menit:\n\n- 1 bahasan utama mendalam\n- 3 tautan bacaan pilihan pekan ini\n- 1 alat atau buku rekomendasi redaksi',
+      },
+    ],
+  },
+  {
+    id: 'blog-product-changelog',
+    service: 'blog',
+    name: 'Rilis Produk & Catatan Pembaruan',
+    category: 'Produk & Rilis',
+    tagline: 'Halaman changelog kronologis berlabel tag untuk tim produk, aplikasi, dan API.',
+    theme: {
+      accentHex: '#2563EB',
+      surfaceMode: 'light',
+      fontStyle: 'modern',
+      borderRadius: 'sharp',
+    },
+    defaultSettings: {
+      feedLayout: 'list',
+      showReadingTime: false,
+      showAuthorMeta: false,
+      showTags: true,
+      showRssButton: true,
+    },
+    buildBlocks: (siteName, hostname) => [
+      {
+        id: makeBlockId('hero', 1),
+        type: 'hero',
+        visible: true,
+        eyebrow: `${hostname} · Changelog Resmi`,
+        heading: `${siteName} — Pembaruan Fitur & Perbaikan Berkala`,
+        subheading:
+          'Pantau setiap rilis versi baru, peningkatan performa, dan catatan perubahan API secara kronologis.',
+        ctaLabel: 'Lihat Rilis Terbaru',
+        ctaHref: '#blog-feed',
+        alignment: 'left',
+      },
+      {
+        id: makeBlockId('feed', 2),
+        type: 'blog_feed',
+        visible: true,
+        eyebrow: 'Riwayat Versi',
+        heading: 'Catatan Rilis',
+        subheading: 'Terhubung otomatis dengan webhook rilis dan umpan RSS 2.0.',
+        alignment: 'left',
+      },
+    ],
+  },
+  {
+    id: 'blog-research-academic',
+    service: 'blog',
+    name: 'Catatan Riset, Studi Kasus & Esai',
+    category: 'Riset & Kajian',
+    tagline: 'Tata letak bacaan panjang yang teratur untuk peneliti, akademisi, dan analis.',
+    theme: {
+      accentHex: '#1E293B',
+      surfaceMode: 'light',
+      fontStyle: 'editorial',
+      borderRadius: 'sharp',
+    },
+    defaultSettings: {
+      feedLayout: 'list',
+      showReadingTime: true,
+      showAuthorMeta: true,
+      showTags: true,
+      showRssButton: true,
+    },
+    buildBlocks: (siteName, hostname) => [
+      {
+        id: makeBlockId('hero', 1),
+        type: 'hero',
+        visible: true,
+        eyebrow: `${hostname} · Repositori Kajian`,
+        heading: `${siteName} — Kertas Kerja, Data & Telaah Pustaka`,
+        subheading:
+          'Publikasi terbuka hasil riset lapangan, studi kasus metodologi, dan ringkasan literatur untuk pembaca umum maupun peneliti.',
+        ctaLabel: 'Telusuri Publikasi',
+        ctaHref: '#blog-feed',
+        alignment: 'left',
+      },
+      {
+        id: makeBlockId('feed', 2),
+        type: 'blog_feed',
+        visible: true,
+        eyebrow: 'Indeks Publikasi',
+        heading: 'Kajian & Esai Terbaru',
+        subheading: 'Dilengkapi estimasi waktu baca, nama penulis, dan klasifikasi tag topik.',
+        alignment: 'left',
+      },
+    ],
+  },
+  {
+    id: 'blog-review-curation',
+    service: 'blog',
+    name: 'Ulasan Produk, Buku & Kurasi',
+    category: 'Ulasan & Kurasi',
+    tagline: 'Grid 2 kolom rapi untuk ulasan gadget, resensi buku, film, dan daftar rekomendasi.',
+    theme: {
+      accentHex: '#047857',
+      surfaceMode: 'light',
+      fontStyle: 'modern',
+      borderRadius: 'medium',
+    },
+    defaultSettings: {
+      feedLayout: 'grid',
+      showReadingTime: true,
+      showAuthorMeta: true,
+      showTags: true,
+      showRssButton: false,
+    },
+    buildBlocks: (siteName, hostname) => [
+      {
+        id: makeBlockId('hero', 1),
+        type: 'hero',
+        visible: true,
+        eyebrow: `${hostname} · Kurasi & Ulasan Jujur`,
+        heading: `${siteName} — Diuji Langsung Sebelum Direkomendasikan`,
+        subheading:
+          'Resensi mendalam atas buku, perangkat kerja, dan aplikasi pilihan yang benar-benar dipakai sehari-hari.',
+        ctaLabel: 'Lihat Semua Ulasan',
+        ctaHref: '#blog-feed',
+        alignment: 'left',
+      },
+      {
+        id: makeBlockId('feed', 2),
+        type: 'blog_feed',
+        visible: true,
+        eyebrow: 'Ulasan Terbaru',
+        heading: 'Pilihan & Resensi Redaksi',
+        subheading: 'Gunakan tag topik di tiap kartu untuk menelusuri kategori ulasan.',
+        alignment: 'left',
+      },
+    ],
+  },
+  {
+    id: 'blog-travel-culinary',
+    service: 'blog',
+    name: 'Cerita Perjalanan, Kuliner & Foto Esai',
+    category: 'Travel & Kuliner',
+    tagline: 'Layout majalah visual dengan foto sampul lebar untuk kisah kota, kopi, dan rasa.',
+    theme: {
+      accentHex: '#047857',
+      surfaceMode: 'light',
+      fontStyle: 'editorial',
+      borderRadius: 'medium',
+    },
+    defaultSettings: {
+      feedLayout: 'magazine',
+      showReadingTime: true,
+      showAuthorMeta: true,
+      showTags: true,
+      showRssButton: true,
+    },
+    buildBlocks: (siteName, hostname) => [
+      {
+        id: makeBlockId('hero', 1),
+        type: 'hero',
+        visible: true,
+        eyebrow: `${hostname} · Jurnal Perjalanan & Rasa`,
+        heading: `${siteName} — Menyusuri Sudut Kota & Dapur Lokal`,
+        subheading:
+          'Catatan perjalanan pelan, rekomendasi warung tersembunyi, dan foto esai dari berbagai rute di Nusantara.',
+        ctaLabel: 'Mulai Menjelajah',
+        ctaHref: '#blog-feed',
+        secondaryCtaLabel: 'Ikuti RSS',
+        alignment: 'left',
+      },
+      {
+        id: makeBlockId('feed', 2),
+        type: 'blog_feed',
+        visible: true,
+        eyebrow: 'Kisah Terbaru',
+        heading: 'Rute, Kedai & Catatan Lapangan',
+        subheading: 'Unggah foto terkompresi WebP/AVIF di tiap artikel agar tampil ringan & tajam.',
+        alignment: 'left',
+      },
+    ],
+  },
+];
 
-export function getTemplatesForService(service: ServiceType): SiteTemplateDefinition[] {
-  return SITE_TEMPLATES.filter((t) => t.service === service);
+// =============================================================================
+// ISOLATED SERVICE REGISTRY & HELPERS
+// =============================================================================
+
+export const SERVICE_TEMPLATES: {
+  builder: readonly BuilderSiteTemplate[];
+  business: readonly BusinessSiteTemplate[];
+  blog: readonly BlogSiteTemplate[];
+} = {
+  builder: BUILDER_TEMPLATES,
+  business: BUSINESS_TEMPLATES,
+  blog: BLOG_TEMPLATES,
+};
+
+export const SITE_TEMPLATES: readonly SiteTemplateDefinition[] = [
+  ...BUILDER_TEMPLATES,
+  ...BUSINESS_TEMPLATES,
+  ...BLOG_TEMPLATES,
+];
+
+export function getTemplatesForService(
+  service: ServiceType
+): readonly SiteTemplateDefinition[] {
+  return SERVICE_TEMPLATES[service];
+}
+
+export function getTemplateCategoriesForService(service: ServiceType): string[] {
+  const seen = new Set<string>();
+  const categories: string[] = [];
+  for (const tpl of SERVICE_TEMPLATES[service]) {
+    if (!seen.has(tpl.category)) {
+      seen.add(tpl.category);
+      categories.push(tpl.category);
+    }
+  }
+  return categories;
+}
+
+export function findTemplateForService(
+  service: ServiceType,
+  templateId: string | undefined | null
+): SiteTemplateDefinition | null {
+  if (!templateId) return null;
+  return (
+    SERVICE_TEMPLATES[service].find((tpl) => tpl.id === templateId) ?? null
+  );
 }
 
 /**
- * Applies a curated template's layout blocks and theme to an existing site while
- * preserving the site's identity, hostname, posts, products, and settings.
+ * Strictly applies a template ONLY when template.service === site.service.
+ * Cross-service template IDs are rejected (site is returned unchanged) and only
+ * the active service's isolated template settings are written.
  */
 export function applyTemplateToSite(
   site: SiteProject,
   templateId: string
 ): SiteProject {
-  const template = SITE_TEMPLATES.find((t) => t.id === templateId);
-  if (!template) return site;
+  const tpl = findTemplateForService(site.service, templateId);
+  if (!tpl) return site;
 
-  const stamp = Date.now().toString(36);
-  const generatedBlocks = template.buildBlocks(site.name, site.hostname).map((blk, idx) => ({
-    ...blk,
-    id: `${blk.id}_${stamp}_${idx}`,
-    items: blk.items?.map((it, i) => ({ ...it, id: `${it.id}_${stamp}_${i}` })),
-  }));
+  const baseUpdated: SiteProject = {
+    ...site,
+    templateId: tpl.id,
+    theme: { ...tpl.theme },
+    blocks: tpl.buildBlocks(site.name, site.hostname),
+    updatedAt: new Date().toISOString(),
+  };
+
+  if (tpl.service === 'builder') {
+    return {
+      ...baseUpdated,
+      builderSettings: { ...tpl.defaultSettings },
+      businessSettings: undefined,
+      blogSettings: undefined,
+    };
+  }
+
+  if (tpl.service === 'business') {
+    return {
+      ...baseUpdated,
+      businessSettings: { ...tpl.defaultSettings },
+      builderSettings: undefined,
+      blogSettings: undefined,
+    };
+  }
 
   return {
-    ...site,
-    templateId: template.id,
-    theme: { ...template.theme },
-    blocks: generatedBlocks,
+    ...baseUpdated,
+    blogSettings: { ...tpl.defaultSettings },
+    builderSettings: undefined,
+    businessSettings: undefined,
   };
 }
 
-/**
- * Pure block reordering helper for Drag-and-Drop & accessible button controls.
- */
 export function reorderBlocks(
   blocks: SiteBlock[],
   fromIndex: number,
   toIndex: number
 ): SiteBlock[] {
   if (
-    fromIndex === toIndex ||
     fromIndex < 0 ||
     toIndex < 0 ||
     fromIndex >= blocks.length ||
-    toIndex >= blocks.length
+    toIndex >= blocks.length ||
+    fromIndex === toIndex
   ) {
     return blocks;
   }
-  const next = [...blocks];
-  const [moved] = next.splice(fromIndex, 1);
-  next.splice(toIndex, 0, moved);
-  return next;
+  const copy = [...blocks];
+  const [moved] = copy.splice(fromIndex, 1);
+  copy.splice(toIndex, 0, moved);
+  return copy;
 }
 
-/**
- * Pure block duplication helper placing a deep copy directly below the source block.
- */
 export function duplicateBlockAt(
   blocks: SiteBlock[],
   index: number
 ): { blocks: SiteBlock[]; duplicatedId: string | null } {
-  if (index < 0 || index >= blocks.length) {
-    return { blocks, duplicatedId: null };
-  }
-  const source = blocks[index];
-  const stamp = Date.now().toString(36);
-  const rand = Math.random().toString(36).slice(2, 6);
-  const duplicatedId = `blk_${stamp}_${rand}`;
-  const clone: SiteBlock = {
-    ...source,
+  const target = blocks[index];
+  if (!target) return { blocks, duplicatedId: null };
+  const duplicatedId = `blk_${target.type}_${Math.random().toString(36).slice(2, 8)}`;
+  const cloned: SiteBlock = {
+    ...target,
     id: duplicatedId,
-    heading: `${source.heading} (Salinan)`,
-    items: source.items?.map((item, idx) => ({
-      ...item,
-      id: `it_${stamp}_${idx}_${rand}`,
-    })),
+    heading: `${target.heading} (Salinan)`,
+    items: target.items
+      ? target.items.map((item, idx) => ({
+          ...item,
+          id: `${item.id}_copy_${idx}_${Math.random().toString(36).slice(2, 5)}`,
+        }))
+      : undefined,
   };
   const next = [...blocks];
-  next.splice(index + 1, 0, clone);
+  next.splice(index + 1, 0, cloned);
   return { blocks: next, duplicatedId };
 }

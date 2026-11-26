@@ -1,13 +1,36 @@
 'use client';
 
 import { useState } from 'react';
-import { Check, LayoutTemplate, Palette } from 'lucide-react';
+import {
+  Check,
+  LayoutTemplate,
+  Lock,
+  Palette,
+  RotateCcw,
+  SlidersHorizontal,
+} from 'lucide-react';
 import {
   applyTemplateToSite,
-  SITE_TEMPLATES,
-  SITE_THEME_PRESETS,
+  DEFAULT_BLOG_SETTINGS,
+  DEFAULT_BUILDER_SETTINGS,
+  DEFAULT_BUSINESS_SETTINGS,
+  findTemplateForService,
+  getTemplateCategoriesForService,
+  getTemplatesForService,
+  getThemePresetsForService,
+  resolveBlogSettings,
+  resolveBuilderSettings,
+  resolveBusinessSettings,
+  type SiteTemplateDefinition,
 } from '@/lib/templates';
-import type { Language, ServiceType, SiteProject } from '@/lib/types';
+import type {
+  BlogTemplateSettings,
+  BuilderTemplateSettings,
+  BusinessTemplateSettings,
+  Language,
+  ServiceType,
+  SiteProject,
+} from '@/lib/types';
 
 interface TemplatesThemesPanelProps {
   lang: Language;
@@ -15,74 +38,364 @@ interface TemplatesThemesPanelProps {
   onApplySiteUpdate: (updated: SiteProject, toastMsg: string) => void;
 }
 
+const SERVICE_META: Record<
+  ServiceType,
+  {
+    name: string;
+    domainHint: string;
+    settingsTitleId: string;
+    settingsTitleEn: string;
+    settingsDescId: string;
+    settingsDescEn: string;
+  }
+> = {
+  builder: {
+    name: 'VZ Web Builder',
+    domainHint: 'builder.vz.gay',
+    settingsTitleId: 'Setelan Template Khusus VZ Web Builder',
+    settingsTitleEn: 'VZ Web Builder Template Settings',
+    settingsDescId:
+      'Hanya berlaku untuk situs Web Builder ini (lebar kontainer, susunan hero, gaya CTA, nomor seksi). Tidak tersinkron ke Marketplace atau Go-Blog.',
+    settingsDescEn:
+      'Applies only to this Web Builder site (container width, hero layout, CTA style, section numbering). Never synced to Marketplace or Go-Blog.',
+  },
+  business: {
+    name: 'VZ Business Marketplace',
+    domainHint: 'business.vz.gay',
+    settingsTitleId: 'Setelan Template Khusus VZ Business Marketplace',
+    settingsTitleEn: 'VZ Business Marketplace Template Settings',
+    settingsDescId:
+      'Hanya berlaku untuk etalase Marketplace ini (kolom katalog, stok, SKU, label tombol checkout, banner promo). Terpisah penuh dari layanan lain.',
+    settingsDescEn:
+      'Applies only to this Marketplace storefront (catalog columns, stock, SKU, checkout CTA label, promo banner). Fully isolated from other services.',
+  },
+  blog: {
+    name: 'Go-Blog',
+    domainHint: 'go-blog.vz.gay',
+    settingsTitleId: 'Setelan Template Khusus Go-Blog',
+    settingsTitleEn: 'Go-Blog Template Settings',
+    settingsDescId:
+      'Hanya berlaku untuk publikasi Go-Blog ini (layout feed artikel, waktu baca, baris penulis, tag, dan tombol RSS). Terpisah penuh dari layanan lain.',
+    settingsDescEn:
+      'Applies only to this Go-Blog publication (article feed layout, reading time, author meta, tags, RSS button). Fully isolated from other services.',
+  },
+};
+
+function TemplateWireframePreview({ tpl }: { tpl: SiteTemplateDefinition }) {
+  const isDark = tpl.theme.surfaceMode === 'dark';
+  const surfaceClass = isDark
+    ? 'bg-[#0B0D11] border-[#232732]'
+    : 'bg-[#FAFAFA] border-slate-200';
+  const primaryBar = isDark ? 'bg-slate-200/80' : 'bg-slate-800/80';
+  const mutedBar = isDark ? 'bg-slate-500/65' : 'bg-slate-400/65';
+  const cardTile = isDark ? 'bg-[#1A1F2B]' : 'bg-slate-200/85';
+
+  if (tpl.service === 'business') {
+    const cols = tpl.defaultSettings.catalogColumns;
+    return (
+      <div className={`h-28 rounded-lg border p-3 flex flex-col justify-between mb-3 ${surfaceClass}`}>
+        <div className="flex items-center justify-between gap-2">
+          <span
+            className="h-1.5 w-24 rounded-xs"
+            style={{ backgroundColor: tpl.theme.accentHex }}
+          />
+          <span className={`text-[10px] font-mono ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+            {cols} col · {tpl.defaultSettings.showSku ? 'SKU' : 'Clean'}
+          </span>
+        </div>
+        <div className="space-y-1">
+          <div className={`w-2/3 h-2 rounded-xs ${primaryBar}`} />
+          <div className={`w-1/2 h-1.5 rounded-xs ${mutedBar}`} />
+        </div>
+        <div className={`grid ${cols === 2 ? 'grid-cols-2' : 'grid-cols-3'} gap-1.5`}>
+          {Array.from({ length: cols }).map((_, idx) => (
+            <div key={idx} className={`h-7 rounded-xs p-1 flex flex-col justify-end ${cardTile}`}>
+              <span
+                className="h-1.5 w-full rounded-xs opacity-85"
+                style={{ backgroundColor: tpl.theme.accentHex }}
+              />
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (tpl.service === 'blog') {
+    const layout = tpl.defaultSettings.feedLayout;
+    return (
+      <div className={`h-28 rounded-lg border p-3 flex flex-col justify-between mb-3 ${surfaceClass}`}>
+        <div className="flex items-center justify-between gap-2">
+          <span
+            className="h-1.5 w-16 rounded-xs"
+            style={{ backgroundColor: tpl.theme.accentHex }}
+          />
+          <span className={`text-[10px] font-mono ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+            {layout} · {tpl.theme.fontStyle}
+          </span>
+        </div>
+        {layout === 'list' ? (
+          <div className="space-y-1.5">
+            {[0, 1, 2].map((row) => (
+              <div key={row} className={`h-4 rounded-xs px-1.5 flex items-center justify-between ${cardTile}`}>
+                <span className={`h-1.5 w-3/5 rounded-xs ${primaryBar}`} />
+                <span className={`h-1 w-8 rounded-xs ${mutedBar}`} />
+              </div>
+            ))}
+          </div>
+        ) : layout === 'magazine' ? (
+          <div className="space-y-1.5">
+            <div className={`h-7 rounded-xs p-1.5 flex flex-col justify-center gap-1 ${cardTile}`}>
+              <span className={`h-1.5 w-3/4 rounded-xs ${primaryBar}`} />
+              <span className={`h-1 w-1/2 rounded-xs ${mutedBar}`} />
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <div className={`h-5 rounded-xs ${cardTile}`} />
+              <div className={`h-5 rounded-xs ${cardTile}`} />
+            </div>
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-1.5">
+            {[0, 1, 2, 3].map((cell) => (
+              <div key={cell} className={`h-6 rounded-xs p-1 flex flex-col justify-center gap-1 ${cardTile}`}>
+                <span className={`h-1.5 w-4/5 rounded-xs ${primaryBar}`} />
+                <span className={`h-1 w-1/2 rounded-xs ${mutedBar}`} />
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // VZ Web Builder wireframe
+  const centered = tpl.defaultSettings.heroVariant === 'centered';
+  return (
+    <div className={`h-28 rounded-lg border p-3 flex flex-col justify-between mb-3 ${surfaceClass}`}>
+      <div className="flex items-center justify-between gap-2">
+        <span
+          className="h-1.5 w-14 rounded-xs"
+          style={{ backgroundColor: tpl.theme.accentHex }}
+        />
+        <span className={`text-[10px] font-mono ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+          {tpl.defaultSettings.heroVariant} · {tpl.defaultSettings.containerWidth}
+        </span>
+      </div>
+      <div className={`space-y-1.5 ${centered ? 'flex flex-col items-center' : ''}`}>
+        <div className={`w-3/4 h-2.5 rounded-xs ${primaryBar}`} />
+        <div className={`w-1/2 h-1.5 rounded-xs ${mutedBar}`} />
+      </div>
+      <div className="grid grid-cols-3 gap-1.5">
+        {[0, 1, 2].map((col) => (
+          <div key={col} className={`h-4 rounded-xs ${cardTile}`} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function summarizeTemplateDefaults(tpl: SiteTemplateDefinition, lang: Language): string {
+  if (tpl.service === 'builder') {
+    const s = tpl.defaultSettings;
+    return [
+      s.heroVariant,
+      s.containerWidth,
+      s.ctaStyle === 'outline' ? 'CTA outline' : 'CTA solid',
+    ].join(' · ');
+  }
+  if (tpl.service === 'business') {
+    const s = tpl.defaultSettings;
+    return [
+      `${s.catalogColumns} ${lang === 'id' ? 'kolom' : 'cols'}`,
+      s.showStockCount ? (lang === 'id' ? 'Stok tampil' : 'Stock on') : (lang === 'id' ? 'Stok sembunyi' : 'Stock off'),
+      s.showSku ? 'SKU' : 'No SKU',
+    ].join(' · ');
+  }
+  const s = tpl.defaultSettings;
+  return [
+    s.feedLayout,
+    s.showReadingTime ? (lang === 'id' ? 'Waktu baca' : 'Read time') : (lang === 'id' ? 'Ringkas' : 'Minimal'),
+    s.showRssButton ? 'RSS' : 'No RSS',
+  ].join(' · ');
+}
+
 export function TemplatesThemesPanel({
   lang,
   site,
   onApplySiteUpdate,
 }: TemplatesThemesPanelProps) {
-  const [filterService, setFilterService] = useState<ServiceType | 'all'>(site.service);
+  const [selectedCategory, setSelectedCategory] = useState<string>('all');
+
+  const meta = SERVICE_META[site.service];
+  const serviceTemplates = getTemplatesForService(site.service);
+  const categories = getTemplateCategoriesForService(site.service);
+  const serviceThemePresets = getThemePresetsForService(site.service);
+
+  const effectiveCategory =
+    selectedCategory === 'all' || categories.includes(selectedCategory)
+      ? selectedCategory
+      : 'all';
 
   const visibleTemplates =
-    filterService === 'all'
-      ? SITE_TEMPLATES
-      : SITE_TEMPLATES.filter((t) => t.service === filterService);
+    effectiveCategory === 'all'
+      ? serviceTemplates
+      : serviceTemplates.filter((t) => t.category === effectiveCategory);
+
+  const activeTemplate = findTemplateForService(site.service, site.templateId);
+
+  const builderSettings = resolveBuilderSettings(site);
+  const businessSettings = resolveBusinessSettings(site);
+  const blogSettings = resolveBlogSettings(site);
+
+  const updateBuilderSettings = (
+    patch: Partial<BuilderTemplateSettings>,
+    toastMsg: string
+  ) => {
+    onApplySiteUpdate(
+      {
+        ...site,
+        builderSettings: { ...builderSettings, ...patch },
+        businessSettings: undefined,
+        blogSettings: undefined,
+      },
+      toastMsg
+    );
+  };
+
+  const updateBusinessSettings = (
+    patch: Partial<BusinessTemplateSettings>,
+    toastMsg: string
+  ) => {
+    onApplySiteUpdate(
+      {
+        ...site,
+        businessSettings: { ...businessSettings, ...patch },
+        builderSettings: undefined,
+        blogSettings: undefined,
+      },
+      toastMsg
+    );
+  };
+
+  const updateBlogSettings = (
+    patch: Partial<BlogTemplateSettings>,
+    toastMsg: string
+  ) => {
+    onApplySiteUpdate(
+      {
+        ...site,
+        blogSettings: { ...blogSettings, ...patch },
+        builderSettings: undefined,
+        businessSettings: undefined,
+      },
+      toastMsg
+    );
+  };
+
+  const handleResetServiceSettings = () => {
+    if (site.service === 'builder') {
+      const defaults =
+        activeTemplate && activeTemplate.service === 'builder'
+          ? activeTemplate.defaultSettings
+          : DEFAULT_BUILDER_SETTINGS;
+      updateBuilderSettings(
+        defaults,
+        lang === 'id'
+          ? 'Setelan Web Builder dikembalikan ke bawaan template.'
+          : 'Web Builder settings reset to template defaults.'
+      );
+      return;
+    }
+
+    if (site.service === 'business') {
+      const defaults =
+        activeTemplate && activeTemplate.service === 'business'
+          ? activeTemplate.defaultSettings
+          : DEFAULT_BUSINESS_SETTINGS;
+      updateBusinessSettings(
+        defaults,
+        lang === 'id'
+          ? 'Setelan Marketplace dikembalikan ke bawaan template.'
+          : 'Marketplace settings reset to template defaults.'
+      );
+      return;
+    }
+
+    const defaults =
+      activeTemplate && activeTemplate.service === 'blog'
+        ? activeTemplate.defaultSettings
+        : DEFAULT_BLOG_SETTINGS;
+    updateBlogSettings(
+      defaults,
+      lang === 'id'
+        ? 'Setelan Go-Blog dikembalikan ke bawaan template.'
+        : 'Go-Blog settings reset to template defaults.'
+    );
+  };
 
   return (
     <div className="max-w-5xl mx-auto space-y-8">
-      {/* Section 1: Curated Templates */}
+      {/* Section 1: Service-Isolated Template Catalog */}
       <section className="space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-          <div>
-            <h3 className="font-display text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              <LayoutTemplate className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-              <span>
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+            <div>
+              <h3 className="font-display text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <LayoutTemplate className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                <span>
+                  {lang === 'id'
+                    ? `Koleksi Template Khusus ${meta.name} (${serviceTemplates.length})`
+                    : `${meta.name} Dedicated Templates (${serviceTemplates.length})`}
+                </span>
+              </h3>
+              <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
                 {lang === 'id'
-                  ? 'Koleksi Template Siap Pakai (3 Layanan)'
-                  : 'Curated Ready-to-Use Templates (3 Services)'}
+                  ? `Hanya menampilkan template milik ${meta.name} (${meta.domainHint}). Setelan tiap template berdiri sendiri untuk situs ini dan tidak bercampur lintas layanan.`
+                  : `Showing templates strictly scoped to ${meta.name} (${meta.domainHint}). Each template keeps isolated settings for this site without cross-service syncing.`}
+              </p>
+            </div>
+
+            <div className="inline-flex items-center gap-1.5 text-[11px] font-mono text-slate-500 dark:text-slate-400 shrink-0">
+              <Lock className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span>
+                {lang === 'id' ? 'Terkunci ke layanan ini' : 'Isolated to this service'}
               </span>
-            </h3>
-            <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-              {lang === 'id'
-                ? 'Terapkan susunan blok & tema dalam satu klik. Artikel blog, produk katalog, dan alamat subdomain tetap aman.'
-                : 'Apply a layout structure and theme in one click. Existing blog posts, catalog products, and subdomain stay intact.'}
-            </p>
+            </div>
           </div>
 
-          <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-[#181C26] self-start">
-            {(
-              [
-                ['all', lang === 'id' ? 'Semua' : 'All'],
-                ['builder', 'Web Builder'],
-                ['business', 'Marketplace'],
-                ['blog', 'Go-Blog'],
-              ] as const
-            ).map(([key, label]) => (
+          {/* Intra-service category filter (strictly within site.service) */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setSelectedCategory('all')}
+              className={`px-2.5 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer border transition-colors ${
+                effectiveCategory === 'all'
+                  ? 'border-blue-600 bg-blue-600 text-white'
+                  : 'border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#13161C] text-slate-600 dark:text-slate-300 hover:border-slate-300 dark:hover:border-[#3A4256]'
+              }`}
+            >
+              {lang === 'id' ? `Semua (${serviceTemplates.length})` : `All (${serviceTemplates.length})`}
+            </button>
+            {categories.map((cat) => (
               <button
-                key={key}
+                key={cat}
                 type="button"
-                onClick={() => setFilterService(key)}
-                className={`px-2.5 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
-                  filterService === key
-                    ? 'bg-white dark:bg-[#232938] text-slate-900 dark:text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                onClick={() => setSelectedCategory(cat)}
+                className={`px-2.5 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer border transition-colors ${
+                  effectiveCategory === cat
+                    ? 'border-blue-600 bg-blue-600 text-white'
+                    : 'border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#13161C] text-slate-600 dark:text-slate-300 hover:border-slate-300 dark:hover:border-[#3A4256]'
                 }`}
               >
-                {label}
+                {cat}
               </button>
             ))}
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {visibleTemplates.map((tpl) => {
             const isActive = site.templateId === tpl.id;
-            const serviceLabel =
-              tpl.service === 'blog'
-                ? 'Go-Blog'
-                : tpl.service === 'business'
-                  ? 'VZ Business'
-                  : 'VZ Builder';
-
             return (
               <div
                 key={tpl.id}
@@ -93,59 +406,19 @@ export function TemplatesThemesPanel({
                 }`}
               >
                 <div>
-                  {/* Mini structural wireframe preview */}
-                  <div
-                    className={`h-24 rounded-lg border p-3 flex flex-col justify-between mb-3 ${
-                      tpl.theme.surfaceMode === 'dark'
-                        ? 'bg-[#0B0D11] border-[#232732]'
-                        : 'bg-[#FAFAFA] border-slate-200'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span
-                        className="w-14 h-2 rounded-xs"
-                        style={{ backgroundColor: tpl.theme.accentHex }}
-                      />
-                      <span
-                        className={`text-[10px] font-mono ${
-                          tpl.theme.surfaceMode === 'dark' ? 'text-slate-400' : 'text-slate-500'
-                        }`}
-                      >
-                        {tpl.theme.fontStyle}
-                      </span>
-                    </div>
-                    <div className="space-y-1.5">
-                      <div
-                        className={`w-3/4 h-2.5 rounded-xs ${
-                          tpl.theme.surfaceMode === 'dark' ? 'bg-slate-200/80' : 'bg-slate-800/80'
-                        }`}
-                      />
-                      <div
-                        className={`w-1/2 h-1.5 rounded-xs ${
-                          tpl.theme.surfaceMode === 'dark' ? 'bg-slate-500/70' : 'bg-slate-400/70'
-                        }`}
-                      />
-                    </div>
-                    <div className="grid grid-cols-3 gap-1.5">
-                      {[0, 1, 2].map((col) => (
-                        <div
-                          key={col}
-                          className={`h-3 rounded-xs ${
-                            tpl.theme.surfaceMode === 'dark' ? 'bg-[#1A1F2B]' : 'bg-slate-200/80'
-                          }`}
-                        />
-                      ))}
-                    </div>
-                  </div>
+                  <TemplateWireframePreview tpl={tpl} />
 
                   <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                    {serviceLabel} · {tpl.category}
+                    {tpl.category} · {tpl.theme.surfaceMode}
                   </div>
                   <h4 className="mt-1 font-display text-sm font-semibold text-slate-900 dark:text-white">
                     {tpl.name}
                   </h4>
                   <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
                     {tpl.tagline}
+                  </p>
+                  <p className="mt-2 font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                    {summarizeTemplateDefaults(tpl, lang)}
                   </p>
                 </div>
 
@@ -156,11 +429,11 @@ export function TemplatesThemesPanel({
                     onApplySiteUpdate(
                       updated,
                       lang === 'id'
-                        ? `Template "${tpl.name}" diterapkan ke ${site.hostname}.`
-                        : `Template "${tpl.name}" applied to ${site.hostname}.`
+                        ? `Template "${tpl.name}" beserta setelan khususnya diterapkan ke ${site.hostname}.`
+                        : `Template "${tpl.name}" and its dedicated settings applied to ${site.hostname}.`
                     );
                   }}
-                  className={`mt-4 w-full py-2 px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                  className={`mt-4 w-full py-2 px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
                     isActive
                       ? 'bg-blue-600 text-white'
                       : 'bg-slate-900 dark:bg-[#232938] hover:bg-blue-600 text-white'
@@ -183,26 +456,479 @@ export function TemplatesThemesPanel({
         </div>
       </section>
 
-      {/* Section 2: Theme Presets & Typography / Radius Controls */}
+      {/* Section 2: Isolated Per-Service Template Settings */}
+      <section className="pt-6 border-t border-slate-200 dark:border-[#232732] space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 className="font-display text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <SlidersHorizontal className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+              <span>
+                {lang === 'id' ? meta.settingsTitleId : meta.settingsTitleEn}
+              </span>
+            </h3>
+            <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+              {lang === 'id' ? meta.settingsDescId : meta.settingsDescEn}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleResetServiceSettings}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1E2330] whitespace-nowrap shrink-0 self-start cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>
+              {lang === 'id' ? 'Reset Bawaan Template' : 'Reset Template Defaults'}
+            </span>
+          </button>
+        </div>
+
+        {/* Builder-only controls */}
+        {site.service === 'builder' && (
+          <div className="p-5 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] grid grid-cols-1 md:grid-cols-2 gap-5">
+            <div>
+              <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
+                {lang === 'id' ? 'Lebar Kontainer Halaman' : 'Page Container Width'}
+              </span>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    ['compact', lang === 'id' ? 'Ringkas' : 'Compact'],
+                    ['standard', lang === 'id' ? 'Standar' : 'Standard'],
+                    ['wide', lang === 'id' ? 'Lebar' : 'Wide'],
+                  ] as const
+                ).map(([val, label]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() =>
+                      updateBuilderSettings(
+                        { containerWidth: val },
+                        `Lebar kontainer diubah ke ${label}.`
+                      )
+                    }
+                    className={`py-1.5 px-2.5 rounded-lg border text-xs font-medium cursor-pointer ${
+                      builderSettings.containerWidth === val
+                        ? 'border-blue-600 bg-blue-600/10 text-blue-700 dark:text-blue-300'
+                        : 'border-slate-200 dark:border-[#2A303E] text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
+                {lang === 'id' ? 'Susunan Hero Utama' : 'Primary Hero Layout'}
+              </span>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    ['split', 'Split'],
+                    ['centered', lang === 'id' ? 'Terpusat' : 'Centered'],
+                    ['editorial', 'Editorial'],
+                  ] as const
+                ).map(([val, label]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() =>
+                      updateBuilderSettings(
+                        { heroVariant: val },
+                        `Susunan hero diubah ke ${label}.`
+                      )
+                    }
+                    className={`py-1.5 px-2.5 rounded-lg border text-xs font-medium cursor-pointer ${
+                      builderSettings.heroVariant === val
+                        ? 'border-blue-600 bg-blue-600/10 text-blue-700 dark:text-blue-300'
+                        : 'border-slate-200 dark:border-[#2A303E] text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
+                {lang === 'id' ? 'Gaya Tombol CTA' : 'CTA Button Style'}
+              </span>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(
+                  [
+                    ['solid', lang === 'id' ? 'Solid Penuh' : 'Solid Fill'],
+                    ['outline', lang === 'id' ? 'Garis Outline' : 'Outline Border'],
+                  ] as const
+                ).map(([val, label]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() =>
+                      updateBuilderSettings(
+                        { ctaStyle: val },
+                        `Gaya tombol CTA diubah ke ${label}.`
+                      )
+                    }
+                    className={`py-1.5 px-2.5 rounded-lg border text-xs font-medium cursor-pointer ${
+                      builderSettings.ctaStyle === val
+                        ? 'border-blue-600 bg-blue-600/10 text-blue-700 dark:text-blue-300'
+                        : 'border-slate-200 dark:border-[#2A303E] text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 p-3 rounded-lg bg-[#FAFAFA] dark:bg-[#0B0D11] border border-slate-200 dark:border-[#232732]">
+              <div>
+                <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  {lang === 'id' ? 'Nomor Indeks Seksi (01 · 02 · 03)' : 'Section Index Numbers (01 · 02 · 03)'}
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {lang === 'id'
+                    ? 'Tampilkan penomoran struktural di awal setiap seksi halaman.'
+                    : 'Prefix each content section with structured index numbering.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={builderSettings.showSectionIndex}
+                onClick={() =>
+                  updateBuilderSettings(
+                    { showSectionIndex: !builderSettings.showSectionIndex },
+                    builderSettings.showSectionIndex
+                      ? 'Nomor indeks seksi disembunyikan.'
+                      : 'Nomor indeks seksi ditampilkan.'
+                  )
+                }
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer shrink-0 ${
+                  builderSettings.showSectionIndex
+                    ? 'bg-blue-600 text-white'
+                    : 'border border-slate-300 dark:border-[#2A303E] text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                {builderSettings.showSectionIndex
+                  ? lang === 'id'
+                    ? 'Aktif'
+                    : 'On'
+                  : lang === 'id'
+                    ? 'Mati'
+                    : 'Off'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Business Marketplace-only controls */}
+        {site.service === 'business' && (
+          <div className="p-5 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] space-y-5">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div>
+                <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
+                  {lang === 'id' ? 'Kolom Grid Katalog' : 'Catalog Grid Columns'}
+                </span>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {([2, 3] as const).map((cols) => (
+                    <button
+                      key={cols}
+                      type="button"
+                      onClick={() =>
+                        updateBusinessSettings(
+                          { catalogColumns: cols },
+                          `Grid katalog diubah ke ${cols} kolom.`
+                        )
+                      }
+                      className={`py-1.5 px-2.5 rounded-lg border text-xs font-medium cursor-pointer tabular-nums ${
+                        businessSettings.catalogColumns === cols
+                          ? 'border-blue-600 bg-blue-600/10 text-blue-700 dark:text-blue-300'
+                          : 'border-slate-200 dark:border-[#2A303E] text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {cols} {lang === 'id' ? 'Kolom' : 'Cols'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 p-3 rounded-lg bg-[#FAFAFA] dark:bg-[#0B0D11] border border-slate-200 dark:border-[#232732]">
+                <div>
+                  <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                    {lang === 'id' ? 'Tampilkan Sisa Stok' : 'Show Stock Count'}
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {lang === 'id' ? 'Info stok per kartu produk' : 'Inventory count per item'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={businessSettings.showStockCount}
+                  onClick={() =>
+                    updateBusinessSettings(
+                      { showStockCount: !businessSettings.showStockCount },
+                      businessSettings.showStockCount
+                        ? 'Jumlah stok disembunyikan dari katalog.'
+                        : 'Jumlah stok ditampilkan di katalog.'
+                    )
+                  }
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer shrink-0 ${
+                    businessSettings.showStockCount
+                      ? 'bg-emerald-600 text-white'
+                      : 'border border-slate-300 dark:border-[#2A303E] text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {businessSettings.showStockCount
+                    ? lang === 'id'
+                      ? 'Aktif'
+                      : 'On'
+                    : lang === 'id'
+                      ? 'Mati'
+                      : 'Off'}
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 p-3 rounded-lg bg-[#FAFAFA] dark:bg-[#0B0D11] border border-slate-200 dark:border-[#232732]">
+                <div>
+                  <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                    {lang === 'id' ? 'Tampilkan Kode SKU' : 'Show SKU Code'}
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {lang === 'id' ? 'Ideal untuk grosir & gadget' : 'Ideal for B2B & electronics'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={businessSettings.showSku}
+                  onClick={() =>
+                    updateBusinessSettings(
+                      { showSku: !businessSettings.showSku },
+                      businessSettings.showSku
+                        ? 'Kode SKU disembunyikan.'
+                        : 'Kode SKU ditampilkan di kartu produk.'
+                    )
+                  }
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer shrink-0 ${
+                    businessSettings.showSku
+                      ? 'bg-emerald-600 text-white'
+                      : 'border border-slate-300 dark:border-[#2A303E] text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {businessSettings.showSku
+                    ? lang === 'id'
+                      ? 'Aktif'
+                      : 'On'
+                    : lang === 'id'
+                      ? 'Mati'
+                      : 'Off'}
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label
+                  htmlFor="biz-buy-label"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                >
+                  {lang === 'id' ? 'Label Tombol Checkout Produk' : 'Product Checkout Button Label'}
+                </label>
+                <input
+                  id="biz-buy-label"
+                  type="text"
+                  maxLength={40}
+                  value={businessSettings.buyButtonLabel}
+                  onChange={(e) =>
+                    updateBusinessSettings(
+                      { buyButtonLabel: e.target.value || 'Tambah ke Keranjang' },
+                      'Label tombol beli diperbarui.'
+                    )
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="biz-promo-banner"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                >
+                  {lang === 'id'
+                    ? 'Banner Info Promo Katalog (Opsional)'
+                    : 'Catalog Promo Strip (Optional)'}
+                </label>
+                <input
+                  id="biz-promo-banner"
+                  type="text"
+                  maxLength={140}
+                  placeholder={
+                    lang === 'id'
+                      ? 'Contoh: Gratis ongkir min. Rp100.000 · Pembayaran QRIS'
+                      : 'e.g. Free shipping over Rp100,000 · Instant QRIS'
+                  }
+                  value={businessSettings.promoBanner}
+                  onChange={(e) =>
+                    updateBusinessSettings(
+                      { promoBanner: e.target.value },
+                      'Banner promo etalase diperbarui.'
+                    )
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Go-Blog-only controls */}
+        {site.service === 'blog' && (
+          <div className="p-5 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] space-y-5">
+            <div>
+              <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
+                {lang === 'id' ? 'Layout Feed Artikel Go-Blog' : 'Go-Blog Article Feed Layout'}
+              </span>
+              <div className="grid grid-cols-3 gap-2">
+                {(
+                  [
+                    ['magazine', lang === 'id' ? 'Majalah (Sorotan)' : 'Magazine Lead'],
+                    ['grid', lang === 'id' ? 'Grid 2 Kolom' : '2-Column Grid'],
+                    ['list', lang === 'id' ? 'Daftar Editorial' : 'Editorial List'],
+                  ] as const
+                ).map(([val, label]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() =>
+                      updateBlogSettings(
+                        { feedLayout: val },
+                        `Layout feed blog diubah ke ${label}.`
+                      )
+                    }
+                    className={`py-2 px-3 rounded-lg border text-xs font-medium cursor-pointer ${
+                      blogSettings.feedLayout === val
+                        ? 'border-blue-600 bg-blue-600/10 text-blue-700 dark:text-blue-300'
+                        : 'border-slate-200 dark:border-[#2A303E] text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {(
+                [
+                  {
+                    key: 'showReadingTime' as const,
+                    labelId: 'Estimasi Waktu Baca',
+                    labelEn: 'Estimated Reading Time',
+                    descId: 'Hitung otomatis durasi baca (~2 mnt baca)',
+                    descEn: 'Auto-calculated reading duration',
+                    checked: blogSettings.showReadingTime,
+                  },
+                  {
+                    key: 'showAuthorMeta' as const,
+                    labelId: 'Baris Penulis & Sumber',
+                    labelEn: 'Author & Source Line',
+                    descId: 'Tampilkan nama penulis dan sumber Auto-Post',
+                    descEn: 'Display author name and Auto-Post source',
+                    checked: blogSettings.showAuthorMeta,
+                  },
+                  {
+                    key: 'showTags' as const,
+                    labelId: 'Tag Topik Artikel',
+                    labelEn: 'Article Topic Tags',
+                    descId: 'Tampilkan daftar tag di bagian bawah kartu artikel',
+                    descEn: 'Show topic tags along article footer',
+                    checked: blogSettings.showTags,
+                  },
+                  {
+                    key: 'showRssButton' as const,
+                    labelId: 'Tautan RSS 2.0 di Header',
+                    labelEn: 'Header RSS 2.0 Link',
+                    descId: 'Akses cepat umpan RSS untuk pembaca berita',
+                    descEn: 'Quick RSS feed shortcut in blog top bar',
+                    checked: blogSettings.showRssButton,
+                  },
+                ] as const
+              ).map((item) => (
+                <div
+                  key={item.key}
+                  className="flex items-center justify-between gap-3 p-3 rounded-lg bg-[#FAFAFA] dark:bg-[#0B0D11] border border-slate-200 dark:border-[#232732]"
+                >
+                  <div>
+                    <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                      {lang === 'id' ? item.labelId : item.labelEn}
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {lang === 'id' ? item.descId : item.descEn}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={item.checked}
+                    onClick={() =>
+                      updateBlogSettings(
+                        { [item.key]: !item.checked },
+                        `${lang === 'id' ? item.labelId : item.labelEn} ${
+                          item.checked
+                            ? lang === 'id'
+                              ? 'dinonaktifkan.'
+                              : 'disabled.'
+                            : lang === 'id'
+                              ? 'diaktifkan.'
+                              : 'enabled.'
+                        }`
+                      )
+                    }
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer shrink-0 ${
+                      item.checked
+                        ? 'bg-blue-600 text-white'
+                        : 'border border-slate-300 dark:border-[#2A303E] text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {item.checked
+                      ? lang === 'id'
+                        ? 'Aktif'
+                        : 'On'
+                      : lang === 'id'
+                        ? 'Mati'
+                        : 'Off'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Section 3: Service-Curated Visual Theme Presets */}
       <section className="pt-6 border-t border-slate-200 dark:border-[#232732] space-y-4">
         <div>
           <h3 className="font-display text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
             <Palette className="w-4 h-4 text-blue-600 dark:text-blue-400" />
             <span>
               {lang === 'id'
-                ? 'Tema Visual, Tipografi & Bentuk Sudut'
-                : 'Visual Themes, Typography & Corner Radius'}
+                ? `Preset Tema Visual Khusus ${meta.name}`
+                : `${meta.name} Visual Theme Presets`}
             </span>
           </h3>
           <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
             {lang === 'id'
-              ? 'Ubah suasana warna dan tipografi tanpa mengubah isi blok halaman Anda.'
-              : 'Swap palette and typography instantly without modifying your block content.'}
+              ? 'Ubah palet warna dan tipografi khusus untuk situs ini tanpa mengubah susunan blok maupun setelan layanan lain.'
+              : 'Swap palette and typography for this site without modifying blocks or other services.'}
           </p>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {SITE_THEME_PRESETS.map((preset) => {
+          {serviceThemePresets.map((preset) => {
             const matches =
               site.theme.accentHex.toLowerCase() === preset.theme.accentHex.toLowerCase() &&
               site.theme.surfaceMode === preset.theme.surfaceMode &&
@@ -215,8 +941,8 @@ export function TemplatesThemesPanel({
                   onApplySiteUpdate(
                     { ...site, theme: { ...preset.theme } },
                     lang === 'id'
-                      ? `Tema "${preset.name}" diterapkan.`
-                      : `Theme "${preset.name}" applied.`
+                      ? `Tema "${preset.name}" diterapkan ke ${site.hostname}.`
+                      : `Theme "${preset.name}" applied to ${site.hostname}.`
                   )
                 }
                 className={`text-left p-4 rounded-xl border transition-colors cursor-pointer ${

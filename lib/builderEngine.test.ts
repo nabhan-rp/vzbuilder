@@ -36,6 +36,10 @@ import {
 import {
   applyTemplateToSite,
   duplicateBlockAt,
+  findTemplateForService,
+  getTemplateCategoriesForService,
+  getTemplatesForService,
+  getThemePresetsForService,
   reorderBlocks,
   SITE_TEMPLATES,
 } from './templates';
@@ -688,6 +692,123 @@ test('Brevo abuse mailer sanitizes HTML/headers, builds escalation + reporter re
   assert.equal(unconfigured.moderationSent, false);
   assert.equal(unconfigured.reporterReceiptSent, false);
 });
+
+test('expanded template catalogs provide 8 templates + 5 theme presets per service with strict cross-service isolation', () => {
+  const builderTemplates = getTemplatesForService('builder');
+  const businessTemplates = getTemplatesForService('business');
+  const blogTemplates = getTemplatesForService('blog');
+
+  assert.equal(builderTemplates.length, 8);
+  assert.equal(businessTemplates.length, 8);
+  assert.equal(blogTemplates.length, 8);
+  assert.equal(SITE_TEMPLATES.length, 24);
+
+  // Unique IDs across entire catalog and strict service ownership
+  const allIds = new Set(SITE_TEMPLATES.map((t) => t.id));
+  assert.equal(allIds.size, 24);
+  assert.ok(builderTemplates.every((t) => t.service === 'builder'));
+  assert.ok(businessTemplates.every((t) => t.service === 'business'));
+  assert.ok(blogTemplates.every((t) => t.service === 'blog'));
+
+  // Per-service theme presets are isolated (5 each, no cross-service leakage)
+  for (const svc of ['builder', 'business', 'blog'] as const) {
+    const presets = getThemePresetsForService(svc);
+    assert.equal(presets.length, 5);
+    assert.ok(presets.every((p) => p.service === svc));
+    assert.ok(getTemplateCategoriesForService(svc).length >= 6);
+  }
+
+  // Cross-service template lookups must return null
+  assert.equal(findTemplateForService('blog', 'biz-kuliner-store'), null);
+  assert.equal(findTemplateForService('business', 'builder-saas-product'), null);
+  assert.equal(findTemplateForService('builder', 'blog-newsletter-digest'), null);
+
+  const blogSite: SiteProject = {
+    id: 'site_iso_blog',
+    name: 'Buletin Mingguan',
+    service: 'blog',
+    accountMode: 'personal',
+    slug: 'buletin',
+    rootDomain: 'kaca.blog',
+    hostname: 'buletin.kaca.blog',
+    status: 'published',
+    ownerEmail: 'author@vz.gay',
+    seoTitle: 'Buletin Mingguan',
+    seoDescription: 'Catatan mingguan',
+    theme: {
+      accentHex: '#2563EB',
+      surfaceMode: 'light',
+      fontStyle: 'editorial',
+      borderRadius: 'medium',
+    },
+    blocks: [],
+    posts: [],
+    products: [],
+    webhookEnabled: true,
+    webhookTokenPreview: 'vzb_***22',
+    rssEnabled: true,
+    monthlyViews: 0,
+    createdAt: '2026-11-26T00:00:00.000Z',
+    updatedAt: '2026-11-26T00:00:00.000Z',
+    publishedAt: null,
+  };
+
+  // Attempting to apply a Marketplace or Builder template to a Go-Blog site must be rejected
+  const blockedCrossApply = applyTemplateToSite(blogSite, 'biz-digital-goods');
+  assert.equal(blockedCrossApply, blogSite);
+  assert.equal(blockedCrossApply.templateId, undefined);
+  assert.equal(blockedCrossApply.businessSettings, undefined);
+
+  // Applying a valid Go-Blog template sets ONLY blogSettings and leaves builder/business settings undefined
+  const appliedBlog = applyTemplateToSite(blogSite, 'blog-newsletter-digest');
+  assert.equal(appliedBlog.templateId, 'blog-newsletter-digest');
+  assert.equal(appliedBlog.blogSettings?.feedLayout, 'magazine');
+  assert.equal(appliedBlog.blogSettings?.showTags, false);
+  assert.equal(appliedBlog.builderSettings, undefined);
+  assert.equal(appliedBlog.businessSettings, undefined);
+  assert.ok(appliedBlog.blocks.some((b) => b.type === 'blog_feed'));
+  assert.ok(!appliedBlog.blocks.some((b) => b.type === 'catalog'));
+
+  // Applying a valid Marketplace template sets ONLY businessSettings
+  const bizSite: SiteProject = {
+    ...blogSite,
+    id: 'site_iso_biz',
+    service: 'business',
+    accountMode: 'business',
+    rootDomain: 'jajanan.online',
+    hostname: 'toko.jajanan.online',
+    blogSettings: {
+      feedLayout: 'magazine',
+      showReadingTime: true,
+      showAuthorMeta: true,
+      showTags: true,
+      showRssButton: true,
+    },
+  };
+  const appliedBiz = applyTemplateToSite(bizSite, 'biz-florist-hampers');
+  assert.equal(appliedBiz.templateId, 'biz-florist-hampers');
+  assert.equal(appliedBiz.businessSettings?.catalogColumns, 2);
+  assert.equal(appliedBiz.businessSettings?.buyButtonLabel, 'Pesan & Tulis Kartu');
+  assert.equal(appliedBiz.blogSettings, undefined);
+  assert.equal(appliedBiz.builderSettings, undefined);
+  assert.ok(appliedBiz.blocks.some((b) => b.type === 'catalog'));
+
+  // Applying a valid Web Builder template sets ONLY builderSettings
+  const builderSite: SiteProject = {
+    ...blogSite,
+    id: 'site_iso_builder',
+    service: 'builder',
+    rootDomain: 'orgz.top',
+    hostname: 'arsitek.orgz.top',
+  };
+  const appliedBuilder = applyTemplateToSite(builderSite, 'builder-architecture-studio');
+  assert.equal(appliedBuilder.templateId, 'builder-architecture-studio');
+  assert.equal(appliedBuilder.builderSettings?.containerWidth, 'wide');
+  assert.equal(appliedBuilder.builderSettings?.ctaStyle, 'outline');
+  assert.equal(appliedBuilder.businessSettings, undefined);
+  assert.equal(appliedBuilder.blogSettings, undefined);
+});
+
 
 
 

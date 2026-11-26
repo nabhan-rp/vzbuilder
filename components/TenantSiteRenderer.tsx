@@ -12,7 +12,20 @@ import {
   X,
 } from 'lucide-react';
 import { sanitizeHref, sanitizeMediaImageUrl } from '@/lib/domainRules';
+import {
+  resolveBlogSettings,
+  resolveBuilderSettings,
+  resolveBusinessSettings,
+} from '@/lib/templates';
 import type { BlogPost, MarketplaceProduct, SiteProject } from '@/lib/types';
+
+function estimateReadMinutes(post: BlogPost): number {
+  const words = `${post.title} ${post.excerpt} ${post.content}`
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean).length;
+  return Math.max(1, Math.round(words / 180));
+}
 
 interface TenantSiteRendererProps {
   site: SiteProject;
@@ -85,6 +98,35 @@ export function TenantSiteRenderer({
         ? 'tracking-normal'
         : 'tracking-tight';
 
+  // Strictly resolve ONLY the active service's isolated template settings
+  const builderCfg = site.service === 'builder' ? resolveBuilderSettings(site) : null;
+  const businessCfg = site.service === 'business' ? resolveBusinessSettings(site) : null;
+  const blogCfg = site.service === 'blog' ? resolveBlogSettings(site) : null;
+
+  const containerWidthClass =
+    builderCfg?.containerWidth === 'compact'
+      ? 'max-w-3xl'
+      : builderCfg?.containerWidth === 'wide'
+        ? 'max-w-6xl'
+        : 'max-w-5xl';
+
+  const showHeaderRss =
+    site.rssEnabled && (blogCfg ? blogCfg.showRssButton : true);
+
+  const primaryCtaStyle =
+    builderCfg?.ctaStyle === 'outline'
+      ? {
+          color: accent,
+          borderColor: accent,
+          backgroundColor: 'transparent',
+        }
+      : {
+          backgroundColor: accent,
+          color: '#FFFFFF',
+        };
+  const primaryCtaBorderClass =
+    builderCfg?.ctaStyle === 'outline' ? 'border-2' : '';
+
   const publishedPosts = site.posts.filter((p) => p.status === 'published');
   const activeProducts = site.products.filter((p) => p.status === 'active');
 
@@ -108,6 +150,7 @@ export function TenantSiteRenderer({
 
   const cartTotal = cart.reduce((sum, item) => sum + item.product.priceIdr * item.qty, 0);
   const cartCount = cart.reduce((sum, item) => sum + item.qty, 0);
+  const visibleBlocks = site.blocks.filter((b) => b.visible);
 
   return (
     <div
@@ -123,7 +166,7 @@ export function TenantSiteRenderer({
             : 'border-slate-200 bg-white'
         }`}
       >
-        <div className="max-w-5xl mx-auto px-5 py-4 flex items-center justify-between gap-4">
+        <div className={`${containerWidthClass} mx-auto px-5 py-4 flex items-center justify-between gap-4`}>
           <div className="flex items-center gap-3 min-w-0">
             {onExitPreview && (
               <button
@@ -151,7 +194,7 @@ export function TenantSiteRenderer({
             >
               https://{site.hostname}
             </span>
-            {site.rssEnabled && (
+            {showHeaderRss && (
               <a
                 href={`/api/tenant/${encodeURIComponent(site.hostname)}?format=rss`}
                 target="_blank"
@@ -182,7 +225,7 @@ export function TenantSiteRenderer({
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-5xl w-full mx-auto px-5 py-10 space-y-12">
+      <main className={`flex-1 ${containerWidthClass} w-full mx-auto px-5 py-10 space-y-12`}>
         {activePost ? (
           <article
             className={`p-6 sm:p-8 border ${radiusClass} ${
@@ -201,11 +244,31 @@ export function TenantSiteRenderer({
               <span>Kembali ke daftar artikel</span>
             </button>
             <div className="flex flex-wrap items-center gap-2 text-xs opacity-70 mb-3 font-mono">
-              <span>{activePost.authorName}</span>
-              <span aria-hidden="true">·</span>
+              {(!blogCfg || blogCfg.showAuthorMeta) && (
+                <>
+                  <span>{activePost.authorName}</span>
+                  <span aria-hidden="true">·</span>
+                </>
+              )}
               <span>{(activePost.publishedAt ?? activePost.updatedAt).slice(0, 10)}</span>
-              <span aria-hidden="true">·</span>
-              <span>{activePost.source === 'cron_autopost' ? 'Auto-Post Cron' : activePost.source === 'webhook' ? 'Webhook' : 'Manual'}</span>
+              {(!blogCfg || blogCfg.showReadingTime) && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="tabular-nums">~{estimateReadMinutes(activePost)} mnt baca</span>
+                </>
+              )}
+              {(!blogCfg || blogCfg.showAuthorMeta) && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    {activePost.source === 'cron_autopost'
+                      ? 'Auto-Post Cron'
+                      : activePost.source === 'webhook'
+                        ? 'Webhook'
+                        : 'Manual'}
+                  </span>
+                </>
+              )}
             </div>
             <h1 className="font-display text-2xl sm:text-3xl font-bold text-balance mb-4">
               {activePost.title}
@@ -227,75 +290,104 @@ export function TenantSiteRenderer({
             <SimpleSafeMarkdown text={activePost.content} />
           </article>
         ) : (
-          site.blocks
-            .filter((b) => b.visible)
-            .map((block) => {
-              if (block.type === 'hero') {
-                return (
-                  <section
-                    key={block.id}
-                    className={`py-8 sm:py-12 ${
-                      block.alignment === 'center' ? 'text-center max-w-3xl mx-auto' : ''
-                    }`}
+          visibleBlocks.map((block, blockIdx) => {
+            const sectionPrefix =
+              builderCfg?.showSectionIndex && block.type !== 'hero'
+                ? `${String(blockIdx).padStart(2, '0')} · `
+                : '';
+
+            if (block.type === 'hero') {
+              const isCenteredHero =
+                builderCfg
+                  ? builderCfg.heroVariant === 'centered'
+                  : block.alignment === 'center';
+              const isEditorialHero = builderCfg?.heroVariant === 'editorial';
+              const isSplitHero =
+                builderCfg?.heroVariant === 'split' &&
+                Boolean(sanitizeMediaImageUrl(block.imageUrl));
+
+              return (
+                <section
+                  key={block.id}
+                  className={`py-8 sm:py-12 ${
+                    isCenteredHero ? 'text-center max-w-3xl mx-auto' : ''
+                  } ${
+                    isEditorialHero
+                      ? 'border-t-2 pt-8'
+                      : ''
+                  }`}
+                  style={isEditorialHero ? { borderColor: accent } : undefined}
+                >
+                  <div
+                    className={
+                      isSplitHero
+                        ? 'grid grid-cols-1 md:grid-cols-12 gap-8 items-center'
+                        : ''
+                    }
                   >
-                    {block.eyebrow && (
-                      <p
-                        className="font-mono text-xs font-medium mb-3"
-                        style={{ color: accent }}
+                    <div className={isSplitHero ? 'md:col-span-7' : ''}>
+                      {block.eyebrow && (
+                        <p
+                          className="font-mono text-xs font-medium mb-3"
+                          style={{ color: accent }}
+                        >
+                          {block.eyebrow}
+                        </p>
+                      )}
+                      <h1
+                        className={`font-display text-3xl sm:text-4xl font-bold text-balance leading-tight ${fontClass}`}
                       >
-                        {block.eyebrow}
-                      </p>
-                    )}
-                    <h1
-                      className={`font-display text-3xl sm:text-4xl font-bold text-balance leading-tight ${fontClass}`}
-                    >
-                      {block.heading}
-                    </h1>
-                    {block.subheading && (
-                      <p
-                        className={`mt-4 text-base sm:text-lg leading-relaxed ${
-                          isDark ? 'text-slate-300' : 'text-slate-600'
-                        } ${block.alignment === 'center' ? 'mx-auto max-w-2xl' : 'max-w-2xl'}`}
-                      >
-                        {block.subheading}
-                      </p>
-                    )}
-                    {(block.ctaLabel || block.secondaryCtaLabel) && (
-                      <div
-                        className={`mt-6 flex flex-wrap items-center gap-3 ${
-                          block.alignment === 'center' ? 'justify-center' : ''
-                        }`}
-                      >
-                        {block.ctaLabel && (
-                          <a
-                            href={sanitizeHref(block.ctaHref)}
-                            className={`inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white ${radiusClass} transition-opacity hover:opacity-90 whitespace-nowrap shrink-0`}
-                            style={{ backgroundColor: accent }}
-                          >
-                            <span>{block.ctaLabel}</span>
-                          </a>
-                        )}
-                        {block.secondaryCtaLabel && (
-                          <a
-                            href={sanitizeHref(
-                              site.rssEnabled
-                                ? `/api/tenant/${encodeURIComponent(site.hostname)}?format=rss`
-                                : '#catalog'
-                            )}
-                            className={`inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium border ${radiusClass} whitespace-nowrap shrink-0 ${
-                              isDark
-                                ? 'border-[#2D3342] text-slate-200 hover:bg-[#1A1F2B]'
-                                : 'border-slate-300 text-slate-700 hover:bg-slate-50'
-                            }`}
-                          >
-                            <span>{block.secondaryCtaLabel}</span>
-                          </a>
-                        )}
-                      </div>
-                    )}
+                        {block.heading}
+                      </h1>
+                      {block.subheading && (
+                        <p
+                          className={`mt-4 text-base sm:text-lg leading-relaxed ${
+                            isDark ? 'text-slate-300' : 'text-slate-600'
+                          } ${isCenteredHero ? 'mx-auto max-w-2xl' : 'max-w-2xl'}`}
+                        >
+                          {block.subheading}
+                        </p>
+                      )}
+                      {(block.ctaLabel || block.secondaryCtaLabel) && (
+                        <div
+                          className={`mt-6 flex flex-wrap items-center gap-3 ${
+                            isCenteredHero ? 'justify-center' : ''
+                          }`}
+                        >
+                          {block.ctaLabel && (
+                            <a
+                              href={sanitizeHref(block.ctaHref)}
+                              className={`inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold ${primaryCtaBorderClass} ${radiusClass} transition-opacity hover:opacity-90 whitespace-nowrap shrink-0`}
+                              style={primaryCtaStyle}
+                            >
+                              <span>{block.ctaLabel}</span>
+                            </a>
+                          )}
+                          {block.secondaryCtaLabel && (
+                            <a
+                              href={sanitizeHref(
+                                site.rssEnabled
+                                  ? `/api/tenant/${encodeURIComponent(site.hostname)}?format=rss`
+                                  : '#catalog'
+                              )}
+                              className={`inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium border ${radiusClass} whitespace-nowrap shrink-0 ${
+                                isDark
+                                  ? 'border-[#2D3342] text-slate-200 hover:bg-[#1A1F2B]'
+                                  : 'border-slate-300 text-slate-700 hover:bg-slate-50'
+                              }`}
+                            >
+                              <span>{block.secondaryCtaLabel}</span>
+                            </a>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
                     {sanitizeMediaImageUrl(block.imageUrl) && (
                       <div
-                        className={`mt-8 overflow-hidden border ${radiusClass} ${
+                        className={`${
+                          isSplitHero ? 'md:col-span-5' : 'mt-8'
+                        } overflow-hidden border ${radiusClass} ${
                           isDark ? 'border-[#232732]' : 'border-slate-200'
                         }`}
                       >
@@ -308,211 +400,269 @@ export function TenantSiteRenderer({
                         />
                       </div>
                     )}
-                  </section>
-                );
-              }
+                  </div>
+                </section>
+              );
+            }
 
-              if (block.type === 'blog_feed') {
-                return (
-                  <section key={block.id} id="blog-feed" className="space-y-5">
-                    <div>
-                      {block.eyebrow && (
-                        <p className="font-mono text-xs mb-1" style={{ color: accent }}>
-                          {block.eyebrow}
-                        </p>
-                      )}
-                      <h2 className="font-display text-2xl font-bold">{block.heading}</h2>
-                      {block.subheading && (
-                        <p className={`mt-1 text-sm ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                          {block.subheading}
-                        </p>
-                      )}
-                    </div>
+            if (block.type === 'blog_feed') {
+              const feedLayout = blogCfg?.feedLayout ?? 'grid';
+              const showReadTime = blogCfg ? blogCfg.showReadingTime : true;
+              const showAuthor = blogCfg ? blogCfg.showAuthorMeta : true;
+              const showTags = blogCfg ? blogCfg.showTags : true;
 
-                    {publishedPosts.length === 0 ? (
-                      <div
-                        className={`p-6 border ${radiusClass} text-sm ${
-                          isDark
-                            ? 'bg-[#13161C] border-[#232732] text-slate-400'
-                            : 'bg-white border-slate-200 text-slate-500'
-                        }`}
-                      >
-                        Belum ada artikel yang terbit. Jadwalkan atau tulis artikel di Go-Blog Studio.
-                      </div>
-                    ) : (
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                        {publishedPosts.map((post) => (
-                          <article
-                            key={post.id}
-                            className={`p-5 border ${radiusClass} flex flex-col justify-between ${
-                              isDark
-                                ? 'bg-[#13161C] border-[#232732]'
-                                : 'bg-white border-slate-200'
-                            }`}
-                          >
-                            <div>
-                              {sanitizeMediaImageUrl(post.imageUrl) && (
-                                <div className={`mb-4 -mx-5 -mt-5 overflow-hidden border-b border-current/10`}>
-                                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                                  <img
-                                    src={sanitizeMediaImageUrl(post.imageUrl)!}
-                                    alt={post.title}
-                                    referrerPolicy="no-referrer"
-                                    className="w-full h-40 object-cover"
-                                  />
-                                </div>
-                              )}
-                              <div className="flex flex-wrap items-center gap-2 text-xs font-mono opacity-65 mb-2">
-                                <span>{(post.publishedAt ?? post.updatedAt).slice(0, 10)}</span>
-                                <span aria-hidden="true">·</span>
-                                <span>{post.authorName}</span>
-                                <span aria-hidden="true">·</span>
-                                <span>
-                                  {post.source === 'cron_autopost'
-                                    ? 'Auto-Post'
-                                    : post.source === 'webhook'
-                                      ? 'Webhook'
-                                      : 'Editorial'}
-                                </span>
-                              </div>
-                              <h3 className="font-display text-lg font-semibold leading-snug">
-                                {post.title}
-                              </h3>
-                              <p
-                                className={`mt-2 text-sm leading-relaxed ${
-                                  isDark ? 'text-slate-300' : 'text-slate-600'
-                                }`}
-                              >
-                                {post.excerpt}
-                              </p>
-                            </div>
-                            <div className="mt-4 pt-3 border-t border-current/10 flex items-center justify-between text-xs">
-                              <span className="opacity-65 truncate">
-                                {post.tags.join(' · ')}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => setActivePost(post)}
-                                className="inline-flex items-center gap-1 font-semibold whitespace-nowrap shrink-0 cursor-pointer hover:underline"
-                                style={{ color: accent }}
-                              >
-                                <BookOpen className="w-3.5 h-3.5" />
-                                <span>Baca</span>
-                              </button>
-                            </div>
-                          </article>
-                        ))}
+              const renderPostCard = (post: BlogPost, isLeadMagazine = false) => (
+                <article
+                  key={post.id}
+                  className={`p-5 border ${radiusClass} flex flex-col justify-between ${
+                    isLeadMagazine ? 'md:col-span-2 sm:p-6' : ''
+                  } ${
+                    isDark
+                      ? 'bg-[#13161C] border-[#232732]'
+                      : 'bg-white border-slate-200'
+                  }`}
+                >
+                  <div>
+                    {sanitizeMediaImageUrl(post.imageUrl) && (
+                      <div className="mb-4 -mx-5 -mt-5 overflow-hidden border-b border-current/10">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={sanitizeMediaImageUrl(post.imageUrl)!}
+                          alt={post.title}
+                          referrerPolicy="no-referrer"
+                          className={`w-full ${isLeadMagazine ? 'h-56' : 'h-40'} object-cover`}
+                        />
                       </div>
                     )}
-                  </section>
-                );
-              }
-
-              if (block.type === 'catalog') {
-                return (
-                  <section key={block.id} id="catalog" className="space-y-5">
-                    <div>
-                      {block.eyebrow && (
-                        <p className="font-mono text-xs mb-1" style={{ color: accent }}>
-                          {block.eyebrow}
-                        </p>
+                    <div className="flex flex-wrap items-center gap-2 text-xs font-mono opacity-65 mb-2">
+                      <span>{(post.publishedAt ?? post.updatedAt).slice(0, 10)}</span>
+                      {showReadTime && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="tabular-nums">~{estimateReadMinutes(post)} mnt</span>
+                        </>
                       )}
-                      <h2 className="font-display text-2xl font-bold">{block.heading}</h2>
-                      {block.subheading && (
-                        <p className={`mt-1 text-sm ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                          {block.subheading}
-                        </p>
+                      {showAuthor && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>{post.authorName}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>
+                            {post.source === 'cron_autopost'
+                              ? 'Auto-Post'
+                              : post.source === 'webhook'
+                                ? 'Webhook'
+                                : 'Editorial'}
+                          </span>
+                        </>
                       )}
                     </div>
+                    <h3
+                      className={`font-display ${
+                        isLeadMagazine ? 'text-xl sm:text-2xl' : 'text-lg'
+                      } font-semibold leading-snug`}
+                    >
+                      {post.title}
+                    </h3>
+                    <p
+                      className={`mt-2 text-sm leading-relaxed ${
+                        isDark ? 'text-slate-300' : 'text-slate-600'
+                      }`}
+                    >
+                      {post.excerpt}
+                    </p>
+                  </div>
+                  <div className="mt-4 pt-3 border-t border-current/10 flex items-center justify-between text-xs gap-2">
+                    <span className="opacity-65 truncate">
+                      {showTags ? post.tags.join(' · ') : ''}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setActivePost(post)}
+                      className="inline-flex items-center gap-1 font-semibold whitespace-nowrap shrink-0 cursor-pointer hover:underline"
+                      style={{ color: accent }}
+                    >
+                      <BookOpen className="w-3.5 h-3.5" />
+                      <span>Baca</span>
+                    </button>
+                  </div>
+                </article>
+              );
 
-                    {activeProducts.length === 0 ? (
-                      <div
-                        className={`p-6 border ${radiusClass} text-sm ${
-                          isDark
-                            ? 'bg-[#13161C] border-[#232732] text-slate-400'
-                            : 'bg-white border-slate-200 text-slate-500'
-                        }`}
-                      >
-                        Belum ada produk aktif. Tambahkan produk di VZ Business Studio atau melalui Auto-Post.
-                      </div>
-                    ) : (
-                      <div
-                        className={`grid grid-cols-1 ${
-                          compactFrame ? 'sm:grid-cols-2' : 'md:grid-cols-3'
-                        } gap-5`}
-                      >
-                        {activeProducts.map((product) => (
-                          <div
-                            key={product.id}
-                            className={`p-5 border ${radiusClass} flex flex-col justify-between ${
-                              isDark
-                                ? 'bg-[#13161C] border-[#232732]'
-                                : 'bg-white border-slate-200'
-                            }`}
-                          >
-                            <div>
-                              {sanitizeMediaImageUrl(product.imageUrl) && (
-                                <div className="mb-4 -mx-5 -mt-5 overflow-hidden border-b border-current/10">
-                                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                                  <img
-                                    src={sanitizeMediaImageUrl(product.imageUrl)!}
-                                    alt={product.name}
-                                    referrerPolicy="no-referrer"
-                                    className="w-full h-40 object-cover"
-                                  />
-                                </div>
-                              )}
-                              <div className="flex items-center justify-between gap-2 text-xs font-mono opacity-65 mb-2">
-                                <span>{product.category}</span>
-                                <span className="tabular-nums">Stok {product.stock}</span>
+              return (
+                <section key={block.id} id="blog-feed" className="space-y-5">
+                  <div>
+                    {(block.eyebrow || sectionPrefix) && (
+                      <p className="font-mono text-xs mb-1" style={{ color: accent }}>
+                        {sectionPrefix}
+                        {block.eyebrow ?? ''}
+                      </p>
+                    )}
+                    <h2 className="font-display text-2xl font-bold">{block.heading}</h2>
+                    {block.subheading && (
+                      <p className={`mt-1 text-sm ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                        {block.subheading}
+                      </p>
+                    )}
+                  </div>
+
+                  {publishedPosts.length === 0 ? (
+                    <div
+                      className={`p-6 border ${radiusClass} text-sm ${
+                        isDark
+                          ? 'bg-[#13161C] border-[#232732] text-slate-400'
+                          : 'bg-white border-slate-200 text-slate-500'
+                      }`}
+                    >
+                      Belum ada artikel yang terbit. Jadwalkan atau tulis artikel di Go-Blog Studio.
+                    </div>
+                  ) : feedLayout === 'list' ? (
+                    <div className="space-y-4">
+                      {publishedPosts.map((post) => renderPostCard(post, false))}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                      {publishedPosts.map((post, idx) =>
+                        renderPostCard(post, feedLayout === 'magazine' && idx === 0)
+                      )}
+                    </div>
+                  )}
+                </section>
+              );
+            }
+
+            if (block.type === 'catalog') {
+              const catalogCols = businessCfg?.catalogColumns ?? 3;
+              const showStock = businessCfg ? businessCfg.showStockCount : true;
+              const showSku = businessCfg ? businessCfg.showSku : true;
+              const buyLabel = businessCfg?.buyButtonLabel || 'Tambah ke Keranjang';
+              const promoBanner = businessCfg?.promoBanner?.trim() || '';
+              const gridColsClass =
+                compactFrame || catalogCols === 2
+                  ? 'sm:grid-cols-2'
+                  : 'md:grid-cols-3';
+
+              return (
+                <section key={block.id} id="catalog" className="space-y-5">
+                  <div>
+                    {(block.eyebrow || sectionPrefix) && (
+                      <p className="font-mono text-xs mb-1" style={{ color: accent }}>
+                        {sectionPrefix}
+                        {block.eyebrow ?? ''}
+                      </p>
+                    )}
+                    <h2 className="font-display text-2xl font-bold">{block.heading}</h2>
+                    {block.subheading && (
+                      <p className={`mt-1 text-sm ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                        {block.subheading}
+                      </p>
+                    )}
+                  </div>
+
+                  {promoBanner && (
+                    <div
+                      className={`px-4 py-2.5 border text-xs font-medium ${radiusClass}`}
+                      style={{
+                        borderColor: accent,
+                        color: isDark ? '#F8FAFC' : '#0F172A',
+                        backgroundColor: isDark
+                          ? 'rgba(255,255,255,0.04)'
+                          : 'rgba(15,23,42,0.03)',
+                      }}
+                    >
+                      {promoBanner}
+                    </div>
+                  )}
+
+                  {activeProducts.length === 0 ? (
+                    <div
+                      className={`p-6 border ${radiusClass} text-sm ${
+                        isDark
+                          ? 'bg-[#13161C] border-[#232732] text-slate-400'
+                          : 'bg-white border-slate-200 text-slate-500'
+                      }`}
+                    >
+                      Belum ada produk aktif. Tambahkan produk di VZ Business Studio atau melalui Auto-Post.
+                    </div>
+                  ) : (
+                    <div className={`grid grid-cols-1 ${gridColsClass} gap-5`}>
+                      {activeProducts.map((product) => (
+                        <div
+                          key={product.id}
+                          className={`p-5 border ${radiusClass} flex flex-col justify-between ${
+                            isDark
+                              ? 'bg-[#13161C] border-[#232732]'
+                              : 'bg-white border-slate-200'
+                          }`}
+                        >
+                          <div>
+                            {sanitizeMediaImageUrl(product.imageUrl) && (
+                              <div className="mb-4 -mx-5 -mt-5 overflow-hidden border-b border-current/10">
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                  src={sanitizeMediaImageUrl(product.imageUrl)!}
+                                  alt={product.name}
+                                  referrerPolicy="no-referrer"
+                                  className="w-full h-40 object-cover"
+                                />
                               </div>
-                              <h3 className="font-display text-base font-semibold leading-snug">
-                                {product.name}
-                              </h3>
-                              <p
-                                className={`mt-2 text-xs sm:text-sm leading-relaxed ${
-                                  isDark ? 'text-slate-300' : 'text-slate-600'
-                                }`}
-                              >
-                                {product.summary}
-                              </p>
+                            )}
+                            <div className="flex items-center justify-between gap-2 text-xs font-mono opacity-65 mb-2">
+                              <span>{product.category}</span>
+                              {showStock && (
+                                <span className="tabular-nums">Stok {product.stock}</span>
+                              )}
                             </div>
-                            <div className="mt-5 pt-4 border-t border-current/10 space-y-3">
-                              <div className="flex items-baseline justify-between">
-                                <span className="font-mono text-base font-bold tabular-nums">
-                                  Rp {product.priceIdr.toLocaleString('id-ID')}
-                                </span>
+                            <h3 className="font-display text-base font-semibold leading-snug">
+                              {product.name}
+                            </h3>
+                            <p
+                              className={`mt-2 text-xs sm:text-sm leading-relaxed ${
+                                isDark ? 'text-slate-300' : 'text-slate-600'
+                              }`}
+                            >
+                              {product.summary}
+                            </p>
+                          </div>
+                          <div className="mt-5 pt-4 border-t border-current/10 space-y-3">
+                            <div className="flex items-baseline justify-between gap-2">
+                              <span className="font-mono text-base font-bold tabular-nums">
+                                Rp {product.priceIdr.toLocaleString('id-ID')}
+                              </span>
+                              {showSku && (
                                 <span className="font-mono text-[11px] opacity-60">
                                   {product.sku}
                                 </span>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => addToCart(product)}
-                                className={`w-full py-2 px-4 inline-flex items-center justify-center gap-2 text-xs font-semibold text-white ${radiusClass} cursor-pointer transition-opacity hover:opacity-90`}
-                                style={{ backgroundColor: accent }}
-                              >
-                                <ShoppingBag className="w-3.5 h-3.5" />
-                                <span>Tambah ke Keranjang</span>
-                              </button>
+                              )}
                             </div>
+                            <button
+                              type="button"
+                              onClick={() => addToCart(product)}
+                              className={`w-full py-2 px-4 inline-flex items-center justify-center gap-2 text-xs font-semibold text-white ${radiusClass} cursor-pointer transition-opacity hover:opacity-90`}
+                              style={{ backgroundColor: accent }}
+                            >
+                              <ShoppingBag className="w-3.5 h-3.5" />
+                              <span>{buyLabel}</span>
+                            </button>
                           </div>
-                        ))}
-                      </div>
-                    )}
-                  </section>
-                );
-              }
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              );
+            }
 
-              if (block.type === 'features' || block.type === 'pricing' || block.type === 'testimonials') {
-                return (
-                  <section key={block.id} id={block.type} className="space-y-5">
-                    <div>
-                      {block.eyebrow && (
-                        <p className="font-mono text-xs mb-1" style={{ color: accent }}>
-                          {block.eyebrow}
-                        </p>
-                      )}
+            if (block.type === 'features' || block.type === 'pricing' || block.type === 'testimonials') {
+              return (
+                <section key={block.id} id={block.type} className="space-y-5">
+                  <div>
+                    {(block.eyebrow || sectionPrefix) && (
+                      <p className="font-mono text-xs mb-1" style={{ color: accent }}>
+                        {sectionPrefix}
+                        {block.eyebrow ?? ''}
+                      </p>
+                    )}
                       <h2 className="font-display text-2xl font-bold">{block.heading}</h2>
                       {block.subheading && (
                         <p className={`mt-1 text-sm ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
@@ -561,9 +711,10 @@ export function TenantSiteRenderer({
                 return (
                   <section key={block.id} id="faq" className="space-y-4">
                     <div>
-                      {block.eyebrow && (
+                      {(block.eyebrow || sectionPrefix) && (
                         <p className="font-mono text-xs mb-1" style={{ color: accent }}>
-                          {block.eyebrow}
+                          {sectionPrefix}
+                          {block.eyebrow ?? ''}
                         </p>
                       )}
                       <h2 className="font-display text-2xl font-bold">{block.heading}</h2>
@@ -599,15 +750,17 @@ export function TenantSiteRenderer({
                 return (
                   <section
                     key={block.id}
+                    id="cta"
                     className={`p-8 border ${radiusClass} text-center ${
                       isDark
                         ? 'bg-[#13161C] border-[#232732]'
                         : 'bg-white border-slate-200'
                     }`}
                   >
-                    {block.eyebrow && (
+                    {(block.eyebrow || sectionPrefix) && (
                       <p className="font-mono text-xs mb-2" style={{ color: accent }}>
-                        {block.eyebrow}
+                        {sectionPrefix}
+                        {block.eyebrow ?? ''}
                       </p>
                     )}
                     <h2 className="font-display text-2xl font-bold text-balance">
@@ -626,8 +779,8 @@ export function TenantSiteRenderer({
                       <div className="mt-5">
                         <a
                           href={sanitizeHref(block.ctaHref)}
-                          className={`inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white ${radiusClass}`}
-                          style={{ backgroundColor: accent }}
+                          className={`inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold ${primaryCtaBorderClass} ${radiusClass}`}
+                          style={primaryCtaStyle}
                         >
                           <span>{block.ctaLabel}</span>
                           <ExternalLink className="w-3.5 h-3.5" />
@@ -647,9 +800,10 @@ export function TenantSiteRenderer({
                       : 'bg-white border-slate-200'
                   }`}
                 >
-                  {block.eyebrow && (
+                  {(block.eyebrow || sectionPrefix) && (
                     <p className="font-mono text-xs mb-1" style={{ color: accent }}>
-                      {block.eyebrow}
+                      {sectionPrefix}
+                      {block.eyebrow ?? ''}
                     </p>
                   )}
                   <h2 className="font-display text-xl font-bold mb-3">{block.heading}</h2>
@@ -679,7 +833,7 @@ export function TenantSiteRenderer({
             : 'border-slate-200 bg-white text-slate-500'
         }`}
       >
-        <div className="max-w-5xl mx-auto px-5 py-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
+        <div className={`${containerWidthClass} mx-auto px-5 py-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs`}>
           <div>
             <span className="font-semibold text-current">{site.name}</span>
             <span className="mx-2" aria-hidden="true">
