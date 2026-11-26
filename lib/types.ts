@@ -210,6 +210,8 @@ export interface AuthSessionUser {
   email: string;
   name: string;
   sub: string;
+  picture?: string;
+  emailVerified?: boolean;
   provider: 'auth0_galbay' | 'local_preview';
 }
 

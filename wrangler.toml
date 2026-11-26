@@ -39,7 +39,9 @@ head_sampling_rate = 1
 APP_BUILDER_DOMAIN = "builder.vz.gay"
 APP_BUSINESS_DOMAIN = "business.vz.gay"
 APP_BLOG_DOMAIN = "go-blog.vz.gay"
-AUTH0_DOMAIN = "accounts.vz.gay"
+# Auth0 SPA Public Config (switch AUTH0_DOMAIN to "accounts.vz.gay" once Custom Domain is active)
+AUTH0_DOMAIN = "galbay.eu.auth0.com"
+AUTH0_CLIENT_ID = "4IL73jyKVqyeEjCDCNwFppA1wPHbftsf"
 SPONSOR_DOMAIN = "jajanserver.com"
 COMPANY_NAME = "PT Galeri Langkah Bahagia Yuwana"
 COMPANY_BRAND = "galbay"
@@ -60,4 +62,3 @@ COMPANY_BRAND = "galbay"
 #
 # Secrets (set via `npx wrangler secret put`):
 # - AUTOPOST_WEBHOOK_SECRET
-# - AUTH0_CLIENT_ID

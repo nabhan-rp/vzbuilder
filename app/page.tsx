@@ -1,5 +1,6 @@
 import { headers } from 'next/headers';
 import { BuilderShell } from '@/components/BuilderShell';
+import { resolveAuth0Config } from '@/lib/auth0Helpers';
 import { readWorkspaceStore } from '@/lib/serverStore';
 
 export const dynamic = 'force-dynamic';
@@ -10,6 +11,7 @@ export default async function HomePage({
   searchParams: Promise<{ host?: string | string[] }>;
 }) {
   const store = readWorkspaceStore();
+  const auth0Config = resolveAuth0Config();
   const headerList = await headers();
   const resolvedSearchParams = await searchParams;
   const hostQuery = Array.isArray(resolvedSearchParams.host)
@@ -23,5 +25,11 @@ export default async function HomePage({
     headerList.get('host') ||
     'builder.vz.gay';
 
-  return <BuilderShell initialData={store} initialHostHeader={hostHeader} />;
+  return (
+    <BuilderShell
+      initialData={store}
+      initialHostHeader={hostHeader}
+      auth0Config={auth0Config}
+    />
+  );
 }

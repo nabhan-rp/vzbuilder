@@ -303,9 +303,19 @@ export function TopBar({
           onClick={onOpenAuth}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1A1F2B] whitespace-nowrap shrink-0 cursor-pointer"
         >
-          <ShieldCheck className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-          <span className="hidden md:inline max-w-[130px] truncate">
-            {user.isAuthenticated ? user.email : t.signIn}
+          {user.isAuthenticated && user.picture ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={user.picture}
+              alt={user.name || 'Account'}
+              referrerPolicy="no-referrer"
+              className="w-4 h-4 rounded-full object-cover shrink-0"
+            />
+          ) : (
+            <ShieldCheck className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+          )}
+          <span className="hidden md:inline max-w-[140px] truncate">
+            {user.isAuthenticated ? user.email || user.name : t.signIn}
           </span>
         </button>
       </div>

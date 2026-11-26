@@ -1,6 +1,13 @@
 'use client';
 
-import { useState, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import {
+  initializeAuth0Session,
+  loginWithAuth0,
+  logoutFromAuth0,
+  trySilentVzSso,
+} from '@/lib/auth0Client';
+import type { Auth0PublicConfig, Auth0RawProfile } from '@/lib/auth0Helpers';
 import {
   resolveIncomingHost,
   resolvePortalNavigationAction,
@@ -35,6 +42,7 @@ import { WorkspaceHub } from './WorkspaceHub';
 interface BuilderShellProps {
   initialData: WorkspaceStoreData;
   initialHostHeader: string;
+  auth0Config: Auth0PublicConfig;
 }
 
 const themeListeners = new Set<() => void>();
@@ -58,6 +66,7 @@ function getServerThemeSnapshot(): ThemeMode {
 export function BuilderShell({
   initialData,
   initialHostHeader,
+  auth0Config,
 }: BuilderShellProps) {
   const initialRoute = resolveIncomingHost(initialHostHeader);
   const initialTenantMatch =
@@ -105,12 +114,58 @@ export function BuilderShell({
   const [shortlinkTarget, setShortlinkTarget] = useState<ShortlinkModalTarget | null>(null);
 
   const [user, setUser] = useState<AuthSessionUser>({
-    isAuthenticated: true,
-    email: 'nabhan@vz.gay',
-    name: 'Nabhan RP',
-    sub: 'auth0|galbay_preview_member',
-    provider: 'local_preview',
+    isAuthenticated: false,
+    email: '',
+    name: '',
+    sub: '',
+    provider: 'auth0_galbay',
   });
+  const [rawAuth0Profile, setRawAuth0Profile] = useState<Auth0RawProfile | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const auth0Domain = auth0Config.domain;
+  const auth0ClientId = auth0Config.clientId;
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      const result = await initializeAuth0Session({
+        domain: auth0Domain,
+        clientId: auth0ClientId,
+      });
+      if (!active) return;
+
+      setUser(result.user);
+      setRawAuth0Profile(result.rawProfile);
+      setAuthError(result.error);
+      setAuthLoading(false);
+
+      if (result.error) {
+        setAuthOpen(true);
+      } else if (result.handledCallback && result.user.isAuthenticated) {
+        const label = result.user.email || result.user.name;
+        setToastMessage(`Masuk sebagai ${label}`);
+        setTimeout(() => {
+          setToastMessage((prev) => (prev === `Masuk sebagai ${label}` ? null : prev));
+        }, 3400);
+      } else if (!result.user.isAuthenticated) {
+        const silent = await trySilentVzSso({
+          domain: auth0Domain,
+          clientId: auth0ClientId,
+        });
+        if (active && silent && silent.user.isAuthenticated) {
+          setUser(silent.user);
+          setRawAuth0Profile(silent.rawProfile);
+        }
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [auth0Domain, auth0ClientId]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -407,26 +462,87 @@ export function BuilderShell({
         isOpen={authOpen}
         lang={lang}
         user={user}
-        onSignIn={(email, name) => {
-          setUser({
-            isAuthenticated: true,
-            email,
-            name,
-            sub: `auth0|galbay_${email.split('@')[0]}`,
-            provider: 'local_preview',
-          });
-          setAuthOpen(false);
-          showToast(`Masuk sebagai ${email}`);
+        rawProfile={rawAuth0Profile}
+        authLoading={authLoading}
+        authBusy={authBusy}
+        authError={authError}
+        onLogin={() => {
+          setAuthBusy(true);
+          setAuthError(null);
+          void loginWithAuth0(
+            { domain: auth0Domain, clientId: auth0ClientId },
+            { screenHint: 'login' }
+          )
+            .then((res) => {
+              if (res.mode === 'popup' && res.user) {
+                setUser(res.user);
+                setRawAuth0Profile(res.rawProfile ?? null);
+                setAuthOpen(false);
+                showToast(`Masuk sebagai ${res.user.email || res.user.name}`);
+              }
+            })
+            .catch((err: unknown) => {
+              setAuthError(
+                err instanceof Error
+                  ? err.message
+                  : 'Gagal memulai login SSO. Pastikan Allowed URLs sudah ditambahkan.'
+              );
+            })
+            .finally(() => {
+              setAuthBusy(false);
+            });
+        }}
+        onSignup={() => {
+          setAuthBusy(true);
+          setAuthError(null);
+          void loginWithAuth0(
+            { domain: auth0Domain, clientId: auth0ClientId },
+            { screenHint: 'signup' }
+          )
+            .then((res) => {
+              if (res.mode === 'popup' && res.user) {
+                setUser(res.user);
+                setRawAuth0Profile(res.rawProfile ?? null);
+                setAuthOpen(false);
+                showToast(`Akun aktif: ${res.user.email || res.user.name}`);
+              }
+            })
+            .catch((err: unknown) => {
+              setAuthError(
+                err instanceof Error
+                  ? err.message
+                  : 'Gagal memulai pendaftaran SSO. Pastikan Allowed URLs sudah ditambahkan.'
+              );
+            })
+            .finally(() => {
+              setAuthBusy(false);
+            });
         }}
         onSignOut={() => {
-          setUser({
-            isAuthenticated: false,
-            email: '',
-            name: '',
-            sub: '',
-            provider: 'local_preview',
-          });
+          setAuthBusy(true);
+          setAuthError(null);
+          void logoutFromAuth0({ domain: auth0Domain, clientId: auth0ClientId })
+            .then(() => {
+              setUser({
+                isAuthenticated: false,
+                email: '',
+                name: '',
+                sub: '',
+                provider: 'auth0_galbay',
+              });
+              setRawAuth0Profile(null);
+              showToast('Sesi SSO telah keluar.');
+            })
+            .catch((err: unknown) => {
+              setAuthError(
+                err instanceof Error ? err.message : 'Gagal keluar dari sesi SSO.'
+              );
+            })
+            .finally(() => {
+              setAuthBusy(false);
+            });
         }}
+        onClearError={() => setAuthError(null)}
         onClose={() => setAuthOpen(false)}
       />
 

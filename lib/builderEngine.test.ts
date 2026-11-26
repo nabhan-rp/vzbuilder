@@ -22,6 +22,12 @@ import {
 } from './imageCompressor';
 import { detectSafeImageMagicMime } from './serverStore';
 import {
+  mapAuth0UserProfile,
+  parseAuth0CallbackParams,
+  resolveAuth0Config,
+  sanitizeAuth0PictureUrl,
+} from './auth0Helpers';
+import {
   applyTemplateToSite,
   duplicateBlockAt,
   reorderBlocks,
@@ -496,4 +502,52 @@ test('image compressor specs, MIME checks, magic-byte verification, and media UR
   assert.equal(sanitizeMediaImageUrl('data:image/svg+xml;base64,PHN2Zz4='), null);
   assert.equal(sanitizeMediaImageUrl('javascript:alert(1)'), null);
 });
+
+test('Auth0 helpers normalize config, parse redirect callbacks/errors, sanitize avatars, and map profiles', () => {
+  const cfg = resolveAuth0Config({
+    domain: 'https://galbay.eu.auth0.com/',
+    clientId: '4IL73jyKVqyeEjCDCNwFppA1wPHbftsf',
+  });
+  assert.equal(cfg.domain, 'galbay.eu.auth0.com');
+  assert.equal(cfg.clientId, '4IL73jyKVqyeEjCDCNwFppA1wPHbftsf');
+
+  assert.deepEqual(parseAuth0CallbackParams(''), { kind: 'none' });
+  assert.deepEqual(parseAuth0CallbackParams('?code=abc123&state=xyz789'), {
+    kind: 'callback',
+    code: 'abc123',
+    state: 'xyz789',
+  });
+  assert.deepEqual(
+    parseAuth0CallbackParams('?error=access_denied&error_description=User+cancelled'),
+    {
+      kind: 'error',
+      error: 'access_denied',
+      description: 'User cancelled',
+    }
+  );
+
+  assert.equal(
+    sanitizeAuth0PictureUrl('https://s.gravatar.com/avatar/123'),
+    'https://s.gravatar.com/avatar/123'
+  );
+  assert.equal(sanitizeAuth0PictureUrl('http://insecure.example/a.png'), undefined);
+  assert.equal(sanitizeAuth0PictureUrl('javascript:alert(1)'), undefined);
+
+  const mapped = mapAuth0UserProfile({
+    sub: 'auth0|12345',
+    email: 'nabhan@vz.gay',
+    name: 'Nabhan RP',
+    picture: 'https://cdn.auth0.com/avatars/nr.png',
+    email_verified: true,
+  });
+  assert.equal(mapped.isAuthenticated, true);
+  assert.equal(mapped.email, 'nabhan@vz.gay');
+  assert.equal(mapped.emailVerified, true);
+  assert.equal(mapped.provider, 'auth0_galbay');
+  assert.equal(mapped.picture, 'https://cdn.auth0.com/avatars/nr.png');
+
+  const emptyMapped = mapAuth0UserProfile(undefined);
+  assert.equal(emptyMapped.isAuthenticated, false);
+});
+
 
