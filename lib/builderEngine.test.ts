@@ -28,11 +28,33 @@ import {
   sanitizeAuth0PictureUrl,
 } from './auth0Helpers';
 import {
+  buildPortalJsonLd,
+  PORTAL_BRANDS,
+  resolvePortalBrandFromHostHeader,
+  SERVICE_BRANDS,
+} from './serviceBrand';
+import {
   applyTemplateToSite,
   duplicateBlockAt,
   reorderBlocks,
   SITE_TEMPLATES,
 } from './templates';
+import {
+  buildModerationEmailPayload,
+  buildReporterReceiptEmailPayload,
+  DEFAULT_BREVO_SENDER_EMAIL,
+  DEFAULT_BREVO_SENDER_NAME,
+  escapeEmailHtml,
+  parseModerationRecipients,
+  sendAbuseReportEmails,
+  stripEmailHeaderControlChars,
+} from './brevoAbuseMailer';
+import { isValidAbuseTicketId } from './abuseStore';
+import {
+  DEFAULT_ABUSE_OWNER_EMAIL,
+  extractBearerToken,
+  isVerifiedOwnerProfile,
+} from './auth0ServerAuth';
 import type { SiteProject, WorkspaceStoreData } from './types';
 
 test('subdomain rules enforce strict 3-way exclusivity: blog -> .kaca.blog only, marketplace -> .jajanan.online only, personal builder -> .orgz.top & .kopi.pw only', () => {
@@ -549,5 +571,124 @@ test('Auth0 helpers normalize config, parse redirect callbacks/errors, sanitize 
   const emptyMapped = mapAuth0UserProfile(undefined);
   assert.equal(emptyMapped.isAuthenticated, false);
 });
+
+test('serviceBrand maps all three consistent a-Nice taglines across portals, SEO metadata, and JSON-LD', () => {
+  assert.equal(SERVICE_BRANDS.builder.tagline, 'a-Nice web builder service');
+  assert.equal(SERVICE_BRANDS.blog.tagline, 'a-Nice blogging platform');
+  assert.equal(
+    SERVICE_BRANDS.business.tagline,
+    'a-Nice marketplace landing page creation!'
+  );
+
+  assert.equal(
+    resolvePortalBrandFromHostHeader('builder.vz.gay').pageTitle,
+    'VZ Web Builder — a-Nice web builder service'
+  );
+  assert.equal(
+    resolvePortalBrandFromHostHeader('go-blog.vz.gay').pageTitle,
+    'Go-Blog — a-Nice blogging platform'
+  );
+  assert.equal(
+    resolvePortalBrandFromHostHeader('business.vz.gay').pageTitle,
+    'VZ Business — a-Nice marketplace landing page creation!'
+  );
+
+  const jsonLd = buildPortalJsonLd(PORTAL_BRANDS['business.vz.gay']);
+  const graph = jsonLd['@graph'] as Array<Record<string, unknown>>;
+  assert.equal(graph[0].slogan, 'a-Nice marketplace landing page creation!');
+  assert.equal(graph[0].url, 'https://business.vz.gay/');
+});
+
+test('Auth0 default domain resolves to accounts.vz.gay and owner SSO verification enforces verified owner email', () => {
+  const defaultCfg = resolveAuth0Config({ domain: '' });
+  assert.equal(defaultCfg.domain, 'accounts.vz.gay');
+
+  assert.equal(extractBearerToken(null), null);
+  assert.equal(extractBearerToken('Basic abc123'), null);
+  assert.equal(extractBearerToken('Bearer short'), null);
+  assert.equal(
+    extractBearerToken('Bearer eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.validtoken'),
+    'eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.validtoken'
+  );
+
+  assert.equal(
+    isVerifiedOwnerProfile({
+      email: 'NABHANRAFLIPRATAMA.ID@GMAIL.COM',
+      email_verified: true,
+    }),
+    true
+  );
+  assert.equal(
+    isVerifiedOwnerProfile({
+      email: DEFAULT_ABUSE_OWNER_EMAIL,
+      email_verified: false,
+    }),
+    false
+  );
+  assert.equal(
+    isVerifiedOwnerProfile({
+      email: 'other.user@example.com',
+      email_verified: true,
+    }),
+    false
+  );
+});
+
+test('Brevo abuse mailer sanitizes HTML/headers, builds escalation + reporter receipt payloads, and validates ticket IDs', async () => {
+  assert.equal(isValidAbuseTicketId('VZB-2026-A1B2C3'), true);
+  assert.equal(isValidAbuseTicketId('VZB-2026-abcdef'), false);
+  assert.equal(isValidAbuseTicketId('../etc/passwd'), false);
+  assert.equal(isValidAbuseTicketId("VZB-2026-A1B2C3' OR 1=1--"), false);
+
+  assert.equal(
+    escapeEmailHtml('<script>alert("xss")</script>'),
+    '&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;'
+  );
+  assert.equal(
+    stripEmailHeaderControlChars("Hello\r\nBcc: evil@attacker.tld\nWorld"),
+    'Hello Bcc: evil@attacker.tld World'
+  );
+
+  const recipients = parseModerationRecipients(undefined);
+  assert.deepEqual(recipients, [
+    { email: 'abuse@imy.li' },
+    { email: 'legal@vz.gay' },
+  ]);
+
+  const sampleReport = {
+    ticketId: 'VZB-2026-9F8E7D',
+    category: 'dmca_copyright',
+    targetUrl: 'https://contoh.kaca.blog/post/salinan',
+    reporterEmail: 'pelapor@contoh.id',
+    details: 'Konten <script>alert(1)</script> menyalin artikel asli tanpa izin.',
+    submittedAt: '2026-11-26T15:00:00.000Z',
+  };
+
+  const modPayload = buildModerationEmailPayload(sampleReport, {
+    senderEmail: DEFAULT_BREVO_SENDER_EMAIL,
+    senderName: DEFAULT_BREVO_SENDER_NAME,
+    moderationRecipients: recipients,
+  });
+  assert.equal(modPayload.sender.email, 'noreply@imy.li');
+  assert.deepEqual(modPayload.to, [{ email: 'abuse@imy.li' }, { email: 'legal@vz.gay' }]);
+  assert.equal(modPayload.replyTo?.email, 'pelapor@contoh.id');
+  assert.ok(modPayload.htmlContent.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+  assert.ok(!modPayload.htmlContent.includes('<script>alert(1)</script>'));
+
+  const receiptPayload = buildReporterReceiptEmailPayload(sampleReport, {
+    senderEmail: DEFAULT_BREVO_SENDER_EMAIL,
+    senderName: DEFAULT_BREVO_SENDER_NAME,
+    moderationRecipients: recipients,
+  });
+  assert.deepEqual(receiptPayload.to, [{ email: 'pelapor@contoh.id' }]);
+  assert.ok(receiptPayload.subject.includes('VZB-2026-9F8E7D'));
+
+  const unconfigured = await sendAbuseReportEmails(sampleReport, { BREVO_API_KEY: '' });
+  assert.equal(unconfigured.status, 'skipped_unconfigured');
+  assert.equal(unconfigured.moderationSent, false);
+  assert.equal(unconfigured.reporterReceiptSent, false);
+});
+
+
 
 

@@ -14,6 +14,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { UI_COPY } from '@/lib/i18n';
+import { getPortalBrandMeta, SERVICE_BRANDS } from '@/lib/serviceBrand';
 import type {
   Language,
   PortalHost,
@@ -53,6 +54,8 @@ export function WorkspaceHub({
   const t = UI_COPY[lang].hub;
   const st = UI_COPY[lang].status;
   const [query, setQuery] = useState('');
+
+  const activeBrand = getPortalBrandMeta(activeHost);
 
   const heroTitle =
     activeHost === 'business.vz.gay'
@@ -97,7 +100,7 @@ export function WorkspaceHub({
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div className="max-w-3xl">
             <p className="font-mono text-xs text-blue-600 dark:text-blue-400">
-              {activeHost} · Web Builder · Go-Blog · Marketplace
+              {activeHost} <span aria-hidden="true">·</span> {activeBrand.tagline}
             </p>
             <h1 className="mt-2 font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white text-balance">
               {heroTitle}
@@ -166,7 +169,10 @@ export function WorkspaceHub({
             <h3 className="mt-3 font-display text-base font-semibold text-slate-900 dark:text-white group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
               {t.quickBlogTitle}
             </h3>
-            <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+            <p className="mt-0.5 text-xs font-medium text-blue-600 dark:text-blue-400">
+              {SERVICE_BRANDS.blog.tagline}
+            </p>
+            <p className="mt-1.5 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
               {t.quickBlogDesc}
             </p>
           </button>
@@ -187,7 +193,10 @@ export function WorkspaceHub({
             <h3 className="mt-3 font-display text-base font-semibold text-slate-900 dark:text-white group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
               {t.quickBuilderTitle}
             </h3>
-            <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+            <p className="mt-0.5 text-xs font-medium text-blue-600 dark:text-blue-400">
+              {SERVICE_BRANDS.builder.tagline}
+            </p>
+            <p className="mt-1.5 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
               {t.quickBuilderDesc}
             </p>
           </button>
@@ -208,7 +217,10 @@ export function WorkspaceHub({
             <h3 className="mt-3 font-display text-base font-semibold text-slate-900 dark:text-white group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
               {t.quickBusinessTitle}
             </h3>
-            <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+            <p className="mt-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+              {SERVICE_BRANDS.business.tagline}
+            </p>
+            <p className="mt-1.5 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
               {t.quickBusinessDesc}
             </p>
           </button>

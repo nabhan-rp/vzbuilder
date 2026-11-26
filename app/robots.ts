@@ -6,7 +6,7 @@ export default function robots(): MetadataRoute.Robots {
       {
         userAgent: '*',
         allow: ['/', '/preview/'],
-        disallow: ['/api/'],
+        disallow: ['/api/', '/moderation'],
       },
     ],
     sitemap: 'https://builder.vz.gay/sitemap.xml',

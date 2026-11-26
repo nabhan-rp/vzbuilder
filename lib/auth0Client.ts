@@ -202,3 +202,23 @@ export async function logoutFromAuth0(config: Auth0PublicConfig): Promise<void> 
     },
   });
 }
+
+export async function getAuth0AccessToken(
+  config: Auth0PublicConfig
+): Promise<string | null> {
+  if (typeof window === 'undefined') return null;
+  try {
+    const client = await getAuth0Client(config);
+    const authenticated = await client.isAuthenticated();
+    if (!authenticated) return null;
+    const token = await client.getTokenSilently({
+      timeoutInSeconds: 5,
+      authorizationParams: {
+        redirect_uri: window.location.origin,
+      },
+    });
+    return typeof token === 'string' && token.trim() ? token.trim() : null;
+  } catch {
+    return null;
+  }
+}

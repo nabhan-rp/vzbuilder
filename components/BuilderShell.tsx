@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import {
+  getAuth0AccessToken,
   initializeAuth0Session,
   loginWithAuth0,
   logoutFromAuth0,
@@ -12,6 +13,7 @@ import {
   resolveIncomingHost,
   resolvePortalNavigationAction,
 } from '@/lib/domainRules';
+import { getPortalBrandMeta } from '@/lib/serviceBrand';
 import type {
   ActiveWorkspaceView,
   AuthSessionUser,
@@ -27,6 +29,7 @@ import type {
   ThemeMode,
   WorkspaceStoreData,
 } from '@/lib/types';
+import { AbuseInboxView } from './AbuseInboxView';
 import { Auth0Modal } from './Auth0Modal';
 import { AutoPostView } from './AutoPostView';
 import { BrandFooter } from './BrandFooter';
@@ -43,6 +46,7 @@ interface BuilderShellProps {
   initialData: WorkspaceStoreData;
   initialHostHeader: string;
   auth0Config: Auth0PublicConfig;
+  initialView?: ActiveWorkspaceView;
 }
 
 const themeListeners = new Set<() => void>();
@@ -67,6 +71,7 @@ export function BuilderShell({
   initialData,
   initialHostHeader,
   auth0Config,
+  initialView,
 }: BuilderShellProps) {
   const initialRoute = resolveIncomingHost(initialHostHeader);
   const initialTenantMatch =
@@ -86,7 +91,7 @@ export function BuilderShell({
     initialRoute.kind === 'portal' ? initialRoute.host : 'builder.vz.gay'
   );
   const [activeView, setActiveView] = useState<ActiveWorkspaceView>(
-    initialTenantMatch ? 'preview' : 'hub'
+    initialView ?? (initialTenantMatch ? 'preview' : 'hub')
   );
   const [serviceFilter, setServiceFilter] = useState<ServiceType | 'all'>(
     initialRoute.kind === 'portal' ? initialRoute.defaultServiceFilter : 'all'
@@ -124,9 +129,24 @@ export function BuilderShell({
   const [authLoading, setAuthLoading] = useState(true);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [ownerProbe, setOwnerProbe] = useState<{
+    sub: string;
+    isOwner: boolean;
+    count: number;
+  } | null>(null);
 
   const auth0Domain = auth0Config.domain;
   const auth0ClientId = auth0Config.clientId;
+
+  const isOwner =
+    user.isAuthenticated &&
+    ownerProbe !== null &&
+    ownerProbe.sub === user.sub &&
+    ownerProbe.isOwner;
+  const ownerCheckDone =
+    !user.isAuthenticated ||
+    (ownerProbe !== null && ownerProbe.sub === user.sub);
+  const abuseReportCount = isOwner && ownerProbe ? ownerProbe.count : 0;
 
   useEffect(() => {
     let active = true;
@@ -166,6 +186,74 @@ export function BuilderShell({
       active = false;
     };
   }, [auth0Domain, auth0ClientId]);
+
+  useEffect(() => {
+    if (!user.isAuthenticated) return;
+    let active = true;
+    const currentSub = user.sub;
+
+    void (async () => {
+      try {
+        const token = await getAuth0AccessToken({
+          domain: auth0Domain,
+          clientId: auth0ClientId,
+        });
+        if (!active) return;
+        if (!token) {
+          setOwnerProbe({ sub: currentSub, isOwner: false, count: 0 });
+          return;
+        }
+        const res = await fetch('/api/admin/abuse-reports?mode=probe', {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: 'application/json',
+          },
+          cache: 'no-store',
+        });
+        if (!active) return;
+        if (res.ok) {
+          const data = (await res.json()) as { isOwner?: boolean; count?: number };
+          setOwnerProbe({
+            sub: currentSub,
+            isOwner: Boolean(data.isOwner),
+            count: typeof data.count === 'number' ? data.count : 0,
+          });
+        } else {
+          setOwnerProbe({ sub: currentSub, isOwner: false, count: 0 });
+        }
+      } catch {
+        if (active) {
+          setOwnerProbe({ sub: currentSub, isOwner: false, count: 0 });
+        }
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [user.isAuthenticated, user.sub, auth0Domain, auth0ClientId]);
+
+  useEffect(() => {
+    document.title =
+      activeView === 'moderation'
+        ? `Kotak Masuk Abuse — ${getPortalBrandMeta(activeHost).brandName}`
+        : getPortalBrandMeta(activeHost).pageTitle;
+  }, [activeHost, activeView]);
+
+  const navigateView = (nextView: ActiveWorkspaceView) => {
+    setActiveView(nextView);
+    if (typeof window !== 'undefined') {
+      const targetPath = nextView === 'moderation' ? '/moderation' : '/';
+      if (window.location.pathname !== targetPath) {
+        window.history.replaceState({}, '', targetPath);
+      }
+    }
+  };
+
+  const handleAbuseCountChange = useCallback((nextCount: number) => {
+    setOwnerProbe((prev) => (prev ? { ...prev, count: nextCount } : prev));
+  }, []);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -295,14 +383,16 @@ export function BuilderShell({
           business: sites.filter((s) => s.service === 'business').length,
           blog: sites.filter((s) => s.service === 'blog').length,
           scheduledJobs: jobs.filter((j) => j.status === 'scheduled').length,
+          abuseReports: abuseReportCount,
         }}
+        isOwner={isOwner}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
         onSelectHub={(filter) => {
           setServiceFilter(filter);
-          setActiveView('hub');
+          navigateView('hub');
         }}
-        onSelectView={(view) => setActiveView(view)}
+        onSelectView={(view) => navigateView(view)}
         onOpenCreateSite={(preset) => {
           setCreatePreset(preset);
           setCreateOpen(true);
@@ -422,6 +512,20 @@ export function BuilderShell({
           )}
 
           {activeView === 'changelog' && <ChangelogView lang={lang} />}
+
+          {activeView === 'moderation' && (
+            <AbuseInboxView
+              lang={lang}
+              user={user}
+              authLoading={authLoading}
+              isOwner={isOwner}
+              ownerCheckDone={ownerCheckDone}
+              auth0Config={auth0Config}
+              onOpenAuth={() => setAuthOpen(true)}
+              onCountChange={handleAbuseCountChange}
+              onNotify={showToast}
+            />
+          )}
         </main>
 
         {/* Hide BrandFooter inside full-canvas VisualBuilder so editing space stays maximized */}
@@ -430,11 +534,11 @@ export function BuilderShell({
             lang={lang}
             onOpenLegal={(tab) => {
               setLegalTab(tab);
-              setActiveView('legal');
+              navigateView('legal');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
             onOpenChangelog={() => {
-              setActiveView('changelog');
+              navigateView('changelog');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
           />

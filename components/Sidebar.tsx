@@ -9,6 +9,7 @@ import {
   PenLine,
   Plus,
   Scale,
+  ShieldAlert,
   ShieldCheck,
   Store,
 } from 'lucide-react';
@@ -31,7 +32,9 @@ interface SidebarProps {
     business: number;
     blog: number;
     scheduledJobs: number;
+    abuseReports: number;
   };
+  isOwner: boolean;
   mobileOpen: boolean;
   onCloseMobile: () => void;
   onSelectHub: (filter: ServiceType | 'all') => void;
@@ -46,6 +49,7 @@ export function Sidebar({
   activeView,
   serviceFilter,
   counts,
+  isOwner,
   mobileOpen,
   onCloseMobile,
   onSelectHub,
@@ -240,6 +244,32 @@ export function Sidebar({
             </button>
           </div>
         </div>
+
+        {isOwner && (
+          <div>
+            <p className="px-3 mb-1.5 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
+              {t.ownerSection}
+            </p>
+            <div className="space-y-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  onSelectView('moderation');
+                  onCloseMobile();
+                }}
+                className={navItemClass(activeView === 'moderation')}
+              >
+                <span className="inline-flex items-center gap-2 truncate">
+                  <ShieldAlert className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{t.moderation}</span>
+                </span>
+                <span className="font-mono text-[11px] tabular-nums opacity-75">
+                  {counts.abuseReports}
+                </span>
+              </button>
+            </div>
+          </div>
+        )}
       </nav>
 
       {/* Bottom Ecosystem Links */}

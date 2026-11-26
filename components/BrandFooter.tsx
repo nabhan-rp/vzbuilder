@@ -1,6 +1,7 @@
 'use client';
 
 import { UI_COPY } from '@/lib/i18n';
+import { SERVICE_BRANDS } from '@/lib/serviceBrand';
 import type { Language, LegalTabId } from '@/lib/types';
 
 interface BrandFooterProps {
@@ -23,10 +24,15 @@ export function BrandFooter({
           <div className="md:col-span-5 space-y-2">
             <div className="flex items-center gap-2">
               <span className="font-display text-sm font-bold text-slate-900 dark:text-white">
-                VZ Builder · VZ Business · Go-Blog
+                VZ Web Builder · Go-Blog · VZ Business
               </span>
             </div>
-            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              {SERVICE_BRANDS.builder.tagline} <span aria-hidden="true">·</span>{' '}
+              {SERVICE_BRANDS.blog.tagline} <span aria-hidden="true">·</span>{' '}
+              {SERVICE_BRANDS.business.tagline}
+            </p>
+            <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
               {t.operatorLabel}
             </p>
             <p className="text-xs font-mono text-slate-500 dark:text-slate-400">

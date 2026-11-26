@@ -8,6 +8,7 @@ import {
   validateSiteSubdomain,
 } from '@/lib/domainRules';
 import { UI_COPY } from '@/lib/i18n';
+import { SERVICE_BRANDS } from '@/lib/serviceBrand';
 import type {
   BuilderAccountMode,
   Language,
@@ -168,6 +169,7 @@ export function CreateSiteModal({
                 ] as const
               ).map(({ id, label, host, Icon }) => {
                 const active = service === id;
+                const brand = SERVICE_BRANDS[id];
                 return (
                   <button
                     key={id}
@@ -187,7 +189,10 @@ export function CreateSiteModal({
                     <div className="mt-2 text-xs font-semibold text-slate-900 dark:text-white">
                       {label}
                     </div>
-                    <div className="font-mono text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                    <div className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300 leading-snug">
+                      {brand.tagline}
+                    </div>
+                    <div className="mt-1 font-mono text-[10px] text-slate-500 dark:text-slate-400 truncate">
                       {host}
                     </div>
                   </button>

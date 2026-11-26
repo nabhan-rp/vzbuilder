@@ -196,6 +196,12 @@ export interface AbuseReportRecord {
   submittedAt: string;
 }
 
+export interface AbuseEmailDeliverySummary {
+  status: 'sent' | 'partial' | 'skipped_unconfigured' | 'failed';
+  moderationSent: boolean;
+  reporterReceiptSent: boolean;
+}
+
 export interface WorkspaceStoreData {
   sites: SiteProject[];
   jobs: AutoPostJob[];
@@ -221,6 +227,7 @@ export type ActiveWorkspaceView =
   | 'autopost'
   | 'legal'
   | 'changelog'
+  | 'moderation'
   | 'preview';
 
 export type LegalTabId = 'terms' | 'privacy' | 'storage' | 'abuse';

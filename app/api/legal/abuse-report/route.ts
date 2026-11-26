@@ -1,6 +1,12 @@
 import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { readWorkspaceStore, writeWorkspaceStore } from '@/lib/serverStore';
+import { saveAbuseReportRecord } from '@/lib/abuseStore';
+import {
+  isValidSimpleEmail,
+  sendAbuseReportEmails,
+  stripEmailHeaderControlChars,
+} from '@/lib/brevoAbuseMailer';
+import type { AbuseReportRecord } from '@/lib/types';
 
 const ALLOWED_CATEGORIES = new Set([
   'gay_rights_policy',
@@ -10,6 +16,19 @@ const ALLOWED_CATEGORIES = new Set([
   'marketplace_fraud',
   'other',
 ]);
+
+function normalizeAndValidateTargetUrl(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return null;
+    }
+    if (!parsed.hostname) return null;
+    return parsed.toString().slice(0, 300);
+  } catch {
+    return null;
+  }
+}
 
 export async function POST(req: NextRequest) {
   try {
@@ -21,22 +40,26 @@ export async function POST(req: NextRequest) {
     };
 
     const category = typeof body.category === 'string' ? body.category.trim() : '';
-    const targetUrl = typeof body.targetUrl === 'string' ? body.targetUrl.trim() : '';
-    const reporterEmail = typeof body.reporterEmail === 'string' ? body.reporterEmail.trim() : '';
+    const rawTargetUrl = typeof body.targetUrl === 'string' ? body.targetUrl.trim() : '';
+    const reporterEmail =
+      typeof body.reporterEmail === 'string'
+        ? stripEmailHeaderControlChars(body.reporterEmail).slice(0, 140)
+        : '';
     const details = typeof body.details === 'string' ? body.details.trim() : '';
 
     if (!ALLOWED_CATEGORIES.has(category)) {
       return NextResponse.json({ error: 'Kategori laporan tidak valid.' }, { status: 400 });
     }
 
-    if (!targetUrl.startsWith('https://') && !targetUrl.startsWith('http://')) {
+    const normalizedUrl = normalizeAndValidateTargetUrl(rawTargetUrl);
+    if (!normalizedUrl) {
       return NextResponse.json(
-        { error: 'URL target wajib dimulai dengan https:// atau http://.' },
+        { error: 'URL target wajib berupa tautan valid dengan awalan https:// atau http://.' },
         { status: 400 }
       );
     }
 
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(reporterEmail)) {
+    if (!isValidSimpleEmail(reporterEmail)) {
       return NextResponse.json({ error: 'Alamat email pelapor tidak valid.' }, { status: 400 });
     }
 
@@ -48,21 +71,29 @@ export async function POST(req: NextRequest) {
     }
 
     const ticketId = `VZB-${new Date().getFullYear()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
-    const record = {
+    const record: AbuseReportRecord = {
       ticketId,
       category,
-      targetUrl: targetUrl.slice(0, 300),
-      reporterEmail: reporterEmail.slice(0, 140),
+      targetUrl: normalizedUrl,
+      reporterEmail,
       details,
       submittedAt: new Date().toISOString(),
     };
 
-    const store = readWorkspaceStore();
-    store.abuseReports.unshift(record);
-    store.abuseReports = store.abuseReports.slice(0, 200);
-    writeWorkspaceStore(store);
+    await saveAbuseReportRecord(record);
+    const emailDelivery = await sendAbuseReportEmails(record);
 
-    return NextResponse.json({ ok: true, report: record }, { status: 201 });
+    return NextResponse.json(
+      {
+        ok: true,
+        report: record,
+        emailDelivery,
+      },
+      {
+        status: 201,
+        headers: { 'Cache-Control': 'no-store' },
+      }
+    );
   } catch {
     return NextResponse.json({ error: 'Gagal memproses laporan.' }, { status: 400 });
   }

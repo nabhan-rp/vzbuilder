@@ -31,6 +31,8 @@ interface D1Database {
 interface KVNamespace {
   get(key: string, type?: 'text' | 'json'): Promise<unknown>;
   put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
+  delete(key: string): Promise<void>;
+  list(options?: { prefix?: string; limit?: number }): Promise<{ keys: Array<{ name: string }> }>;
 }
 
 interface R2Bucket {
@@ -48,7 +50,13 @@ interface WorkerEnv {
   TENANT_ROUTING_KV?: KVNamespace;
   BUILDER_MEDIA_R2?: R2Bucket;
   AUTH0_DOMAIN?: string;
+  AUTH0_CLIENT_ID?: string;
   AUTOPOST_WEBHOOK_SECRET?: string;
+  BREVO_API_KEY?: string;
+  BREVO_SENDER_EMAIL?: string;
+  BREVO_SENDER_NAME?: string;
+  BREVO_MODERATION_RECIPIENTS?: string;
+  ABUSE_OWNER_EMAIL?: string;
 }
 
 interface ScheduledEventLike {

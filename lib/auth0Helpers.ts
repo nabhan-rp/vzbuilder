@@ -5,7 +5,7 @@ export interface Auth0PublicConfig {
   clientId: string;
 }
 
-export const DEFAULT_AUTH0_DOMAIN = 'galbay.eu.auth0.com';
+export const DEFAULT_AUTH0_DOMAIN = 'accounts.vz.gay';
 export const DEFAULT_AUTH0_CLIENT_ID = '4IL73jyKVqyeEjCDCNwFppA1wPHbftsf';
 
 export const RECOMMENDED_AUTH0_ORIGINS = [

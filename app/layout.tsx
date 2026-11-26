@@ -23,9 +23,9 @@ const jetbrainsMono = JetBrains_Mono({
   display: 'swap',
 });
 
-const APP_TITLE = 'VZ Builder — Web Builder, Go-Blog & Marketplace · builder.vz.gay';
+const APP_TITLE = 'VZ Web Builder — a-Nice web builder service';
 const APP_DESCRIPTION =
-  'Bangun website, blog (*.kaca.blog), dan marketplace SaaS (*.jajanan.online) dengan auto-posting terjadwal dan subdomain wildcard instan dalam ekosistem Cloudflare vz.gay.';
+  'VZ Web Builder (a-Nice web builder service), Go-Blog (a-Nice blogging platform), dan VZ Business (a-Nice marketplace landing page creation!) dalam ekosistem vz.gay.';
 
 export const metadata: Metadata = {
   title: APP_TITLE,
@@ -34,7 +34,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: APP_TITLE,
     description: APP_DESCRIPTION,
-    siteName: 'VZ Builder · vz.gay',
+    siteName: 'VZ Ecosystem · vz.gay',
     type: 'website',
     locale: 'id_ID',
     alternateLocale: 'en_US',
@@ -50,33 +50,6 @@ export const metadata: Metadata = {
   },
 };
 
-const JSON_LD = {
-  '@context': 'https://schema.org',
-  '@graph': [
-    {
-      '@type': 'WebApplication',
-      '@id': 'https://builder.vz.gay/#app',
-      name: 'VZ Builder (builder.vz.gay)',
-      alternateName: ['VZ Business', 'Go-Blog'],
-      url: 'https://builder.vz.gay/',
-      applicationCategory: 'DeveloperApplication',
-      operatingSystem: 'All',
-      inLanguage: ['id', 'en'],
-      description: APP_DESCRIPTION,
-      offers: {
-        '@type': 'Offer',
-        price: '0',
-        priceCurrency: 'IDR',
-      },
-      publisher: {
-        '@type': 'Organization',
-        name: 'PT Galeri Langkah Bahagia Yuwana (galbay)',
-        url: 'https://vz.gay',
-      },
-    },
-  ],
-};
-
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html
@@ -89,10 +62,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           dangerouslySetInnerHTML={{
             __html: `(function(){try{var s=localStorage.getItem('vz_builder_theme')||'system';var d=window.matchMedia('(prefers-color-scheme: dark)').matches;if(s==='dark'||(s==='system'&&d)){document.documentElement.classList.add('dark');}else{document.documentElement.classList.remove('dark');}}catch(e){}})();`,
           }}
-        />
-        <script
-          type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(JSON_LD) }}
         />
       </head>
       <body

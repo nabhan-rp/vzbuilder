@@ -7,7 +7,12 @@ import {
   LEGAL_DOCS,
   STORAGE_PROCESSORS,
 } from '@/lib/legalData';
-import type { AbuseReportRecord, Language, LegalTabId } from '@/lib/types';
+import type {
+  AbuseEmailDeliverySummary,
+  AbuseReportRecord,
+  Language,
+  LegalTabId,
+} from '@/lib/types';
 
 interface LegalCenterViewProps {
   lang: Language;
@@ -28,6 +33,7 @@ export function LegalCenterView({
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submittedReport, setSubmittedReport] = useState<AbuseReportRecord | null>(null);
+  const [emailDelivery, setEmailDelivery] = useState<AbuseEmailDeliverySummary | null>(null);
 
   const handleSubmitAbuse = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -44,12 +50,17 @@ export function LegalCenterView({
           details,
         }),
       });
-      const data = (await res.json()) as { report?: AbuseReportRecord; error?: string };
+      const data = (await res.json()) as {
+        report?: AbuseReportRecord;
+        emailDelivery?: AbuseEmailDeliverySummary;
+        error?: string;
+      };
       if (!res.ok || !data.report) {
         setErrorMsg(data.error ?? 'Gagal mengirim laporan.');
         return;
       }
       setSubmittedReport(data.report);
+      setEmailDelivery(data.emailDelivery ?? null);
       setDetails('');
     } catch {
       setErrorMsg('Kesalahan jaringan saat mengirim laporan.');
@@ -193,9 +204,35 @@ export function LegalCenterView({
 
           {submittedReport && (
             <div className="p-4 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 text-xs space-y-1 text-emerald-900 dark:text-emerald-200">
-              <div className="font-semibold">Laporan Diterima &amp; Tercatat</div>
-              <div className="font-mono">Nomor Tiket: {submittedReport.ticketId}</div>
-              <div>Target: {submittedReport.targetUrl}</div>
+              <div className="font-semibold">
+                {lang === 'id' ? 'Laporan Diterima & Tercatat' : 'Report Received & Recorded'}
+              </div>
+              <div className="font-mono tabular-nums">
+                {lang === 'id' ? 'Nomor Tiket:' : 'Ticket ID:'} {submittedReport.ticketId}
+              </div>
+              <div className="break-all">Target: {submittedReport.targetUrl}</div>
+              {emailDelivery?.status === 'sent' && (
+                <div className="pt-1 text-emerald-800 dark:text-emerald-300">
+                  {lang === 'id'
+                    ? `Eskalasi email ke tim moderasi dan tanda terima ke ${submittedReport.reporterEmail} telah dikirim.`
+                    : `Escalation email to moderation and confirmation receipt to ${submittedReport.reporterEmail} have been sent.`}
+                </div>
+              )}
+              {emailDelivery?.status === 'partial' && (
+                <div className="pt-1 text-amber-800 dark:text-amber-300">
+                  {lang === 'id'
+                    ? 'Tiket tercatat dan sebagian notifikasi email berhasil dikirim.'
+                    : 'Ticket recorded and partial email notifications were delivered.'}
+                </div>
+              )}
+              {(emailDelivery?.status === 'skipped_unconfigured' ||
+                emailDelivery?.status === 'failed') && (
+                <div className="pt-1 text-slate-700 dark:text-slate-300">
+                  {lang === 'id'
+                    ? 'Tiket tersimpan ke antrean moderasi internal. Simpan nomor tiket ini sebagai referensi.'
+                    : 'Ticket saved to the internal moderation queue. Please keep this ticket ID for reference.'}
+                </div>
+              )}
             </div>
           )}
 

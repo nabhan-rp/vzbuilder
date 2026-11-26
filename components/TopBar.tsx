@@ -17,6 +17,7 @@ import {
   Sun,
 } from 'lucide-react';
 import { UI_COPY } from '@/lib/i18n';
+import { PORTAL_BRANDS } from '@/lib/serviceBrand';
 import type {
   ActiveWorkspaceView,
   AuthSessionUser,
@@ -47,29 +48,29 @@ interface TopBarProps {
 const PORTAL_MENU_ITEMS: Array<{
   host: PortalHost;
   name: string;
-  descId: string;
-  descEn: string;
+  tagline: string;
+  wildcards: string;
   Icon: typeof Globe;
 }> = [
   {
     host: 'builder.vz.gay',
-    name: 'VZ Web Builder',
-    descId: 'Website & Portofolio · *.orgz.top, *.kopi.pw',
-    descEn: 'Websites & Portfolios · *.orgz.top, *.kopi.pw',
+    name: PORTAL_BRANDS['builder.vz.gay'].brandName,
+    tagline: PORTAL_BRANDS['builder.vz.gay'].tagline,
+    wildcards: PORTAL_BRANDS['builder.vz.gay'].wildcardSummary,
     Icon: Globe,
   },
   {
     host: 'business.vz.gay',
-    name: 'VZ Business',
-    descId: 'Marketplace SaaS · *.jajanan.online',
-    descEn: 'SaaS Marketplace · *.jajanan.online',
+    name: PORTAL_BRANDS['business.vz.gay'].brandName,
+    tagline: PORTAL_BRANDS['business.vz.gay'].tagline,
+    wildcards: PORTAL_BRANDS['business.vz.gay'].wildcardSummary,
     Icon: Store,
   },
   {
     host: 'go-blog.vz.gay',
-    name: 'Go-Blog',
-    descId: 'Platform Blogging · *.kaca.blog',
-    descEn: 'Blogging Platform · *.kaca.blog',
+    name: PORTAL_BRANDS['go-blog.vz.gay'].brandName,
+    tagline: PORTAL_BRANDS['go-blog.vz.gay'].tagline,
+    wildcards: PORTAL_BRANDS['go-blog.vz.gay'].wildcardSummary,
     Icon: PenLine,
   },
 ];
@@ -122,7 +123,9 @@ export function TopBar({
           ? UI_COPY[lang].nav.legal
           : activeView === 'changelog'
             ? UI_COPY[lang].nav.changelog
-            : UI_COPY[lang].nav.hubAll;
+            : activeView === 'moderation'
+              ? UI_COPY[lang].nav.moderation
+              : UI_COPY[lang].nav.hubAll;
 
   return (
     <header className="sticky top-0 z-30 h-14 border-b border-slate-200 dark:border-[#232732] bg-white/95 dark:bg-[#13161C]/95 backdrop-blur-xs px-4 flex items-center justify-between gap-4">
@@ -167,14 +170,14 @@ export function TopBar({
               <div
                 role="menu"
                 aria-label={t.hostSwitchAria}
-                className="absolute left-0 mt-2 w-[336px] rounded-xl border border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] shadow-lg p-1.5 z-50"
+                className="absolute left-0 mt-2 w-[360px] rounded-xl border border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] shadow-lg p-1.5 z-50"
               >
                 <div className="px-2.5 py-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
                   {lang === 'id'
                     ? 'Pindah ke Portal Subdomain Khusus'
                     : 'Switch Dedicated Portal Subdomain'}
                 </div>
-                {PORTAL_MENU_ITEMS.map(({ host, name, descId, descEn, Icon }) => {
+                {PORTAL_MENU_ITEMS.map(({ host, name, tagline, wildcards, Icon }) => {
                   const isCurrent = activeHost === host;
                   return (
                     <div
@@ -200,11 +203,11 @@ export function TopBar({
                             <span className="text-xs font-semibold truncate">{name}</span>
                             {isCurrent && <Check className="w-3.5 h-3.5 shrink-0" />}
                           </div>
-                          <div className="font-mono text-[11px] text-blue-600 dark:text-blue-400 truncate">
-                            https://{host}
+                          <div className="text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                            {tagline}
                           </div>
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                            {lang === 'id' ? descId : descEn}
+                          <div className="font-mono text-[11px] text-blue-600 dark:text-blue-400 truncate">
+                            https://{host} <span className="text-slate-400">· {wildcards}</span>
                           </div>
                         </div>
                       </button>

@@ -14,6 +14,8 @@ export const UI_COPY: Record<
       autopost: string;
       legal: string;
       changelog: string;
+      ownerSection: string;
+      moderation: string;
       createSite: string;
       portalVz: string;
       ssoAccount: string;
@@ -120,7 +122,7 @@ export const UI_COPY: Record<
   }
 > = {
   id: {
-    brandTagline: 'Web Builder · Go-Blog · Marketplace',
+    brandTagline: 'a-Nice web builder service · a-Nice blogging platform · a-Nice marketplace landing page creation!',
     nav: {
       workspace: 'Ruang Kerja 3-in-1',
       hubAll: 'Semua Situs & Portal',
@@ -131,6 +133,8 @@ export const UI_COPY: Record<
       autopost: 'Auto-Posting Terjadwal',
       legal: 'Legal & Kepatuhan',
       changelog: 'Pembaruan (Changelog)',
+      ownerSection: 'Moderasi Owner',
+      moderation: 'Kotak Masuk Abuse',
       createSite: 'Buat Situs Baru',
       portalVz: 'Portal vz.gay',
       ssoAccount: 'Panel Akun SSO',
@@ -241,7 +245,7 @@ export const UI_COPY: Record<
     },
   },
   en: {
-    brandTagline: 'Web Builder · Go-Blog · Marketplace',
+    brandTagline: 'a-Nice web builder service · a-Nice blogging platform · a-Nice marketplace landing page creation!',
     nav: {
       workspace: '3-in-1 Workspace',
       hubAll: 'All Sites & Portals',
@@ -252,6 +256,8 @@ export const UI_COPY: Record<
       autopost: 'Scheduled Auto-Posting',
       legal: 'Legal & Compliance',
       changelog: 'Updates (Changelog)',
+      ownerSection: 'Owner Moderation',
+      moderation: 'Abuse Inbox',
       createSite: 'Create New Site',
       portalVz: 'vz.gay Portal',
       ssoAccount: 'SSO Account Panel',
