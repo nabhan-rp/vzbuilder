@@ -1,0 +1,281 @@
+import crypto from 'node:crypto';
+import { NextRequest, NextResponse } from 'next/server';
+import {
+  getAllowedDomainsForService,
+  validateSiteSubdomain,
+} from '@/lib/domainRules';
+import { readWorkspaceStore, writeWorkspaceStore } from '@/lib/serverStore';
+import type {
+  BuilderAccountMode,
+  ServiceType,
+  SiteBlock,
+  SiteProject,
+  WildcardRootDomain,
+} from '@/lib/types';
+
+function createDefaultBlocks(
+  name: string,
+  hostname: string,
+  service: ServiceType
+): SiteBlock[] {
+  if (service === 'blog') {
+    return [
+      {
+        id: `blk_${crypto.randomUUID().slice(0, 8)}`,
+        type: 'hero',
+        visible: true,
+        eyebrow: `${hostname} · Go-Blog`,
+        heading: name,
+        subheading:
+          'Publikasi artikel, catatan, dan riset dengan dukungan auto-posting terjadwal dan umpan RSS 2.0.',
+        ctaLabel: 'Baca Artikel',
+        ctaHref: '#blog-feed',
+        alignment: 'left',
+      },
+      {
+        id: `blk_${crypto.randomUUID().slice(0, 8)}`,
+        type: 'blog_feed',
+        visible: true,
+        eyebrow: 'Tulisan Terbaru',
+        heading: 'Arsip Artikel Terkini',
+        subheading: 'Diterbitkan otomatis dari studio Go-Blog terjadwal.',
+        alignment: 'left',
+      },
+    ];
+  }
+
+  if (service === 'business') {
+    return [
+      {
+        id: `blk_${crypto.randomUUID().slice(0, 8)}`,
+        type: 'hero',
+        visible: true,
+        eyebrow: `${hostname} · VZ Business SaaS`,
+        heading: `${name} — Etalase Resmi`,
+        subheading:
+          'Pesan produk unggulan langsung dari etalase mandiri cepat dengan dukungan pembayaran QRIS.',
+        ctaLabel: 'Lihat Produk',
+        ctaHref: '#catalog',
+        alignment: 'left',
+      },
+      {
+        id: `blk_${crypto.randomUUID().slice(0, 8)}`,
+        type: 'catalog',
+        visible: true,
+        eyebrow: 'Katalog Produk',
+        heading: 'Produk Tersedia Hari Ini',
+        subheading: 'Stok dan promo diperbarui langsung dari dasbor VZ Business.',
+        alignment: 'left',
+      },
+      {
+        id: `blk_${crypto.randomUUID().slice(0, 8)}`,
+        type: 'cta',
+        visible: true,
+        eyebrow: 'Pemesanan Cepat',
+        heading: 'Siap Memesan atau Kerja Sama Reseller?',
+        subheading: 'Hubungi tim kami untuk penawaran grosir dan pengiriman seluruh Indonesia.',
+        ctaLabel: 'Mulai Pesanan',
+        ctaHref: '#catalog',
+        alignment: 'center',
+      },
+    ];
+  }
+
+  return [
+    {
+      id: `blk_${crypto.randomUUID().slice(0, 8)}`,
+      type: 'hero',
+      visible: true,
+      eyebrow: `${hostname} · VZ Web Builder`,
+      heading: name,
+      subheading:
+        'Website modern cepat dengan tata letak modular dan auto-posting terjadwal.',
+      ctaLabel: 'Pelajari Selengkapnya',
+      ctaHref: '#features',
+      alignment: 'left',
+    },
+    {
+      id: `blk_${crypto.randomUUID().slice(0, 8)}`,
+      type: 'features',
+      visible: true,
+      eyebrow: 'Keunggulan',
+      heading: 'Dirancang untuk Kecepatan & Keterbacaan',
+      items: [
+        {
+          id: 'item_1',
+          title: 'Subdomain Instan',
+          description: `Aktif langsung pada ${hostname} dengan perlindungan HTTPS penuh.`,
+          meta: 'HTTPS Aktif',
+        },
+        {
+          id: 'item_2',
+          title: 'Auto-Posting Terjadwal',
+          description: 'Jadwalkan pembaruan konten otomatis melalui penjadwal dan Webhook.',
+          meta: 'Otomasi',
+        },
+        {
+          id: 'item_3',
+          title: 'Siap SEO & Sitemap',
+          description: 'Metadata OpenGraph, canonical URL, dan Schema.org terbentuk otomatis.',
+          meta: 'SEO',
+        },
+      ],
+    },
+  ];
+}
+
+export async function GET() {
+  const store = readWorkspaceStore();
+  return NextResponse.json(
+    {
+      sites: store.sites,
+      total: store.sites.length,
+    },
+    { headers: { 'Cache-Control': 'no-store' } }
+  );
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    const body = (await req.json()) as {
+      name?: unknown;
+      service?: unknown;
+      accountMode?: unknown;
+      slug?: unknown;
+      rootDomain?: unknown;
+      seoDescription?: unknown;
+      ownerEmail?: unknown;
+    };
+
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    if (name.length < 2 || name.length > 80) {
+      return NextResponse.json(
+        { error: 'Nama situs wajib diisi (2–80 karakter).' },
+        { status: 400 }
+      );
+    }
+
+    const service: ServiceType =
+      body.service === 'blog' || body.service === 'business' || body.service === 'builder'
+        ? body.service
+        : 'builder';
+
+    const accountMode: BuilderAccountMode =
+      service === 'business' || body.accountMode === 'business' ? 'business' : 'personal';
+
+    // If user chose builder + business/marketplace mode, treat marketplace capabilities cleanly
+    const effectiveService: ServiceType =
+      service === 'builder' && accountMode === 'business' ? 'business' : service;
+
+    const rules = getAllowedDomainsForService(effectiveService, accountMode);
+    const requestedRoot =
+      typeof body.rootDomain === 'string'
+        ? (body.rootDomain as WildcardRootDomain)
+        : rules.defaultDomain;
+
+    const store = readWorkspaceStore();
+    const validation = validateSiteSubdomain({
+      slug: typeof body.slug === 'string' ? body.slug : name,
+      rootDomain: requestedRoot,
+      service: effectiveService,
+      accountMode,
+      existingHostnames: store.sites.map((s) => s.hostname),
+    });
+
+    if (!validation.valid) {
+      return NextResponse.json(
+        {
+          error: validation.errorMessage ?? 'Subdomain tidak valid.',
+          code: validation.errorCode,
+        },
+        { status: 400 }
+      );
+    }
+
+    const nowIso = new Date().toISOString();
+    const siteId = `site_${effectiveService}_${crypto.randomUUID().slice(0, 8)}`;
+    const tokenSuffix = crypto.randomBytes(2).toString('hex');
+    const seoDesc =
+      typeof body.seoDescription === 'string' && body.seoDescription.trim().length > 0
+        ? body.seoDescription.trim().slice(0, 220)
+        : `${name} — Diterbitkan melalui ekosistem vz.gay di ${validation.hostname}.`;
+
+    const ownerEmail =
+      typeof body.ownerEmail === 'string' && body.ownerEmail.includes('@')
+        ? body.ownerEmail.trim().slice(0, 120)
+        : 'nabhan@vz.gay';
+
+    const newSite: SiteProject = {
+      id: siteId,
+      name,
+      service: effectiveService,
+      accountMode,
+      slug: validation.normalizedSlug,
+      rootDomain: requestedRoot,
+      hostname: validation.hostname,
+      status: 'published',
+      ownerEmail,
+      seoTitle: `${name} · ${validation.hostname}`,
+      seoDescription: seoDesc,
+      theme: {
+        accentHex: effectiveService === 'business' ? '#0F766E' : '#2563EB',
+        surfaceMode: 'light',
+        fontStyle: effectiveService === 'blog' ? 'editorial' : 'modern',
+        borderRadius: 'medium',
+      },
+      blocks: createDefaultBlocks(name, validation.hostname, effectiveService),
+      posts:
+        effectiveService === 'blog'
+          ? [
+              {
+                id: `post_${crypto.randomUUID().slice(0, 8)}`,
+                slug: 'selamat-datang',
+                title: `Selamat Datang di ${name}`,
+                excerpt: `Publikasi perdana di ${validation.hostname} yang terhubung dengan Go-Blog dan auto-posting Cloudflare Cron.`,
+                content: `## Halo dari ${validation.hostname}\n\nBlog ini baru saja dibuat di platform **Go-Blog (go-blog.vz.gay)** dengan subdomain otomatis \`${validation.hostname}\`.\n\nAnda dapat menulis artikel baru atau menjadwalkan auto-posting di menu **Auto-Posting & Cron**.`,
+                authorName: ownerEmail.split('@')[0] || 'author',
+                tags: ['perdana', 'go-blog'],
+                status: 'published',
+                publishedAt: nowIso,
+                scheduledAt: null,
+                source: 'manual',
+                updatedAt: nowIso,
+              },
+            ]
+          : [],
+      products:
+        effectiveService === 'business'
+          ? [
+              {
+                id: `prod_${crypto.randomUUID().slice(0, 8)}`,
+                sku: 'ITEM-001',
+                name: `Paket Perdana ${name}`,
+                category: 'Produk Unggulan',
+                priceIdr: 75000,
+                stock: 20,
+                summary: `Produk pertama di etalase ${validation.hostname} siap dipesan dengan dukungan QRIS.`,
+                checkoutUrl: `https://${validation.hostname}/#checkout`,
+                qrisNote: 'QRIS Dinamis · VZ Business SaaS',
+                status: 'active',
+                featured: true,
+                publishedAt: nowIso,
+              },
+            ]
+          : [],
+      webhookEnabled: true,
+      webhookTokenPreview: `vzb_live_***${tokenSuffix}`,
+      rssEnabled: effectiveService !== 'business',
+      monthlyViews: 1,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      publishedAt: nowIso,
+    };
+
+    store.sites.unshift(newSite);
+    writeWorkspaceStore(store);
+
+    return NextResponse.json({ site: newSite }, { status: 201 });
+  } catch {
+    return NextResponse.json({ error: 'Payload JSON tidak valid.' }, { status: 400 });
+  }
+}

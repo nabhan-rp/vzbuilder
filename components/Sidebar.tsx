@@ -1,0 +1,289 @@
+'use client';
+
+import {
+  Clock,
+  ExternalLink,
+  FileCode2,
+  Globe,
+  Layers,
+  PenLine,
+  Plus,
+  Scale,
+  ShieldCheck,
+  Store,
+} from 'lucide-react';
+import { UI_COPY } from '@/lib/i18n';
+import type {
+  ActiveWorkspaceView,
+  Language,
+  PortalHost,
+  ServiceType,
+} from '@/lib/types';
+
+interface SidebarProps {
+  lang: Language;
+  activeHost: PortalHost;
+  activeView: ActiveWorkspaceView;
+  serviceFilter: ServiceType | 'all';
+  counts: {
+    all: number;
+    builder: number;
+    business: number;
+    blog: number;
+    scheduledJobs: number;
+  };
+  mobileOpen: boolean;
+  onCloseMobile: () => void;
+  onSelectHub: (filter: ServiceType | 'all') => void;
+  onSelectView: (view: ActiveWorkspaceView) => void;
+  onOpenCreateSite: (presetService?: ServiceType) => void;
+  onOpenAuth: () => void;
+}
+
+export function Sidebar({
+  lang,
+  activeHost,
+  activeView,
+  serviceFilter,
+  counts,
+  mobileOpen,
+  onCloseMobile,
+  onSelectHub,
+  onSelectView,
+  onOpenCreateSite,
+  onOpenAuth,
+}: SidebarProps) {
+  const t = UI_COPY[lang].nav;
+
+  const brandName =
+    activeHost === 'business.vz.gay'
+      ? 'VZ Business'
+      : activeHost === 'go-blog.vz.gay'
+        ? 'Go-Blog'
+        : 'VZ Builder';
+
+  const navItemClass = (active: boolean) =>
+    `w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+      active
+        ? 'bg-blue-600/10 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300'
+        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1A1F2B] hover:text-slate-900 dark:hover:text-white'
+    }`;
+
+  const content = (
+    <div className="h-full flex flex-col bg-white dark:bg-[#13161C] border-r border-slate-200 dark:border-[#232732]">
+      {/* Brand Lockup */}
+      <div className="p-4 border-b border-slate-200 dark:border-[#232732]">
+        <button
+          type="button"
+          onClick={() => {
+            onSelectHub('all');
+            onCloseMobile();
+          }}
+          className="w-full flex items-center gap-3 text-left cursor-pointer"
+        >
+          <div className="w-9 h-9 rounded-lg bg-blue-600 text-white font-display font-bold text-sm flex items-center justify-center shrink-0">
+            VZ
+          </div>
+          <div className="min-w-0">
+            <div className="font-display text-sm font-bold text-slate-900 dark:text-white truncate">
+              {brandName}
+            </div>
+            <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              {activeHost}
+            </div>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            onOpenCreateSite(
+              serviceFilter === 'all' ? undefined : serviceFilter
+            );
+            onCloseMobile();
+          }}
+          className="mt-4 w-full py-2 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-[#1E2432] dark:hover:bg-[#272F40] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          <Plus className="w-4 h-4" />
+          <span>{t.createSite}</span>
+        </button>
+      </div>
+
+      {/* Navigation Sections */}
+      <nav
+        aria-label="VZ Builder workspace navigation"
+        className="flex-1 overflow-y-auto p-3 space-y-5"
+      >
+        <div>
+          <p className="px-3 mb-1.5 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
+            {t.workspace}
+          </p>
+          <div className="space-y-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                onSelectHub('all');
+                onCloseMobile();
+              }}
+              className={navItemClass(activeView === 'hub' && serviceFilter === 'all')}
+            >
+              <span className="inline-flex items-center gap-2 truncate">
+                <Layers className="w-4 h-4 shrink-0" />
+                <span className="truncate">{t.hubAll}</span>
+              </span>
+              <span className="font-mono text-[11px] tabular-nums opacity-75">
+                {counts.all}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                onSelectHub('builder');
+                onCloseMobile();
+              }}
+              className={navItemClass(activeView === 'hub' && serviceFilter === 'builder')}
+            >
+              <span className="inline-flex items-center gap-2 truncate">
+                <Globe className="w-4 h-4 shrink-0" />
+                <span className="truncate">{t.serviceBuilder}</span>
+              </span>
+              <span className="font-mono text-[11px] tabular-nums opacity-75">
+                {counts.builder}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                onSelectHub('business');
+                onCloseMobile();
+              }}
+              className={navItemClass(activeView === 'hub' && serviceFilter === 'business')}
+            >
+              <span className="inline-flex items-center gap-2 truncate">
+                <Store className="w-4 h-4 shrink-0" />
+                <span className="truncate">{t.serviceBusiness}</span>
+              </span>
+              <span className="font-mono text-[11px] tabular-nums opacity-75">
+                {counts.business}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                onSelectHub('blog');
+                onCloseMobile();
+              }}
+              className={navItemClass(activeView === 'hub' && serviceFilter === 'blog')}
+            >
+              <span className="inline-flex items-center gap-2 truncate">
+                <PenLine className="w-4 h-4 shrink-0" />
+                <span className="truncate">{t.serviceBlog}</span>
+              </span>
+              <span className="font-mono text-[11px] tabular-nums opacity-75">
+                {counts.blog}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <p className="px-3 mb-1.5 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
+            {t.automation}
+          </p>
+          <div className="space-y-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                onSelectView('autopost');
+                onCloseMobile();
+              }}
+              className={navItemClass(activeView === 'autopost')}
+            >
+              <span className="inline-flex items-center gap-2 truncate">
+                <Clock className="w-4 h-4 shrink-0" />
+                <span className="truncate">{t.autopost}</span>
+              </span>
+              <span className="font-mono text-[11px] tabular-nums opacity-75">
+                {counts.scheduledJobs}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                onSelectView('legal');
+                onCloseMobile();
+              }}
+              className={navItemClass(activeView === 'legal')}
+            >
+              <span className="inline-flex items-center gap-2 truncate">
+                <Scale className="w-4 h-4 shrink-0" />
+                <span className="truncate">{t.legal}</span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                onSelectView('changelog');
+                onCloseMobile();
+              }}
+              className={navItemClass(activeView === 'changelog')}
+            >
+              <span className="inline-flex items-center gap-2 truncate">
+                <FileCode2 className="w-4 h-4 shrink-0" />
+                <span className="truncate">{t.changelog}</span>
+              </span>
+            </button>
+          </div>
+        </div>
+      </nav>
+
+      {/* Bottom Ecosystem Links */}
+      <div className="p-3 border-t border-slate-200 dark:border-[#232732] space-y-1">
+        <a
+          href="https://vz.gay"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="w-full flex items-center justify-between px-3 py-1.5 rounded-lg text-xs text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#1A1F2B] transition-colors"
+        >
+          <span>{t.portalVz}</span>
+          <ExternalLink className="w-3.5 h-3.5" />
+        </a>
+        <button
+          type="button"
+          onClick={() => {
+            onOpenAuth();
+            onCloseMobile();
+          }}
+          className="w-full flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#1A1F2B] transition-colors cursor-pointer"
+        >
+          <ShieldCheck className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+          <span>{t.ssoAccount}</span>
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <>
+      <aside className="hidden lg:block w-[260px] shrink-0 h-screen sticky top-0">
+        {content}
+      </aside>
+      {mobileOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex">
+          <div className="w-[270px] h-full">{content}</div>
+          <button
+            type="button"
+            aria-label="Tutup navigasi"
+            onClick={onCloseMobile}
+            className="flex-1 bg-black/40 cursor-pointer"
+          />
+        </div>
+      )}
+    </>
+  );
+}

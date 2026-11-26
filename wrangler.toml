@@ -1,0 +1,54 @@
+#:schema node_modules/wrangler/config-schema.json
+name = "vzbuilder"
+main = "cloudflare/worker-builder.ts"
+compatibility_date = "2025-01-01"
+
+# 1 Cloudflare Worker housing 3 canonical services + 4 client wildcard domains
+# Alias & root 301 redirects (goblog.vz.gay, blog.vz.gay, kaca.blog -> go-blog.vz.gay)
+# are managed separately by the `vz-wildcard-proxy` Worker to avoid route overlap.
+routes = [
+  # Canonical 3-in-1 Portal Subdomains
+  { pattern = "builder.vz.gay/*", zone_name = "vz.gay" },
+  { pattern = "business.vz.gay/*", zone_name = "vz.gay" },
+  { pattern = "go-blog.vz.gay/*", zone_name = "vz.gay" },
+  # Wildcard Multi-Tenant Client Domains
+  { pattern = "*.kaca.blog/*", zone_name = "kaca.blog" },
+  { pattern = "*.orgz.top/*", zone_name = "orgz.top" },
+  { pattern = "*.jajanan.online/*", zone_name = "jajanan.online" },
+  { pattern = "*.kopi.pw/*", zone_name = "kopi.pw" }
+]
+
+# Cloudflare Cron Triggers — executes scheduled Auto-Posting every 5 minutes
+[triggers]
+crons = ["*/5 * * * *"]
+
+[observability]
+enabled = true
+head_sampling_rate = 1
+
+[vars]
+APP_BUILDER_DOMAIN = "builder.vz.gay"
+APP_BUSINESS_DOMAIN = "business.vz.gay"
+APP_BLOG_DOMAIN = "go-blog.vz.gay"
+AUTH0_DOMAIN = "accounts.vz.gay"
+SPONSOR_DOMAIN = "jajanserver.com"
+COMPANY_NAME = "PT Galeri Langkah Bahagia Yuwana"
+COMPANY_BRAND = "galbay"
+
+# Production Bindings (fill IDs after running `npx wrangler d1 create` / `kv namespace create` / `r2 bucket create`):
+# [[d1_databases]]
+# binding = "BUILDER_DB"
+# database_name = "vzbuilder_db"
+# database_id = "<YOUR_D1_DATABASE_ID>"
+#
+# [[kv_namespaces]]
+# binding = "TENANT_ROUTING_KV"
+# id = "<YOUR_KV_NAMESPACE_ID>"
+#
+# [[r2_buckets]]
+# binding = "BUILDER_MEDIA_R2"
+# bucket_name = "vzbuilder-media"
+#
+# Secrets (set via `npx wrangler secret put`):
+# - AUTOPOST_WEBHOOK_SECRET
+# - AUTH0_CLIENT_ID

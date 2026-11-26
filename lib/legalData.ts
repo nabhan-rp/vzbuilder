@@ -1,0 +1,258 @@
+import type { Language } from './types';
+
+export interface LegalSection {
+  id: string;
+  heading: string;
+  paragraphs: string[];
+  bullets?: string[];
+}
+
+export interface StorageProcessorRow {
+  provider: string;
+  roleId: string;
+  roleEn: string;
+  dataStoredId: string;
+  dataStoredEn: string;
+  policyUrl: string;
+}
+
+export interface ChangelogEntry {
+  version: string;
+  date: string;
+  status: 'under_development';
+  category: 'builder' | 'autopost' | 'domains' | 'legal';
+  title: Record<Language, string>;
+  summary: Record<Language, string>;
+  items: Record<Language, string[]>;
+}
+
+export const STORAGE_PROCESSORS: StorageProcessorRow[] = [
+  {
+    provider: 'Cloudflare, Inc.',
+    roleId: 'Infrastruktur Cloud, Pengiriman Konten Global, Basis Data & Penyimpanan Media',
+    roleEn: 'Cloud Infrastructure, Global Content Delivery, Database & Media Storage',
+    dataStoredId:
+      'Konfigurasi situs, blok halaman, artikel blog (*.kaca.blog), katalog produk (*.jajanan.online), jadwal publikasi otomatis, dan aset media situs.',
+    dataStoredEn:
+      'Site configs, page blocks, blog posts (*.kaca.blog), product catalogs (*.jajanan.online), scheduled publishing queues, and site media assets.',
+    policyUrl: 'https://www.cloudflare.com/privacypolicy/',
+  },
+  {
+    provider: 'Auth0 by Okta (accounts.vz.gay)',
+    roleId: 'Autentikasi Single Sign-On (SSO) Lintas Ekosistem vz.gay',
+    roleEn: 'Cross-Ecosystem Single Sign-On (SSO) Authentication',
+    dataStoredId:
+      'Identitas akun terverifikasi (email SSO dan profil dasar) untuk verifikasi kepemilikan situs dan izin publikasi.',
+    dataStoredEn:
+      'Verified account identity (SSO email and basic profile) for site ownership and publishing authorization.',
+    policyUrl: 'https://www.okta.com/privacy-policy/',
+  },
+  {
+    provider: 'JajanServer (jajanserver.com)',
+    roleId: 'Sponsor Infrastruktur & Domain *.jajanan.online',
+    roleEn: 'Infrastructure & *.jajanan.online Domain Sponsor',
+    dataStoredId:
+      'Penyediaan infrastruktur dukungan ekosistem VZ Business dan pemeliharaan edisi demo self-hosted demo.jajanan.online.',
+    dataStoredEn:
+      'Ecosystem sponsorship for VZ Business SaaS and hosting of the demo.jajanan.online self-hosted code demo.',
+    policyUrl: 'https://jajanserver.com',
+  },
+];
+
+export const LEGAL_DOCS: Record<
+  Language,
+  {
+    terms: LegalSection[];
+    privacy: LegalSection[];
+  }
+> = {
+  id: {
+    terms: [
+      {
+        id: 'operator',
+        heading: '1. Identitas Operator & Ruang Lingkup 3-in-1',
+        paragraphs: [
+          'Layanan VZ Builder (builder.vz.gay), VZ Business (business.vz.gay), dan Go-Blog (go-blog.vz.gay) beserta seluruh subdomain wildcard publikasinya (*.kaca.blog, *.orgz.top, *.jajanan.online, dan *.kopi.pw) dioperasikan oleh PT Galeri Langkah Bahagia Yuwana ("galbay").',
+          'Dengan membuat situs, menerbitkan artikel, membuka etalase marketplace, atau mengaktifkan jadwal auto-posting, Anda menyetujui ketentuan operasional ini serta kebijakan registri domain yang berlaku.',
+        ],
+      },
+      {
+        id: 'tld-compliance',
+        heading: '2. Kepatuhan Registri TLD (.gay, ccTLD .li, .blog, .online, .top, .pw)',
+        paragraphs: [
+          'Seluruh konten buatan pengguna (UGC) dan subdomain wildcard wajib mematuhi aturan registri internasional masing-masing TLD tanpa pengecualian:',
+        ],
+        bullets: [
+          'TLD .gay (GoDaddy Registry — .gay Rights Protections Policy): Dilarang keras menyebarkan ujaran kebencian, pelecehan, doxxing, atau konten anti-LGBTQ+ maupun diskriminasi.',
+          'ccTLD .li (SWITCH Registry — Liechtenstein, terhubung dengan SSO & email @imy.li): Dilarang untuk phishing, spam otomatis, penipuan identitas, atau distribusi malware.',
+          'Wildcard Klien (*.kaca.blog, *.orgz.top, *.jajanan.online, *.kopi.pw): Subdomain bersifat pinjam-pakai selama mematuhi aturan; penyalahgunaan seperti situs judi ilegal, penipuan transaksi, atau pelanggaran hak cipta (DMCA) akan ditangguhkan segera.',
+          'Subdomain khusus demo.jajanan.online dicadangkan untuk demo paket source code self-hosted, sementara *.jajanan.online diperuntukkan bagi tenant marketplace SaaS VZ Business.',
+        ],
+      },
+      {
+        id: 'indonesia-law',
+        heading: '3. Kepatuhan Hukum Republik Indonesia (UU ITE, UU PDP & PSE Komdigi)',
+        paragraphs: [
+          'Pengoperasian layanan tunduk pada hukum Republik Indonesia, termasuk UU No. 27 Tahun 2022 tentang Pelindungan Data Pribadi (UU PDP), UU Informasi dan Transaksi Elektronik (UU ITE), serta regulasi Penyelenggara Sistem Elektronik (PSE) Lingkup Privat Kementerian Komunikasi dan Digital (Komdigi).',
+          'Pengguna bertanggung jawab penuh atas legalitas barang/jasa yang dijual melalui VZ Business (*.jajanan.online) dan keaslian artikel yang diterbitkan otomatis melalui Go-Blog (*.kaca.blog).',
+        ],
+      },
+    ],
+    privacy: [
+      {
+        id: 'data-collected',
+        heading: '1. Data yang Diproses & Prinsip Minimalisasi',
+        paragraphs: [
+          'VZ Builder menerapkan prinsip minimalisasi data sesuai UU PDP RI. Kami hanya menyimpan data yang diperlukan untuk merender situs publik Anda, mengelola kepemilikan subdomain via Auth0 SSO (accounts.vz.gay), serta menjalankan jadwal auto-posting yang Anda buat sendiri.',
+        ],
+        bullets: [
+          'Identitas SSO: Alamat email login dan pengenal akun terverifikasi dari accounts.vz.gay.',
+          'Konten Situs: Blok visual, artikel blog, katalog produk, metadata SEO, dan jadwal auto-posting.',
+          'Riwayat Publikasi: Catatan waktu eksekusi publikasi terjadwal dan webhook untuk transparansi pengguna.',
+        ],
+      },
+      {
+        id: 'security-rights',
+        heading: '2. Keamanan Token, Webhook & Hak Subjek Data',
+        paragraphs: [
+          'Token sesi SSO tidak pernah disematkan ke halaman publik tenant wildcard (*.kaca.blog / *.jajanan.online) untuk menjaga isolasi cookie lintas situs. Kunci rahasia webhook diverifikasi secara konstan di sisi server.',
+          'Anda berhak meminta akses, koreksi, ekspor arsip RSS/konten, maupun penghapusan permanen situs dan subdomain kapan saja melalui dasbor atau email privacy@vz.gay.',
+        ],
+      },
+    ],
+  },
+  en: {
+    terms: [
+      {
+        id: 'operator',
+        heading: '1. Operator Identity & 3-in-1 Service Scope',
+        paragraphs: [
+          'VZ Builder (builder.vz.gay), VZ Business (business.vz.gay), and Go-Blog (go-blog.vz.gay) together with client wildcard subdomains (*.kaca.blog, *.orgz.top, *.jajanan.online, and *.kopi.pw) are operated by PT Galeri Langkah Bahagia Yuwana ("galbay").',
+          'By creating a site, publishing articles, launching a SaaS storefront, or configuring scheduled auto-posting, you agree to these terms and the applicable domain registry policies.',
+        ],
+      },
+      {
+        id: 'tld-compliance',
+        heading: '2. TLD Registry Compliance (.gay, ccTLD .li, .blog, .online, .top, .pw)',
+        paragraphs: [
+          'All user-generated sites and wildcard subdomains must strictly comply with international registry regulations:',
+        ],
+        bullets: [
+          '.gay TLD (GoDaddy Registry — .gay Rights Protections Policy): Hate speech, harassment, doxxing, and anti-LGBTQ+ abuse are strictly prohibited.',
+          'ccTLD .li (SWITCH Registry — Liechtenstein, bridged with @imy.li mail/SSO): Zero tolerance for phishing, automated spam, impersonation, or malware.',
+          'Client Wildcards (*.kaca.blog, *.orgz.top, *.jajanan.online, *.kopi.pw): Fraudulent storefronts, illegal gambling, or copyright infringement (DMCA) result in immediate suspension.',
+          'demo.jajanan.online is reserved for the self-hosted marketplace code demo, while *.jajanan.online powers multi-tenant VZ Business SaaS storefronts.',
+        ],
+      },
+      {
+        id: 'indonesia-law',
+        heading: '3. Indonesian Law Compliance (UU PDP, UU ITE & PSE Komdigi)',
+        paragraphs: [
+          'Service operation complies with the laws of the Republic of Indonesia, including Personal Data Protection Law No. 27/2022 (UU PDP), Electronic Information and Transactions Law (UU ITE), and Komdigi Private Electronic System Operator (PSE) rules.',
+        ],
+      },
+    ],
+    privacy: [
+      {
+        id: 'data-collected',
+        heading: '1. Data Processed & Minimization Principle',
+        paragraphs: [
+          'VZ Builder stores only the minimum records required to render your published websites, authenticate ownership via Auth0 SSO (accounts.vz.gay), and execute your configured auto-posting schedules.',
+        ],
+        bullets: [
+          'SSO Identity: Verified email address and account identifier from accounts.vz.gay.',
+          'Site Content: Visual blocks, blog articles, storefront products, SEO metadata, and auto-posting schedules.',
+          'Execution Logs: Timestamps and outcomes of scheduled publications and webhook runs for user auditing.',
+        ],
+      },
+      {
+        id: 'security-rights',
+        heading: '2. Isolation, Webhook Security & Data Subject Rights',
+        paragraphs: [
+          'Published tenant sites on wildcard domains are served cleanly without exposing operator SSO session cookies. You may request export or permanent deletion of your sites at any time via the workspace or privacy@vz.gay.',
+        ],
+      },
+    ],
+  },
+};
+
+export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
+  {
+    version: 'v0.3.0-dev',
+    date: '2026-11-25',
+    status: 'under_development',
+    category: 'autopost',
+    title: {
+      id: 'Mesin Auto-Posting Terjadwal, Webhook & Platform 3-in-1',
+      en: 'Scheduled Auto-Posting Engine, Webhooks & 3-in-1 Platform',
+    },
+    summary: {
+      id: 'Penyatuan builder.vz.gay, business.vz.gay, dan go-blog.vz.gay dalam satu ekosistem terpadu dengan penjadwalan publikasi otomatis.',
+      en: 'Unified builder.vz.gay, business.vz.gay, and go-blog.vz.gay in one workspace with scheduled auto-publishing.',
+    },
+    items: {
+      id: [
+        'Aturan subdomain eksklusif: Go-Blog khusus *.kaca.blog, Marketplace khusus *.jajanan.online, dan Personal Builder khusus *.orgz.top & *.kopi.pw.',
+        'Publikasi terjadwal otomatis + tombol eksekusi manual dan pemicu Webhook JSON tervalidasi.',
+        'Generator RSS 2.0, Sitemap XML, dan Schema.org JSON-LD otomatis per subdomain situs.',
+      ],
+      en: [
+        'Strict subdomain exclusivity: Go-Blog locked to *.kaca.blog, Marketplace locked to *.jajanan.online, and Personal Builder limited to *.orgz.top & *.kopi.pw.',
+        'Automated scheduled publishing plus instant run controls and validated JSON webhooks.',
+        'Automatic RSS 2.0, XML Sitemap, and Schema.org JSON-LD generation per site subdomain.',
+      ],
+    },
+  },
+  {
+    version: 'v0.2.0-dev',
+    date: '2026-11-22',
+    status: 'under_development',
+    category: 'builder',
+    title: {
+      id: 'Kanvas Visual Modular & Studio Marketplace VZ Business',
+      en: 'Modular Visual Canvas & VZ Business Marketplace Studio',
+    },
+    summary: {
+      id: 'Editor blok drag/reorder dengan pratinjau Desktop/Tablet/Mobile dan katalog produk QRIS.',
+      en: 'Block-based visual builder with Desktop/Tablet/Mobile preview and QRIS product catalog.',
+    },
+    items: {
+      id: [
+        '9 tipe blok responsif (Hero, Features, Catalog, Blog Feed, Pricing, Testimonials, FAQ, CTA, Rich Text).',
+        'Opsi mode Personal vs Business/Marketplace langsung di bawah payung builder.vz.gay.',
+        'Pratinjau keranjang belanja interaktif untuk etalase *.jajanan.online.',
+      ],
+      en: [
+        '9 responsive section blocks (Hero, Features, Catalog, Blog Feed, Pricing, Testimonials, FAQ, CTA, Rich Text).',
+        'Personal vs Business/Marketplace mode switcher directly under builder.vz.gay.',
+        'Interactive storefront cart preview for *.jajanan.online shops.',
+      ],
+    },
+  },
+  {
+    version: 'v0.1.0-dev',
+    date: '2026-11-18',
+    status: 'under_development',
+    category: 'legal',
+    title: {
+      id: 'Fondasi Ekosistem vz.gay, Subdomain Wildcard & Pusat Kepatuhan',
+      en: 'vz.gay Ecosystem Foundation, Wildcard Subdomains & Compliance Center',
+    },
+    summary: {
+      id: 'Penyelarasan identitas brand PT Galeri Langkah Bahagia Yuwana (galbay), SSO accounts.vz.gay, dan aturan subdomain.',
+      en: 'Brand identity alignment for PT Galeri Langkah Bahagia Yuwana (galbay), accounts.vz.gay SSO, and subdomain rules.',
+    },
+    items: {
+      id: [
+        'Pengalihan otomatis alamat alias (goblog.vz.gay, blog.vz.gay, kaca.blog → go-blog.vz.gay) untuk kemudahan akses.',
+        'Proteksi slug cadangan termasuk demo.jajanan.online untuk edisi self-hosted.',
+        'Pusat Legal (.gay, ccTLD .li, UU PDP/ITE RI) dan formulir tiket laporan abuse/DMCA.',
+      ],
+      en: [
+        'Automatic redirection of alias addresses (goblog.vz.gay, blog.vz.gay, kaca.blog → go-blog.vz.gay) for seamless access.',
+        'Reserved slug protection including demo.jajanan.online for self-hosted code demos.',
+        'Legal Center (.gay, ccTLD .li, Indonesian UU PDP/ITE) and validated Abuse/DMCA ticket form.',
+      ],
+    },
+  },
+];

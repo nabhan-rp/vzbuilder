@@ -1,0 +1,400 @@
+'use client';
+
+import { useState, useSyncExternalStore } from 'react';
+import { resolveIncomingHost } from '@/lib/domainRules';
+import type {
+  ActiveWorkspaceView,
+  AuthSessionUser,
+  AutoPostJob,
+  AutoPostLog,
+  Language,
+  LegalTabId,
+  PortalHost,
+  ServiceType,
+  SiteProject,
+  ThemeMode,
+  WorkspaceStoreData,
+} from '@/lib/types';
+import { Auth0Modal } from './Auth0Modal';
+import { AutoPostView } from './AutoPostView';
+import { BrandFooter } from './BrandFooter';
+import { CreateSiteModal } from './CreateSiteModal';
+import { ChangelogView, LegalCenterView } from './LegalCenterView';
+import { Sidebar } from './Sidebar';
+import { TenantSiteRenderer } from './TenantSiteRenderer';
+import { TopBar } from './TopBar';
+import { VisualBuilder } from './VisualBuilder';
+import { WorkspaceHub } from './WorkspaceHub';
+
+interface BuilderShellProps {
+  initialData: WorkspaceStoreData;
+  initialHostHeader: string;
+}
+
+const themeListeners = new Set<() => void>();
+
+function subscribeTheme(callback: () => void) {
+  themeListeners.add(callback);
+  return () => {
+    themeListeners.delete(callback);
+  };
+}
+
+function getClientThemeSnapshot(): ThemeMode {
+  if (typeof document === 'undefined') return 'light';
+  return document.documentElement.classList.contains('dark') ? 'dark' : 'light';
+}
+
+function getServerThemeSnapshot(): ThemeMode {
+  return 'light';
+}
+
+export function BuilderShell({
+  initialData,
+  initialHostHeader,
+}: BuilderShellProps) {
+  const initialRoute = resolveIncomingHost(initialHostHeader);
+  const initialTenantMatch =
+    initialRoute.kind === 'tenant'
+      ? initialData.sites.find(
+          (s) => s.hostname.toLowerCase() === initialRoute.hostname.toLowerCase()
+        ) ?? null
+      : null;
+
+  const [lang, setLang] = useState<Language>('id');
+  const theme = useSyncExternalStore(
+    subscribeTheme,
+    getClientThemeSnapshot,
+    getServerThemeSnapshot
+  );
+  const [activeHost, setActiveHost] = useState<PortalHost>(
+    initialRoute.kind === 'portal' ? initialRoute.host : 'builder.vz.gay'
+  );
+  const [activeView, setActiveView] = useState<ActiveWorkspaceView>(
+    initialTenantMatch ? 'preview' : 'hub'
+  );
+  const [serviceFilter, setServiceFilter] = useState<ServiceType | 'all'>(
+    initialRoute.kind === 'portal' ? initialRoute.defaultServiceFilter : 'all'
+  );
+  const [legalTab, setLegalTab] = useState<LegalTabId>('terms');
+
+  const [sites, setSites] = useState<SiteProject[]>(initialData.sites);
+  const [jobs, setJobs] = useState<AutoPostJob[]>(initialData.jobs);
+  const [logs, setLogs] = useState<AutoPostLog[]>(initialData.logs);
+
+  const [activeSiteId, setActiveSiteId] = useState<string | null>(
+    initialTenantMatch ? initialTenantMatch.id : null
+  );
+  const [savingSite, setSavingSite] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createPreset, setCreatePreset] = useState<ServiceType | undefined>(undefined);
+  const [authOpen, setAuthOpen] = useState(false);
+
+  const [user, setUser] = useState<AuthSessionUser>({
+    isAuthenticated: true,
+    email: 'nabhan@vz.gay',
+    name: 'Nabhan RP',
+    sub: 'auth0|galbay_preview_member',
+    provider: 'local_preview',
+  });
+
+  const showToast = (msg: string) => {
+    setToastMessage(msg);
+    setTimeout(() => {
+      setToastMessage((prev) => (prev === msg ? null : prev));
+    }, 3200);
+  };
+
+  const toggleTheme = () => {
+    const next: ThemeMode = theme === 'dark' ? 'light' : 'dark';
+    if (next === 'dark') {
+      document.documentElement.classList.add('dark');
+    } else {
+      document.documentElement.classList.remove('dark');
+    }
+    try {
+      localStorage.setItem('vz_builder_theme', next);
+    } catch {
+      // ignore
+    }
+    themeListeners.forEach((listener) => listener());
+  };
+
+  const activeSite = sites.find((s) => s.id === activeSiteId) ?? null;
+
+  const handleChangeHost = (nextHost: PortalHost) => {
+    setActiveHost(nextHost);
+    const resolved = resolveIncomingHost(nextHost);
+    if (resolved.kind === 'portal') {
+      setServiceFilter(resolved.defaultServiceFilter);
+      setActiveView('hub');
+    }
+  };
+
+  const handleSaveSite = async (updated: SiteProject) => {
+    setSavingSite(true);
+    try {
+      const res = await fetch(`/api/sites/${encodeURIComponent(updated.id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...updated,
+          status: 'published',
+        }),
+      });
+      const data = (await res.json()) as { site?: SiteProject; error?: string };
+      if (!res.ok || !data.site) {
+        showToast(data.error ?? 'Gagal menyimpan situs.');
+        return;
+      }
+      setSites((prev) => prev.map((s) => (s.id === data.site!.id ? data.site! : s)));
+      showToast(`Dipublikasikan ke https://${data.site.hostname}`);
+    } finally {
+      setSavingSite(false);
+    }
+  };
+
+  const handleDeleteSite = async (siteId: string) => {
+    const res = await fetch(`/api/sites/${encodeURIComponent(siteId)}`, {
+      method: 'DELETE',
+    });
+    if (res.ok) {
+      setSites((prev) => prev.filter((s) => s.id !== siteId));
+      setJobs((prev) => prev.filter((j) => j.siteId !== siteId));
+      if (activeSiteId === siteId) {
+        setActiveSiteId(null);
+        setActiveView('hub');
+      }
+      showToast('Situs berhasil dihapus.');
+    }
+  };
+
+  const handleScheduleFromEditor = async (
+    site: SiteProject,
+    title: string,
+    content: string,
+    isProduct: boolean
+  ) => {
+    const res = await fetch('/api/autopost', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        siteId: site.id,
+        payloadType: isProduct ? 'product_launch' : 'blog_article',
+        title,
+        body: content,
+        scheduledAt: new Date(Date.now() - 30_000).toISOString(),
+        recurrence: 'once',
+      }),
+    });
+    const data = (await res.json()) as { job?: AutoPostJob };
+    if (res.ok && data.job) {
+      setJobs((prev) => [data.job!, ...prev]);
+      setActiveView('autopost');
+      showToast(`"${title}" masuk antrean Auto-Posting.`);
+    }
+  };
+
+  // Full-screen Tenant Preview mode
+  if (activeView === 'preview' && activeSite) {
+    return (
+      <TenantSiteRenderer
+        site={activeSite}
+        onExitPreview={() => setActiveView('editor')}
+      />
+    );
+  }
+
+  return (
+    <div className="min-h-screen flex bg-[#FAFAFA] dark:bg-[#0B0D11] text-slate-900 dark:text-slate-100">
+      <Sidebar
+        lang={lang}
+        activeHost={activeHost}
+        activeView={activeView}
+        serviceFilter={serviceFilter}
+        counts={{
+          all: sites.length,
+          builder: sites.filter((s) => s.service === 'builder').length,
+          business: sites.filter((s) => s.service === 'business').length,
+          blog: sites.filter((s) => s.service === 'blog').length,
+          scheduledJobs: jobs.filter((j) => j.status === 'scheduled').length,
+        }}
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
+        onSelectHub={(filter) => {
+          setServiceFilter(filter);
+          setActiveView('hub');
+        }}
+        onSelectView={(view) => setActiveView(view)}
+        onOpenCreateSite={(preset) => {
+          setCreatePreset(preset);
+          setCreateOpen(true);
+        }}
+        onOpenAuth={() => setAuthOpen(true)}
+      />
+
+      <div className="flex-1 min-w-0 flex flex-col min-h-screen">
+        <TopBar
+          lang={lang}
+          theme={theme}
+          activeHost={activeHost}
+          activeView={activeView}
+          activeSite={activeSite}
+          savingSite={savingSite}
+          user={user}
+          onOpenMobileMenu={() => setMobileMenuOpen(true)}
+          onChangeHost={handleChangeHost}
+          onToggleLang={() => setLang((prev) => (prev === 'id' ? 'en' : 'id'))}
+          onToggleTheme={toggleTheme}
+          onOpenAuth={() => setAuthOpen(true)}
+          onBackToHub={() => setActiveView('hub')}
+          onPublishActiveSite={() => {
+            if (activeSite) {
+              void handleSaveSite(activeSite);
+            }
+          }}
+          onPreviewActiveSite={() => {
+            if (activeSite) {
+              setActiveView('preview');
+            }
+          }}
+        />
+
+        {toastMessage && (
+          <div
+            role="status"
+            className="fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-lg bg-slate-900 dark:bg-blue-600 text-white text-xs font-medium shadow-lg"
+          >
+            {toastMessage}
+          </div>
+        )}
+
+        <main className="flex-1 flex flex-col">
+          {activeView === 'hub' && (
+            <WorkspaceHub
+              lang={lang}
+              activeHost={activeHost}
+              serviceFilter={serviceFilter}
+              sites={sites}
+              scheduledJobCount={jobs.filter((j) => j.status === 'scheduled').length}
+              loading={false}
+              onChangeFilter={setServiceFilter}
+              onOpenCreate={(preset) => {
+                setCreatePreset(preset);
+                setCreateOpen(true);
+              }}
+              onOpenEditor={(site) => {
+                setActiveSiteId(site.id);
+                setActiveView('editor');
+              }}
+              onPreviewSite={(site) => {
+                setActiveSiteId(site.id);
+                setActiveView('preview');
+              }}
+              onDeleteSite={handleDeleteSite}
+            />
+          )}
+
+          {activeView === 'editor' && activeSite && (
+            <VisualBuilder
+              lang={lang}
+              site={activeSite}
+              onChangeSite={(updated) =>
+                setSites((prev) => prev.map((s) => (s.id === updated.id ? updated : s)))
+              }
+              onSaveSite={handleSaveSite}
+              onSchedulePost={handleScheduleFromEditor}
+            />
+          )}
+
+          {activeView === 'autopost' && (
+            <AutoPostView
+              lang={lang}
+              sites={sites}
+              jobs={jobs}
+              logs={logs}
+              onRefreshAll={(payload) => {
+                if (payload.sites) setSites(payload.sites);
+                setJobs(payload.jobs);
+                setLogs(payload.logs);
+              }}
+            />
+          )}
+
+          {activeView === 'legal' && (
+            <LegalCenterView
+              lang={lang}
+              activeTab={legalTab}
+              onChangeTab={setLegalTab}
+            />
+          )}
+
+          {activeView === 'changelog' && <ChangelogView lang={lang} />}
+        </main>
+
+        {/* Hide BrandFooter inside full-canvas VisualBuilder so editing space stays maximized */}
+        {activeView !== 'editor' && (
+          <BrandFooter
+            lang={lang}
+            onOpenLegal={(tab) => {
+              setLegalTab(tab);
+              setActiveView('legal');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onOpenChangelog={() => {
+              setActiveView('changelog');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        )}
+      </div>
+
+      <CreateSiteModal
+        key={createOpen ? `open-${createPreset ?? 'all'}` : 'closed'}
+        isOpen={createOpen}
+        lang={lang}
+        presetService={createPreset}
+        existingHostnames={sites.map((s) => s.hostname)}
+        ownerEmail={user.email || 'nabhan@vz.gay'}
+        onCreated={(newSite) => {
+          setSites((prev) => [newSite, ...prev]);
+          setActiveSiteId(newSite.id);
+          setCreateOpen(false);
+          setActiveView('editor');
+          showToast(`Subdomain https://${newSite.hostname} aktif!`);
+        }}
+        onClose={() => setCreateOpen(false)}
+      />
+
+      <Auth0Modal
+        isOpen={authOpen}
+        lang={lang}
+        user={user}
+        onSignIn={(email, name) => {
+          setUser({
+            isAuthenticated: true,
+            email,
+            name,
+            sub: `auth0|galbay_${email.split('@')[0]}`,
+            provider: 'local_preview',
+          });
+          setAuthOpen(false);
+          showToast(`Masuk sebagai ${email}`);
+        }}
+        onSignOut={() => {
+          setUser({
+            isAuthenticated: false,
+            email: '',
+            name: '',
+            sub: '',
+            provider: 'local_preview',
+          });
+        }}
+        onClose={() => setAuthOpen(false)}
+      />
+    </div>
+  );
+}

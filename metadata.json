@@ -1,0 +1,6 @@
+{
+  "name": "VZ Builder — Web Builder, Go-Blog & Marketplace",
+  "description": "Platform 3-in-1 builder.vz.gay, business.vz.gay, dan go-blog.vz.gay dengan auto-posting terjadwal, subdomain wildcard otomatis (*.kaca.blog, *.orgz.top, *.jajanan.online, *.kopi.pw), serta arsitektur Cloudflare Workers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

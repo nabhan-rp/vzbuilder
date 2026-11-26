@@ -1,0 +1,360 @@
+'use client';
+
+import { useState } from 'react';
+import { Globe, Lock, PenLine, Store, X } from 'lucide-react';
+import {
+  getAllowedDomainsForService,
+  sanitizeSlug,
+  validateSiteSubdomain,
+} from '@/lib/domainRules';
+import { UI_COPY } from '@/lib/i18n';
+import type {
+  BuilderAccountMode,
+  Language,
+  ServiceType,
+  SiteProject,
+  WildcardRootDomain,
+} from '@/lib/types';
+
+interface CreateSiteModalProps {
+  isOpen: boolean;
+  lang: Language;
+  presetService?: ServiceType;
+  existingHostnames: string[];
+  ownerEmail: string;
+  onCreated: (site: SiteProject) => void;
+  onClose: () => void;
+}
+
+export function CreateSiteModal({
+  isOpen,
+  lang,
+  presetService,
+  existingHostnames,
+  ownerEmail,
+  onCreated,
+  onClose,
+}: CreateSiteModalProps) {
+  const t = UI_COPY[lang].createModal;
+  const initialService = presetService ?? 'builder';
+  const initialMode: BuilderAccountMode =
+    initialService === 'business' ? 'business' : 'personal';
+  const initialRules = getAllowedDomainsForService(initialService, initialMode);
+
+  const [service, setService] = useState<ServiceType>(initialService);
+  const [accountMode, setAccountMode] = useState<BuilderAccountMode>(initialMode);
+  const [name, setName] = useState('');
+  const [slug, setSlug] = useState('');
+  const [slugTouched, setSlugTouched] = useState(false);
+  const [rootDomain, setRootDomain] = useState<WildcardRootDomain>(initialRules.defaultDomain);
+  const [seoDescription, setSeoDescription] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [serverError, setServerError] = useState<string | null>(null);
+
+  const effectiveService: ServiceType =
+    service === 'builder' && accountMode === 'business' ? 'business' : service;
+  const domainRules = getAllowedDomainsForService(effectiveService, accountMode);
+
+  const handleSelectService = (nextService: ServiceType) => {
+    const nextMode: BuilderAccountMode =
+      nextService === 'business' ? 'business' : 'personal';
+    const rules = getAllowedDomainsForService(nextService, nextMode);
+    setService(nextService);
+    setAccountMode(nextMode);
+    setRootDomain(rules.defaultDomain);
+    setServerError(null);
+  };
+
+  const handleSelectBuilderMode = (nextMode: BuilderAccountMode) => {
+    setAccountMode(nextMode);
+    const rules = getAllowedDomainsForService(
+      nextMode === 'business' ? 'business' : 'builder',
+      nextMode
+    );
+    setRootDomain(rules.defaultDomain);
+    setServerError(null);
+  };
+
+  const liveValidation = validateSiteSubdomain({
+    slug: slug || name,
+    rootDomain,
+    service: effectiveService,
+    accountMode,
+    existingHostnames,
+  });
+
+  if (!isOpen) return null;
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setServerError(null);
+
+    if (name.trim().length < 2) {
+      setServerError('Nama situs minimal 2 karakter.');
+      return;
+    }
+    if (!liveValidation.valid) {
+      setServerError(liveValidation.errorMessage ?? 'Subdomain tidak valid.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await fetch('/api/sites', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: name.trim(),
+          service,
+          accountMode,
+          slug: liveValidation.normalizedSlug,
+          rootDomain,
+          seoDescription: seoDescription.trim(),
+          ownerEmail,
+        }),
+      });
+      const data = (await res.json()) as { site?: SiteProject; error?: string };
+      if (!res.ok || !data.site) {
+        setServerError(data.error ?? 'Gagal membuat situs.');
+        return;
+      }
+      onCreated(data.site);
+    } catch {
+      setServerError('Kesalahan jaringan saat membuat situs.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto"
+      role="dialog"
+      aria-modal="true"
+      aria-label={t.title}
+    >
+      <div className="w-full max-w-xl rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] p-6 space-y-5 my-8">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
+              {t.title}
+            </h2>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              {t.subtitle}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Tutup modal buat situs"
+            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-[#1E2330] cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {/* Step 1: Service Picker */}
+          <div className="space-y-2">
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+              {t.stepService}
+            </label>
+            <div className="grid grid-cols-3 gap-2.5">
+              {(
+                [
+                  { id: 'blog', label: 'Go-Blog', host: 'go-blog.vz.gay', Icon: PenLine },
+                  { id: 'builder', label: 'Web Builder', host: 'builder.vz.gay', Icon: Globe },
+                  { id: 'business', label: 'Marketplace', host: 'business.vz.gay', Icon: Store },
+                ] as const
+              ).map(({ id, label, host, Icon }) => {
+                const active = service === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => handleSelectService(id)}
+                    className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                      active
+                        ? 'border-blue-600 bg-blue-600/5 dark:bg-blue-500/10'
+                        : 'border-slate-200 dark:border-[#2A303E] hover:border-slate-300 dark:hover:border-[#394154]'
+                    }`}
+                  >
+                    <Icon
+                      className={`w-4 h-4 ${
+                        active ? 'text-blue-600 dark:text-blue-400' : 'text-slate-500'
+                      }`}
+                    />
+                    <div className="mt-2 text-xs font-semibold text-slate-900 dark:text-white">
+                      {label}
+                    </div>
+                    <div className="font-mono text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                      {host}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Builder Personal vs Business/Marketplace option (per user spec) */}
+          {service === 'builder' && (
+            <div className="space-y-1.5">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                {t.builderModeLabel}
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleSelectBuilderMode('personal')}
+                  className={`px-3 py-2 rounded-lg border text-xs font-medium text-left transition-colors cursor-pointer ${
+                    accountMode === 'personal'
+                      ? 'border-blue-600 bg-blue-600/10 text-blue-700 dark:text-blue-300'
+                      : 'border-slate-200 dark:border-[#2A303E] text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {t.modePersonal}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectBuilderMode('business')}
+                  className={`px-3 py-2 rounded-lg border text-xs font-medium text-left transition-colors cursor-pointer ${
+                    accountMode === 'business'
+                      ? 'border-emerald-600 bg-emerald-600/10 text-emerald-700 dark:text-emerald-300'
+                      : 'border-slate-200 dark:border-[#2A303E] text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {t.modeBusiness}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Site Name */}
+          <div>
+            <label
+              htmlFor="create-site-name"
+              className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1"
+            >
+              {t.siteNameLabel}
+            </label>
+            <input
+              id="create-site-name"
+              type="text"
+              required
+              value={name}
+              onChange={(e) => {
+                const val = e.target.value;
+                setName(val);
+                if (!slugTouched) {
+                  setSlug(sanitizeSlug(val));
+                }
+              }}
+              placeholder={t.siteNamePlaceholder}
+              className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+            />
+          </div>
+
+          {/* Automatic Subdomain Selector */}
+          <div className="space-y-1.5">
+            <label
+              htmlFor="create-site-slug"
+              className="block text-xs font-semibold text-slate-700 dark:text-slate-200"
+            >
+              {t.subdomainLabel}
+            </label>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                id="create-site-slug"
+                type="text"
+                required
+                value={slug}
+                onChange={(e) => {
+                  setSlugTouched(true);
+                  setSlug(sanitizeSlug(e.target.value));
+                }}
+                placeholder={t.slugPlaceholder}
+                className="flex-1 px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+              <div className="relative sm:w-48">
+                <select
+                  aria-label="Pilih root domain wildcard"
+                  value={rootDomain}
+                  disabled={domainRules.locked}
+                  onChange={(e) => setRootDomain(e.target.value as WildcardRootDomain)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-sm text-slate-900 dark:text-white disabled:opacity-75 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                >
+                  {domainRules.allowedDomains.map((domain) => (
+                    <option key={domain} value={domain}>
+                      .{domain}
+                    </option>
+                  ))}
+                </select>
+                {domainRules.locked && (
+                  <Lock className="w-3.5 h-3.5 text-slate-400 absolute right-8 top-1/2 -translate-y-1/2 pointer-events-none" />
+                )}
+              </div>
+            </div>
+
+            <div className="p-3 rounded-lg bg-[#FAFAFA] dark:bg-[#0B0D11] border border-slate-200 dark:border-[#232732] space-y-1">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="text-slate-500 dark:text-slate-400">URL Aktif:</span>
+                <span className="font-mono font-semibold text-blue-600 dark:text-blue-400 truncate">
+                  https://{slug || 'subdomain'}.{rootDomain}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                {lang === 'id' ? domainRules.reasonId : domainRules.reasonEn}
+              </p>
+              {slug.length > 0 && !liveValidation.valid && (
+                <p className="text-[11px] font-medium text-red-600 dark:text-red-400 pt-1">
+                  {liveValidation.errorMessage}
+                </p>
+              )}
+            </div>
+          </div>
+
+          {/* SEO Description */}
+          <div>
+            <label
+              htmlFor="create-site-seo"
+              className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1"
+            >
+              {t.seoDescLabel}
+            </label>
+            <textarea
+              id="create-site-seo"
+              rows={2}
+              value={seoDescription}
+              onChange={(e) => setSeoDescription(e.target.value)}
+              placeholder={t.seoDescPlaceholder}
+              className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+            />
+          </div>
+
+          {serverError && (
+            <div className="p-3 rounded-lg border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-950/30 text-xs text-red-700 dark:text-red-300">
+              {serverError}
+            </div>
+          )}
+
+          <div className="pt-2 flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#1E2330] cursor-pointer"
+            >
+              {t.cancel}
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+            >
+              {submitting ? t.submitting : t.submit}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
