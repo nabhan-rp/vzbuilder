@@ -1,7 +1,10 @@
 'use client';
 
 import { useState, useSyncExternalStore } from 'react';
-import { resolveIncomingHost } from '@/lib/domainRules';
+import {
+  resolveIncomingHost,
+  resolvePortalNavigationAction,
+} from '@/lib/domainRules';
 import type {
   ActiveWorkspaceView,
   AuthSessionUser,
@@ -11,6 +14,8 @@ import type {
   LegalTabId,
   PortalHost,
   ServiceType,
+  ShortlinkEntry,
+  SiteMediaAsset,
   SiteProject,
   ThemeMode,
   WorkspaceStoreData,
@@ -20,6 +25,7 @@ import { AutoPostView } from './AutoPostView';
 import { BrandFooter } from './BrandFooter';
 import { CreateSiteModal } from './CreateSiteModal';
 import { ChangelogView, LegalCenterView } from './LegalCenterView';
+import { ShortlinkModal, type ShortlinkModalTarget } from './ShortlinkModal';
 import { Sidebar } from './Sidebar';
 import { TenantSiteRenderer } from './TenantSiteRenderer';
 import { TopBar } from './TopBar';
@@ -81,6 +87,10 @@ export function BuilderShell({
   const [sites, setSites] = useState<SiteProject[]>(initialData.sites);
   const [jobs, setJobs] = useState<AutoPostJob[]>(initialData.jobs);
   const [logs, setLogs] = useState<AutoPostLog[]>(initialData.logs);
+  const [media, setMedia] = useState<SiteMediaAsset[]>(initialData.media ?? []);
+  const [shortlinks, setShortlinks] = useState<ShortlinkEntry[]>(
+    initialData.shortlinks ?? []
+  );
 
   const [activeSiteId, setActiveSiteId] = useState<string | null>(
     initialTenantMatch ? initialTenantMatch.id : null
@@ -92,6 +102,7 @@ export function BuilderShell({
   const [createOpen, setCreateOpen] = useState(false);
   const [createPreset, setCreatePreset] = useState<ServiceType | undefined>(undefined);
   const [authOpen, setAuthOpen] = useState(false);
+  const [shortlinkTarget, setShortlinkTarget] = useState<ShortlinkModalTarget | null>(null);
 
   const [user, setUser] = useState<AuthSessionUser>({
     isAuthenticated: true,
@@ -105,7 +116,7 @@ export function BuilderShell({
     setToastMessage(msg);
     setTimeout(() => {
       setToastMessage((prev) => (prev === msg ? null : prev));
-    }, 3200);
+    }, 3400);
   };
 
   const toggleTheme = () => {
@@ -126,6 +137,14 @@ export function BuilderShell({
   const activeSite = sites.find((s) => s.id === activeSiteId) ?? null;
 
   const handleChangeHost = (nextHost: PortalHost) => {
+    if (typeof window !== 'undefined') {
+      const action = resolvePortalNavigationAction(window.location.hostname, nextHost);
+      if (action.mode === 'redirect') {
+        window.location.href = action.href;
+        return;
+      }
+    }
+
     setActiveHost(nextHost);
     const resolved = resolveIncomingHost(nextHost);
     if (resolved.kind === 'portal') {
@@ -294,6 +313,14 @@ export function BuilderShell({
                 setActiveSiteId(site.id);
                 setActiveView('preview');
               }}
+              onOpenShortlink={(site) =>
+                setShortlinkTarget({
+                  targetUrl: `https://${site.hostname}`,
+                  title: site.name,
+                  siteId: site.id,
+                  existingShortUrl: site.shortUrl,
+                })
+              }
               onDeleteSite={handleDeleteSite}
             />
           )}
@@ -302,11 +329,18 @@ export function BuilderShell({
             <VisualBuilder
               lang={lang}
               site={activeSite}
+              media={media}
+              onMediaUploaded={(asset) => setMedia((prev) => [asset, ...prev])}
+              onMediaDeleted={(mediaId) =>
+                setMedia((prev) => prev.filter((m) => m.id !== mediaId))
+              }
               onChangeSite={(updated) =>
                 setSites((prev) => prev.map((s) => (s.id === updated.id ? updated : s)))
               }
               onSaveSite={handleSaveSite}
               onSchedulePost={handleScheduleFromEditor}
+              onOpenShortlink={(target) => setShortlinkTarget(target)}
+              onNotify={showToast}
             />
           )}
 
@@ -353,7 +387,7 @@ export function BuilderShell({
       </div>
 
       <CreateSiteModal
-        key={createOpen ? `open-${createPreset ?? 'all'}` : 'closed'}
+        key={createOpen ? `open-${createPreset ?? 'all'}` : 'create-closed'}
         isOpen={createOpen}
         lang={lang}
         presetService={createPreset}
@@ -394,6 +428,46 @@ export function BuilderShell({
           });
         }}
         onClose={() => setAuthOpen(false)}
+      />
+
+      <ShortlinkModal
+        key={shortlinkTarget ? `shortlink-${shortlinkTarget.targetUrl}` : 'shortlink-closed'}
+        isOpen={Boolean(shortlinkTarget)}
+        lang={lang}
+        target={shortlinkTarget}
+        recentShortlinks={shortlinks}
+        onCreated={(entry, target) => {
+          setShortlinks((prev) => [
+            entry,
+            ...prev.filter((item) => item.slug !== entry.slug),
+          ]);
+          if (target.siteId) {
+            setSites((prev) =>
+              prev.map((site) => {
+                if (site.id !== target.siteId) return site;
+                if (target.postId) {
+                  return {
+                    ...site,
+                    posts: site.posts.map((p) =>
+                      p.id === target.postId ? { ...p, shortUrl: entry.shortUrl } : p
+                    ),
+                  };
+                }
+                if (target.productId) {
+                  return {
+                    ...site,
+                    products: site.products.map((p) =>
+                      p.id === target.productId ? { ...p, shortUrl: entry.shortUrl } : p
+                    ),
+                  };
+                }
+                return { ...site, shortUrl: entry.shortUrl };
+              })
+            );
+          }
+          showToast(`Tautan pendek aktif: ${entry.shortUrl}`);
+        }}
+        onClose={() => setShortlinkTarget(null)}
       />
     </div>
   );

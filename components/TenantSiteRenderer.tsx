@@ -11,7 +11,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { sanitizeHref } from '@/lib/domainRules';
+import { sanitizeHref, sanitizeMediaImageUrl } from '@/lib/domainRules';
 import type { BlogPost, MarketplaceProduct, SiteProject } from '@/lib/types';
 
 interface TenantSiteRendererProps {
@@ -213,6 +213,17 @@ export function TenantSiteRenderer({
             <p className="text-sm sm:text-base opacity-80 mb-6 pb-6 border-b border-current/10">
               {activePost.excerpt}
             </p>
+            {sanitizeMediaImageUrl(activePost.imageUrl) && (
+              <div className={`mb-6 overflow-hidden border border-current/10 ${radiusClass}`}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={sanitizeMediaImageUrl(activePost.imageUrl)!}
+                  alt={activePost.title}
+                  referrerPolicy="no-referrer"
+                  className="w-full max-h-[380px] object-cover"
+                />
+              </div>
+            )}
             <SimpleSafeMarkdown text={activePost.content} />
           </article>
         ) : (
@@ -282,6 +293,21 @@ export function TenantSiteRenderer({
                         )}
                       </div>
                     )}
+                    {sanitizeMediaImageUrl(block.imageUrl) && (
+                      <div
+                        className={`mt-8 overflow-hidden border ${radiusClass} ${
+                          isDark ? 'border-[#232732]' : 'border-slate-200'
+                        }`}
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={sanitizeMediaImageUrl(block.imageUrl)!}
+                          alt={block.heading}
+                          referrerPolicy="no-referrer"
+                          className="w-full max-h-[420px] object-cover"
+                        />
+                      </div>
+                    )}
                   </section>
                 );
               }
@@ -325,6 +351,17 @@ export function TenantSiteRenderer({
                             }`}
                           >
                             <div>
+                              {sanitizeMediaImageUrl(post.imageUrl) && (
+                                <div className={`mb-4 -mx-5 -mt-5 overflow-hidden border-b border-current/10`}>
+                                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                                  <img
+                                    src={sanitizeMediaImageUrl(post.imageUrl)!}
+                                    alt={post.title}
+                                    referrerPolicy="no-referrer"
+                                    className="w-full h-40 object-cover"
+                                  />
+                                </div>
+                              )}
                               <div className="flex flex-wrap items-center gap-2 text-xs font-mono opacity-65 mb-2">
                                 <span>{(post.publishedAt ?? post.updatedAt).slice(0, 10)}</span>
                                 <span aria-hidden="true">·</span>
@@ -414,6 +451,17 @@ export function TenantSiteRenderer({
                             }`}
                           >
                             <div>
+                              {sanitizeMediaImageUrl(product.imageUrl) && (
+                                <div className="mb-4 -mx-5 -mt-5 overflow-hidden border-b border-current/10">
+                                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                                  <img
+                                    src={sanitizeMediaImageUrl(product.imageUrl)!}
+                                    alt={product.name}
+                                    referrerPolicy="no-referrer"
+                                    className="w-full h-40 object-cover"
+                                  />
+                                </div>
+                              )}
                               <div className="flex items-center justify-between gap-2 text-xs font-mono opacity-65 mb-2">
                                 <span>{product.category}</span>
                                 <span className="tabular-nums">Stok {product.stock}</span>
@@ -605,6 +653,17 @@ export function TenantSiteRenderer({
                     </p>
                   )}
                   <h2 className="font-display text-xl font-bold mb-3">{block.heading}</h2>
+                  {sanitizeMediaImageUrl(block.imageUrl) && (
+                    <div className={`mb-4 overflow-hidden border border-current/10 ${radiusClass}`}>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={sanitizeMediaImageUrl(block.imageUrl)!}
+                        alt={block.heading}
+                        referrerPolicy="no-referrer"
+                        className="w-full max-h-[340px] object-cover"
+                      />
+                    </div>
+                  )}
                   {block.body && <SimpleSafeMarkdown text={block.body} />}
                 </section>
               );

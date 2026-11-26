@@ -28,6 +28,38 @@ export type BlockType =
   | 'cta'
   | 'richtext';
 
+export type MediaQualityPreset = 'high' | 'standard' | 'saver';
+
+export interface SiteMediaAsset {
+  id: string;
+  siteId: string;
+  filename: string;
+  url: string;
+  mimeType: string;
+  originalMimeType: string;
+  originalBytes: number;
+  compressedBytes: number;
+  width: number;
+  height: number;
+  preset: MediaQualityPreset;
+  createdAt: string;
+}
+
+export interface ShortlinkEntry {
+  slug: string;
+  shortUrl: string;
+  targetUrl: string;
+  title: string;
+  siteId?: string;
+  createdAt: string;
+}
+
+export interface BlogPostLimitConfig {
+  mode: 'unlimited_fair_use' | 'fixed_cap';
+  dailyFairUseLimit: number;
+  maxTotalPosts: number;
+}
+
 export interface SiteBlockItem {
   id: string;
   title: string;
@@ -43,6 +75,7 @@ export interface SiteBlock {
   heading: string;
   subheading?: string;
   body?: string;
+  imageUrl?: string;
   ctaLabel?: string;
   ctaHref?: string;
   secondaryCtaLabel?: string;
@@ -63,6 +96,8 @@ export interface BlogPost {
   title: string;
   excerpt: string;
   content: string;
+  imageUrl?: string;
+  shortUrl?: string;
   authorName: string;
   tags: string[];
   status: 'published' | 'scheduled' | 'draft';
@@ -80,6 +115,8 @@ export interface MarketplaceProduct {
   priceIdr: number;
   stock: number;
   summary: string;
+  imageUrl?: string;
+  shortUrl?: string;
   checkoutUrl: string;
   qrisNote: string;
   status: 'active' | 'scheduled' | 'archived';
@@ -99,6 +136,9 @@ export interface SiteProject {
   ownerEmail: string;
   seoTitle: string;
   seoDescription: string;
+  shortUrl?: string;
+  templateId?: string;
+  blogLimitConfig?: BlogPostLimitConfig;
   theme: SiteThemeConfig;
   blocks: SiteBlock[];
   posts: BlogPost[];
@@ -161,6 +201,8 @@ export interface WorkspaceStoreData {
   jobs: AutoPostJob[];
   logs: AutoPostLog[];
   abuseReports: AbuseReportRecord[];
+  media?: SiteMediaAsset[];
+  shortlinks?: ShortlinkEntry[];
 }
 
 export interface AuthSessionUser {

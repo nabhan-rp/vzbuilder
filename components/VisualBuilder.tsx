@@ -4,10 +4,16 @@ import { useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  Copy,
+  ExternalLink,
   Eye,
   EyeOff,
   FileText,
+  GripVertical,
+  Image as ImageIcon,
   Layers,
+  LayoutTemplate,
+  Link2,
   Monitor,
   Plus,
   Settings,
@@ -16,24 +22,39 @@ import {
   Tablet,
   Trash2,
 } from 'lucide-react';
-import { getAllowedDomainsForService, sanitizeSlug } from '@/lib/domainRules';
+import {
+  evaluateBlogPostQuota,
+  getAllowedDomainsForService,
+  getEffectiveBlogLimitConfig,
+  sanitizeSlug,
+} from '@/lib/domainRules';
+import { duplicateBlockAt, reorderBlocks } from '@/lib/templates';
 import type {
   BlockType,
   BlogPost,
   Language,
   MarketplaceProduct,
   SiteBlock,
+  SiteMediaAsset,
   SiteProject,
   WildcardRootDomain,
 } from '@/lib/types';
+import { MediaLibraryPanel } from './MediaLibraryPanel';
+import type { ShortlinkModalTarget } from './ShortlinkModal';
+import { TemplatesThemesPanel } from './TemplatesThemesPanel';
 import { TenantSiteRenderer } from './TenantSiteRenderer';
 
 interface VisualBuilderProps {
   lang: Language;
   site: SiteProject;
+  media: SiteMediaAsset[];
+  onMediaUploaded: (asset: SiteMediaAsset) => void;
+  onMediaDeleted: (mediaId: string) => void;
   onChangeSite: (updated: SiteProject) => void;
   onSaveSite: (updated: SiteProject) => Promise<void>;
   onSchedulePost: (site: SiteProject, title: string, content: string, isProduct: boolean) => void;
+  onOpenShortlink: (target: ShortlinkModalTarget) => void;
+  onNotify: (message: string) => void;
 }
 
 const BLOCK_TEMPLATES: Array<{ type: BlockType; label: string }> = [
@@ -42,6 +63,7 @@ const BLOCK_TEMPLATES: Array<{ type: BlockType; label: string }> = [
   { type: 'catalog', label: 'Product Catalog' },
   { type: 'blog_feed', label: 'Blog Feed' },
   { type: 'pricing', label: 'Pricing Plans' },
+  { type: 'testimonials', label: 'Testimonials' },
   { type: 'faq', label: 'FAQ Accordion' },
   { type: 'cta', label: 'Call to Action' },
   { type: 'richtext', label: 'Rich Text / MD' },
@@ -49,7 +71,7 @@ const BLOCK_TEMPLATES: Array<{ type: BlockType; label: string }> = [
 
 const ACCENT_PRESETS = ['#2563EB', '#0F766E', '#4F46E5', '#B45309', '#BE123C', '#0F172A'];
 
-type StudioTab = 'canvas' | 'posts' | 'products' | 'settings';
+type StudioTab = 'canvas' | 'templates' | 'media' | 'posts' | 'products' | 'settings';
 
 function createNewSiteBlock(type: BlockType, hostname: string): SiteBlock {
   const stamp = Date.now().toString(36);
@@ -66,36 +88,61 @@ function createNewSiteBlock(type: BlockType, hostname: string): SiteBlock {
           ? 'Pertanyaan yang Sering Diajukan'
           : type === 'pricing'
             ? 'Pilihan Paket Transparan'
-            : type === 'catalog'
-              ? 'Katalog Produk Pilihan'
-              : type === 'blog_feed'
-                ? 'Artikel & Pembaruan Terbaru'
-                : 'Bagian Konten Baru',
+            : type === 'testimonials'
+              ? 'Kata Pelanggan & Pembaca'
+              : type === 'catalog'
+                ? 'Katalog Produk Pilihan'
+                : type === 'blog_feed'
+                  ? 'Artikel & Pembaruan Terbaru'
+                  : 'Bagian Konten Baru',
     subheading: 'Sesuaikan teks dan tata letak dari panel inspektor di sebelah kanan.',
     ctaLabel: type === 'hero' || type === 'cta' ? 'Mulai Sekarang' : undefined,
     ctaHref: type === 'hero' || type === 'cta' ? '#' : undefined,
     body: type === 'richtext' ? 'Tulis konten paragraf atau catatan Markdown Anda di sini.' : undefined,
     alignment: type === 'cta' ? 'center' : 'left',
     items:
-      type === 'features' || type === 'pricing' || type === 'faq'
+      type === 'features' ||
+      type === 'pricing' ||
+      type === 'faq' ||
+      type === 'testimonials'
         ? [
             {
               id: `it_${stamp}_1`,
-              title: type === 'faq' ? 'Bagaimana cara kerja subdomain otomatis?' : 'Item Pertama',
+              title:
+                type === 'faq'
+                  ? 'Bagaimana cara kerja subdomain otomatis?'
+                  : type === 'testimonials'
+                    ? 'Alya Nurhaliza'
+                    : 'Item Pertama',
               description:
                 type === 'faq'
                   ? `Setiap publikasi tersinkron otomatis ke ${hostname} dengan SSL aktif.`
                   : 'Deskripsi ringkas poin utama atau fitur produk Anda.',
-              meta: type === 'pricing' ? 'Rp 99.000' : 'Unggulan',
+              meta:
+                type === 'pricing'
+                  ? 'Rp 99.000'
+                  : type === 'testimonials'
+                    ? 'Pelanggan'
+                    : 'Unggulan',
             },
             {
               id: `it_${stamp}_2`,
-              title: type === 'faq' ? 'Apakah mendukung auto-posting?' : 'Item Kedua',
+              title:
+                type === 'faq'
+                  ? 'Apakah mendukung auto-posting?'
+                  : type === 'testimonials'
+                    ? 'Rendra Saputra'
+                    : 'Item Kedua',
               description:
                 type === 'faq'
                   ? 'Ya, jadwalkan artikel atau peluncuran produk agar terbit otomatis sesuai jadwal.'
                   : 'Penjelasan tambahan yang ringkas dan jelas.',
-              meta: type === 'pricing' ? 'Rp 249.000' : 'Cepat',
+              meta:
+                type === 'pricing'
+                  ? 'Rp 249.000'
+                  : type === 'testimonials'
+                    ? 'Pengguna'
+                    : 'Cepat',
             },
           ]
         : undefined,
@@ -105,9 +152,14 @@ function createNewSiteBlock(type: BlockType, hostname: string): SiteBlock {
 export function VisualBuilder({
   lang,
   site,
+  media,
+  onMediaUploaded,
+  onMediaDeleted,
   onChangeSite,
   onSaveSite,
   onSchedulePost,
+  onOpenShortlink,
+  onNotify,
 }: VisualBuilderProps) {
   const [studioTab, setStudioTab] = useState<StudioTab>(
     site.service === 'blog' ? 'posts' : site.service === 'business' ? 'products' : 'canvas'
@@ -115,11 +167,17 @@ export function VisualBuilder({
   const [selectedBlockId, setSelectedBlockId] = useState<string>(site.blocks[0]?.id ?? '');
   const [viewport, setViewport] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
 
+  // Drag-and-drop state for block ordering & palette drop
+  const [draggedBlockIndex, setDraggedBlockIndex] = useState<number | null>(null);
+  const [dragOverBlockIndex, setDragOverBlockIndex] = useState<number | null>(null);
+
   // Blog Post Composer state
   const [postTitle, setPostTitle] = useState('');
   const [postExcerpt, setPostExcerpt] = useState('');
   const [postContent, setPostContent] = useState('');
+  const [postImageUrl, setPostImageUrl] = useState('');
   const [postTags, setPostTags] = useState('go-blog, artikel');
+  const [postError, setPostError] = useState<string | null>(null);
 
   // Marketplace Product Composer state
   const [prodName, setProdName] = useState('');
@@ -127,20 +185,29 @@ export function VisualBuilder({
   const [prodCategory, setProdCategory] = useState('Produk Baru');
   const [prodPrice, setProdPrice] = useState('75000');
   const [prodStock, setProdStock] = useState('25');
+  const [prodImageUrl, setProdImageUrl] = useState('');
   const [prodSummary, setProdSummary] = useState('');
 
   const selectedBlock =
     site.blocks.find((b) => b.id === selectedBlockId) ?? site.blocks[0] ?? null;
 
   const domainRules = getAllowedDomainsForService(site.service, site.accountMode);
+  const siteMedia = media.filter((m) => m.siteId === site.id);
+  const blogLimitCfg = getEffectiveBlogLimitConfig(site);
+  const currentQuota = evaluateBlogPostQuota({ site, nextPosts: site.posts });
 
   const updateBlocks = (nextBlocks: SiteBlock[]) => {
     onChangeSite({ ...site, blocks: nextBlocks });
   };
 
-  const addBlock = (type: BlockType) => {
+  const addBlock = (type: BlockType, insertAt?: number) => {
     const newBlock = createNewSiteBlock(type, site.hostname);
-    const nextBlocks = [...site.blocks, newBlock];
+    const nextBlocks = [...site.blocks];
+    if (typeof insertAt === 'number' && insertAt >= 0 && insertAt <= nextBlocks.length) {
+      nextBlocks.splice(insertAt, 0, newBlock);
+    } else {
+      nextBlocks.push(newBlock);
+    }
     updateBlocks(nextBlocks);
     setSelectedBlockId(newBlock.id);
   };
@@ -148,10 +215,15 @@ export function VisualBuilder({
   const moveBlock = (index: number, delta: -1 | 1) => {
     const target = index + delta;
     if (target < 0 || target >= site.blocks.length) return;
-    const copy = [...site.blocks];
-    const [removed] = copy.splice(index, 1);
-    copy.splice(target, 0, removed);
-    updateBlocks(copy);
+    updateBlocks(reorderBlocks(site.blocks, index, target));
+  };
+
+  const handleDuplicateBlock = (index: number) => {
+    const res = duplicateBlockAt(site.blocks, index);
+    updateBlocks(res.blocks);
+    if (res.duplicatedId) {
+      setSelectedBlockId(res.duplicatedId);
+    }
   };
 
   const updateSelectedBlock = (patch: Partial<SiteBlock>) => {
@@ -163,7 +235,9 @@ export function VisualBuilder({
 
   const handleAddBlogPost = async (e: React.FormEvent) => {
     e.preventDefault();
+    setPostError(null);
     if (postTitle.trim().length < 3 || postContent.trim().length < 5) return;
+
     const nowIso = new Date().toISOString();
     const newPost: BlogPost = {
       id: `post_${Date.now()}`,
@@ -171,6 +245,7 @@ export function VisualBuilder({
       title: postTitle.trim(),
       excerpt: postExcerpt.trim() || postContent.trim().slice(0, 150),
       content: postContent.trim(),
+      imageUrl: postImageUrl.trim() || undefined,
       authorName: site.ownerEmail.split('@')[0] || 'author',
       tags: postTags
         .split(',')
@@ -182,12 +257,21 @@ export function VisualBuilder({
       source: 'manual',
       updatedAt: nowIso,
     };
-    const updated: SiteProject = { ...site, posts: [newPost, ...site.posts] };
+
+    const nextPosts = [newPost, ...site.posts];
+    const check = evaluateBlogPostQuota({ site, nextPosts, nowIso });
+    if (!check.allowed) {
+      setPostError(check.errorMessage ?? 'Batas posting Go-Blog tercapai.');
+      return;
+    }
+
+    const updated: SiteProject = { ...site, posts: nextPosts };
     onChangeSite(updated);
     await onSaveSite(updated);
     setPostTitle('');
     setPostExcerpt('');
     setPostContent('');
+    setPostImageUrl('');
   };
 
   const handleAddProduct = async (e: React.FormEvent) => {
@@ -202,6 +286,7 @@ export function VisualBuilder({
       priceIdr: Math.max(0, Number(prodPrice) || 0),
       stock: Math.max(0, Number(prodStock) || 0),
       summary: prodSummary.trim() || `Tersedia di ${site.hostname}.`,
+      imageUrl: prodImageUrl.trim() || undefined,
       checkoutUrl: `https://${site.hostname}/#checkout`,
       qrisNote: 'QRIS Dinamis · VZ Business SaaS',
       status: 'active',
@@ -214,6 +299,7 @@ export function VisualBuilder({
     setProdName('');
     setProdSku('');
     setProdSummary('');
+    setProdImageUrl('');
   };
 
   const frameWidthClass =
@@ -227,113 +313,152 @@ export function VisualBuilder({
     <div className="flex flex-col h-[calc(100vh-3.5rem)] overflow-hidden">
       {/* Secondary Studio Mode Strip */}
       <div className="border-b border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] px-4 py-2 flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-[#181C26]">
-          <button
-            type="button"
-            onClick={() => setStudioTab('canvas')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
-              studioTab === 'canvas'
-                ? 'bg-white dark:bg-[#232938] text-slate-900 dark:text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-400'
-            }`}
-          >
-            <Layers className="w-3.5 h-3.5" />
-            <span>{lang === 'id' ? 'Kanvas Visual' : 'Visual Canvas'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setStudioTab('posts')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
-              studioTab === 'posts'
-                ? 'bg-white dark:bg-[#232938] text-slate-900 dark:text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-400'
-            }`}
-          >
-            <FileText className="w-3.5 h-3.5" />
-            <span>
-              {lang === 'id' ? 'Artikel Blog' : 'Blog Posts'} ({site.posts.length})
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setStudioTab('products')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
-              studioTab === 'products'
-                ? 'bg-white dark:bg-[#232938] text-slate-900 dark:text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-400'
-            }`}
-          >
-            <ShoppingBag className="w-3.5 h-3.5" />
-            <span>
-              {lang === 'id' ? 'Katalog Produk' : 'Products'} ({site.products.length})
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setStudioTab('settings')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
-              studioTab === 'settings'
-                ? 'bg-white dark:bg-[#232938] text-slate-900 dark:text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-400'
-            }`}
-          >
-            <Settings className="w-3.5 h-3.5" />
-            <span>{lang === 'id' ? 'Subdomain & SEO' : 'Subdomain & SEO'}</span>
-          </button>
+        <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-[#181C26] overflow-x-auto max-w-full">
+          {(
+            [
+              ['canvas', Layers, lang === 'id' ? 'Kanvas Visual' : 'Visual Canvas'],
+              ['templates', LayoutTemplate, lang === 'id' ? 'Template & Tema' : 'Templates & Themes'],
+              ['media', ImageIcon, `${lang === 'id' ? 'Media' : 'Media'} (${siteMedia.length})`],
+              ['posts', FileText, `${lang === 'id' ? 'Artikel Blog' : 'Blog Posts'} (${site.posts.length})`],
+              ['products', ShoppingBag, `${lang === 'id' ? 'Produk' : 'Products'} (${site.products.length})`],
+              ['settings', Settings, lang === 'id' ? 'Subdomain & SEO' : 'Subdomain & SEO'],
+            ] as const
+          ).map(([tabKey, Icon, label]) => (
+            <button
+              key={tabKey}
+              type="button"
+              onClick={() => setStudioTab(tabKey)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                studioTab === tabKey
+                  ? 'bg-white dark:bg-[#232938] text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span>{label}</span>
+            </button>
+          ))}
         </div>
 
-        {studioTab === 'canvas' && (
-          <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-[#181C26]">
-            {(
-              [
-                ['desktop', Monitor, 'Desktop'],
-                ['tablet', Tablet, 'Tablet'],
-                ['mobile', Smartphone, 'Mobile'],
-              ] as const
-            ).map(([mode, Icon, label]) => (
-              <button
-                key={mode}
-                type="button"
-                aria-label={`Pratinjau ${label}`}
-                onClick={() => setViewport(mode)}
-                className={`p-1.5 rounded-md cursor-pointer ${
-                  viewport === mode
-                    ? 'bg-white dark:bg-[#232938] text-blue-600 dark:text-blue-400 shadow-xs'
-                    : 'text-slate-500 dark:text-slate-400'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-              </button>
-            ))}
-          </div>
-        )}
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() =>
+              onOpenShortlink({
+                targetUrl: `https://${site.hostname}`,
+                title: site.name,
+                siteId: site.id,
+                existingShortUrl: site.shortUrl,
+              })
+            }
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] text-xs font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/30 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Link2 className="w-3.5 h-3.5" />
+            <span>{site.shortUrl ? site.shortUrl.replace(/^https?:\/\//, '') : 'imy.li'}</span>
+          </button>
+
+          {studioTab === 'canvas' && (
+            <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-[#181C26]">
+              {(
+                [
+                  ['desktop', Monitor, 'Desktop'],
+                  ['tablet', Tablet, 'Tablet'],
+                  ['mobile', Smartphone, 'Mobile'],
+                ] as const
+              ).map(([mode, Icon, label]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  aria-label={`Pratinjau ${label}`}
+                  onClick={() => setViewport(mode)}
+                  className={`p-1.5 rounded-md cursor-pointer ${
+                    viewport === mode
+                      ? 'bg-white dark:bg-[#232938] text-blue-600 dark:text-blue-400 shadow-xs'
+                      : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
 
-      {/* STUDIO TAB 1: VISUAL CANVAS */}
+      {/* STUDIO TAB 1: VISUAL CANVAS WITH DRAG-AND-DROP */}
       {studioTab === 'canvas' && (
         <div className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden">
-          {/* Left Rail: Block List & Add Block */}
-          <div className="lg:w-[240px] shrink-0 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] overflow-y-auto p-4 space-y-5">
+          {/* Left Rail: Draggable Block List & Draggable Block Palette */}
+          <div className="lg:w-[260px] shrink-0 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] overflow-y-auto p-4 space-y-5">
             <div className="space-y-2">
-              <h3 className="text-xs font-semibold text-slate-900 dark:text-white">
-                Struktur Blok ({site.blocks.length})
-              </h3>
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold text-slate-900 dark:text-white">
+                  {lang === 'id'
+                    ? `Struktur Blok (${site.blocks.length})`
+                    : `Block Layers (${site.blocks.length})`}
+                </h3>
+                <span className="text-[10px] font-mono text-slate-400">Drag &amp; Drop</span>
+              </div>
+
               <div className="space-y-1.5">
                 {site.blocks.map((block, index) => {
                   const selected = selectedBlock?.id === block.id;
+                  const isDropTarget =
+                    dragOverBlockIndex === index &&
+                    draggedBlockIndex !== null &&
+                    draggedBlockIndex !== index;
+
                   return (
                     <div
                       key={block.id}
-                      className={`p-2.5 rounded-lg border transition-colors ${
-                        selected
-                          ? 'border-blue-600 bg-blue-600/5 dark:bg-blue-500/10'
-                          : 'border-slate-200 dark:border-[#232732]'
-                      }`}
+                      draggable
+                      onDragStart={(e) => {
+                        setDraggedBlockIndex(index);
+                        e.dataTransfer.effectAllowed = 'move';
+                        e.dataTransfer.setData('text/plain', String(index));
+                      }}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = 'move';
+                        if (dragOverBlockIndex !== index) {
+                          setDragOverBlockIndex(index);
+                        }
+                      }}
+                      onDragLeave={() => {
+                        if (dragOverBlockIndex === index) {
+                          setDragOverBlockIndex(null);
+                        }
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        const paletteType = e.dataTransfer.getData('application/x-vz-block-type') as BlockType;
+                        if (paletteType) {
+                          addBlock(paletteType, index);
+                        } else if (draggedBlockIndex !== null && draggedBlockIndex !== index) {
+                          updateBlocks(reorderBlocks(site.blocks, draggedBlockIndex, index));
+                        }
+                        setDraggedBlockIndex(null);
+                        setDragOverBlockIndex(null);
+                      }}
+                      onDragEnd={() => {
+                        setDraggedBlockIndex(null);
+                        setDragOverBlockIndex(null);
+                      }}
+                      className={`p-2 rounded-lg border transition-colors ${
+                        isDropTarget
+                          ? 'border-blue-600 ring-2 ring-blue-600/30 bg-blue-600/10'
+                          : selected
+                            ? 'border-blue-600 bg-blue-600/5 dark:bg-blue-500/10'
+                            : 'border-slate-200 dark:border-[#232732]'
+                      } ${draggedBlockIndex === index ? 'opacity-50' : ''}`}
                     >
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          title={lang === 'id' ? 'Seret untuk ubah urutan' : 'Drag to reorder'}
+                          className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-grab active:cursor-grabbing shrink-0"
+                        >
+                          <GripVertical className="w-3.5 h-3.5" />
+                        </span>
                         <button
                           type="button"
                           onClick={() => setSelectedBlockId(block.id)}
@@ -346,54 +471,62 @@ export function VisualBuilder({
                             {block.heading}
                           </div>
                         </button>
-                        <div className="flex items-center gap-0.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => moveBlock(index, -1)}
-                            disabled={index === 0}
-                            aria-label="Naikkan blok"
-                            className="p-1 text-slate-500 hover:text-slate-900 dark:hover:text-white disabled:opacity-30 cursor-pointer"
-                          >
-                            <ArrowUp className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => moveBlock(index, 1)}
-                            disabled={index === site.blocks.length - 1}
-                            aria-label="Turunkan blok"
-                            className="p-1 text-slate-500 hover:text-slate-900 dark:hover:text-white disabled:opacity-30 cursor-pointer"
-                          >
-                            <ArrowDown className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              updateBlocks(
-                                site.blocks.map((b) =>
-                                  b.id === block.id ? { ...b, visible: !b.visible } : b
-                                )
+                      </div>
+                      <div className="mt-1.5 pt-1.5 border-t border-slate-100 dark:border-[#1F2430] flex items-center justify-end gap-0.5">
+                        <button
+                          type="button"
+                          onClick={() => moveBlock(index, -1)}
+                          disabled={index === 0}
+                          aria-label={`Naikkan blok ${block.heading}`}
+                          className="p-1 text-slate-500 hover:text-slate-900 dark:hover:text-white disabled:opacity-30 cursor-pointer"
+                        >
+                          <ArrowUp className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => moveBlock(index, 1)}
+                          disabled={index === site.blocks.length - 1}
+                          aria-label={`Turunkan blok ${block.heading}`}
+                          className="p-1 text-slate-500 hover:text-slate-900 dark:hover:text-white disabled:opacity-30 cursor-pointer"
+                        >
+                          <ArrowDown className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDuplicateBlock(index)}
+                          aria-label={`Duplikasi blok ${block.heading}`}
+                          className="p-1 text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer"
+                        >
+                          <Copy className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateBlocks(
+                              site.blocks.map((b) =>
+                                b.id === block.id ? { ...b, visible: !b.visible } : b
                               )
-                            }
-                            aria-label={block.visible ? 'Sembunyikan blok' : 'Tampilkan blok'}
-                            className="p-1 text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
-                          >
-                            {block.visible ? (
-                              <Eye className="w-3.5 h-3.5" />
-                            ) : (
-                              <EyeOff className="w-3.5 h-3.5" />
-                            )}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              updateBlocks(site.blocks.filter((b) => b.id !== block.id))
-                            }
-                            aria-label={`Hapus blok ${block.heading}`}
-                            className="p-1 text-red-500 hover:text-red-700 cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
+                            )
+                          }
+                          aria-label={block.visible ? 'Sembunyikan blok' : 'Tampilkan blok'}
+                          className="p-1 text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                        >
+                          {block.visible ? (
+                            <Eye className="w-3 h-3" />
+                          ) : (
+                            <EyeOff className="w-3 h-3" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateBlocks(site.blocks.filter((b) => b.id !== block.id))
+                          }
+                          aria-label={`Hapus blok ${block.heading}`}
+                          className="p-1 text-red-500 hover:text-red-700 cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
                       </div>
                     </div>
                   );
@@ -402,16 +535,23 @@ export function VisualBuilder({
             </div>
 
             <div className="pt-4 border-t border-slate-200 dark:border-[#232732] space-y-2">
-              <h3 className="text-xs font-semibold text-slate-900 dark:text-white">
-                Tambah Blok Bagian
-              </h3>
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-semibold text-slate-900 dark:text-white">
+                  {lang === 'id' ? 'Tambah Blok (Klik / Seret)' : 'Add Block (Click / Drag)'}
+                </h3>
+              </div>
               <div className="grid grid-cols-2 gap-1.5">
                 {BLOCK_TEMPLATES.map((tpl) => (
                   <button
                     key={tpl.type}
                     type="button"
+                    draggable
+                    onDragStart={(e) => {
+                      e.dataTransfer.effectAllowed = 'copy';
+                      e.dataTransfer.setData('application/x-vz-block-type', tpl.type);
+                    }}
                     onClick={() => addBlock(tpl.type)}
-                    className="px-2.5 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:border-blue-500 hover:text-blue-600 dark:hover:text-blue-400 inline-flex items-center gap-1 cursor-pointer"
+                    className="px-2 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:border-blue-500 hover:text-blue-600 dark:hover:text-blue-400 inline-flex items-center gap-1 cursor-grab active:cursor-grabbing"
                   >
                     <Plus className="w-3 h-3 shrink-0" />
                     <span className="truncate">{tpl.label}</span>
@@ -421,8 +561,18 @@ export function VisualBuilder({
             </div>
           </div>
 
-          {/* Center Live Preview Frame */}
-          <div className="flex-1 min-w-0 bg-slate-100 dark:bg-[#080A0E] overflow-y-auto p-4 sm:p-6">
+          {/* Center Live Preview Frame (also accepts dropped blocks from palette) */}
+          <div
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              const paletteType = e.dataTransfer.getData('application/x-vz-block-type') as BlockType;
+              if (paletteType) {
+                e.preventDefault();
+                addBlock(paletteType);
+              }
+            }}
+            className="flex-1 min-w-0 bg-slate-100 dark:bg-[#080A0E] overflow-y-auto p-4 sm:p-6"
+          >
             <div
               className={`mx-auto transition-all duration-150 ${frameWidthClass} rounded-xl border border-slate-200 dark:border-[#232732] overflow-hidden shadow-xs`}
             >
@@ -431,12 +581,12 @@ export function VisualBuilder({
           </div>
 
           {/* Right Inspector Panel */}
-          <div className="lg:w-[270px] shrink-0 border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] overflow-y-auto p-4 space-y-5">
+          <div className="lg:w-[290px] shrink-0 border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] overflow-y-auto p-4 space-y-5">
             {selectedBlock ? (
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <h3 className="text-xs font-semibold text-slate-900 dark:text-white">
-                    Inspektor Blok
+                    {lang === 'id' ? 'Inspektor Blok' : 'Block Inspector'}
                   </h3>
                   <span className="font-mono text-[11px] text-blue-600 dark:text-blue-400">
                     {selectedBlock.type}
@@ -480,6 +630,30 @@ export function VisualBuilder({
                   />
                 </div>
 
+                {(selectedBlock.type === 'hero' || selectedBlock.type === 'richtext') && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <label className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        {lang === 'id' ? 'Gambar Blok (opsional)' : 'Block Image (optional)'}
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setStudioTab('media')}
+                        className="text-[11px] text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                      >
+                        {lang === 'id' ? 'Unggah / Pilih Media' : 'Upload / Pick Media'}
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      value={selectedBlock.imageUrl ?? ''}
+                      onChange={(e) => updateSelectedBlock({ imageUrl: e.target.value })}
+                      placeholder="/api/media/... atau https://..."
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-xs text-slate-900 dark:text-white"
+                    />
+                  </div>
+                )}
+
                 {(selectedBlock.type === 'hero' || selectedBlock.type === 'cta') && (
                   <div className="grid grid-cols-2 gap-2">
                     <div>
@@ -520,16 +694,113 @@ export function VisualBuilder({
                     />
                   </div>
                 )}
+
+                {/* Editable items list for Features / Pricing / FAQ / Testimonials */}
+                {Array.isArray(selectedBlock.items) && (
+                  <div className="pt-2 border-t border-slate-200 dark:border-[#232732] space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                        Item Blok ({selectedBlock.items.length})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateSelectedBlock({
+                            items: [
+                              ...(selectedBlock.items ?? []),
+                              {
+                                id: `it_${Date.now().toString(36)}`,
+                                title: 'Item Baru',
+                                description: 'Deskripsi singkat item.',
+                                meta: selectedBlock.type === 'pricing' ? 'Rp 150.000' : 'Info',
+                              },
+                            ],
+                          })
+                        }
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>Tambah</span>
+                      </button>
+                    </div>
+                    <div className="space-y-2">
+                      {selectedBlock.items.map((item, itemIdx) => (
+                        <div
+                          key={item.id}
+                          className="p-2 rounded-lg border border-slate-200 dark:border-[#232732] space-y-1.5"
+                        >
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="text"
+                              value={item.title}
+                              onChange={(e) => {
+                                const nextItems = (selectedBlock.items ?? []).map((it, i) =>
+                                  i === itemIdx ? { ...it, title: e.target.value } : it
+                                );
+                                updateSelectedBlock({ items: nextItems });
+                              }}
+                              className="flex-1 px-2 py-1 rounded-md border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-[11px] font-medium text-slate-900 dark:text-white"
+                            />
+                            <button
+                              type="button"
+                              aria-label={`Hapus item ${item.title}`}
+                              onClick={() =>
+                                updateSelectedBlock({
+                                  items: (selectedBlock.items ?? []).filter((_, i) => i !== itemIdx),
+                                })
+                              }
+                              className="p-1 text-red-500 hover:text-red-700 cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                          <input
+                            type="text"
+                            value={item.meta ?? ''}
+                            placeholder="Label / Harga"
+                            onChange={(e) => {
+                              const nextItems = (selectedBlock.items ?? []).map((it, i) =>
+                                i === itemIdx ? { ...it, meta: e.target.value } : it
+                              );
+                              updateSelectedBlock({ items: nextItems });
+                            }}
+                            className="w-full px-2 py-1 rounded-md border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-[11px] text-slate-700 dark:text-slate-300"
+                          />
+                          <textarea
+                            rows={2}
+                            value={item.description}
+                            onChange={(e) => {
+                              const nextItems = (selectedBlock.items ?? []).map((it, i) =>
+                                i === itemIdx ? { ...it, description: e.target.value } : it
+                              );
+                              updateSelectedBlock({ items: nextItems });
+                            }}
+                            className="w-full px-2 py-1 rounded-md border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-[11px] text-slate-700 dark:text-slate-300"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             ) : (
               <p className="text-xs text-slate-500">Pilih blok di sisi kiri untuk menyunting.</p>
             )}
 
-            {/* Theme Controls */}
+            {/* Quick Theme Controls */}
             <div className="pt-4 border-t border-slate-200 dark:border-[#232732] space-y-3">
-              <h3 className="text-xs font-semibold text-slate-900 dark:text-white">
-                Tema &amp; Tampilan Situs
-              </h3>
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-semibold text-slate-900 dark:text-white">
+                  Tema &amp; Tampilan Situs
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setStudioTab('templates')}
+                  className="text-[11px] text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                >
+                  Semua Template
+                </button>
+              </div>
 
               <div>
                 <span className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1.5">
@@ -594,130 +865,284 @@ export function VisualBuilder({
         </div>
       )}
 
-      {/* STUDIO TAB 2: GO-BLOG ARTICLE STUDIO */}
+      {/* STUDIO TAB 2: TEMPLATES & THEMES GALLERY */}
+      {studioTab === 'templates' && (
+        <div className="flex-1 overflow-y-auto p-6">
+          <TemplatesThemesPanel
+            lang={lang}
+            site={site}
+            onApplySiteUpdate={(updated, msg) => {
+              onChangeSite(updated);
+              setSelectedBlockId(updated.blocks[0]?.id ?? '');
+              setStudioTab('canvas');
+              onNotify(msg);
+            }}
+          />
+        </div>
+      )}
+
+      {/* STUDIO TAB 3: MEDIA LIBRARY & CLIENT-SIDE IMAGE OPTIMIZER */}
+      {studioTab === 'media' && (
+        <div className="flex-1 overflow-y-auto p-6">
+          <MediaLibraryPanel
+            lang={lang}
+            siteId={site.id}
+            siteHostname={site.hostname}
+            media={media}
+            onMediaUploaded={(asset) => {
+              onMediaUploaded(asset);
+              onNotify(`Gambar ${asset.filename} siap digunakan.`);
+            }}
+            onMediaDeleted={onMediaDeleted}
+            attachLabel={
+              selectedBlock
+                ? lang === 'id'
+                  ? `Pasang ke ${selectedBlock.type}`
+                  : `Attach to ${selectedBlock.type}`
+                : undefined
+            }
+            onAttachImage={(url, filename) => {
+              if (selectedBlock) {
+                updateSelectedBlock({ imageUrl: url });
+                setStudioTab('canvas');
+                onNotify(`Gambar "${filename}" dipasang ke blok "${selectedBlock.heading}".`);
+              }
+            }}
+          />
+        </div>
+      )}
+
+      {/* STUDIO TAB 4: GO-BLOG ARTICLE STUDIO (UNLIMITED + FAIR-USE / CUSTOM CAP) */}
       {studioTab === 'posts' && (
         <div className="flex-1 overflow-y-auto p-6">
-          <div className="max-w-5xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <form
-              onSubmit={handleAddBlogPost}
-              className="lg:col-span-5 p-5 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] space-y-3 self-start"
-            >
-              <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
-                Tulis Artikel Baru ({site.hostname})
-              </h3>
-              <input
-                type="text"
-                required
-                value={postTitle}
-                onChange={(e) => setPostTitle(e.target.value)}
-                placeholder="Judul artikel..."
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
-              />
-              <input
-                type="text"
-                value={postExcerpt}
-                onChange={(e) => setPostExcerpt(e.target.value)}
-                placeholder="Ringkasan singkat (SEO meta description)..."
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
-              />
-              <textarea
-                rows={6}
-                required
-                value={postContent}
-                onChange={(e) => setPostContent(e.target.value)}
-                placeholder="Isi artikel (mendukung ## Heading dan daftar - item)..."
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs font-mono text-slate-900 dark:text-white"
-              />
-              <input
-                type="text"
-                value={postTags}
-                onChange={(e) => setPostTags(e.target.value)}
-                placeholder="Tag dipisah koma (misal: cloudflare, tutorial)"
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
-              />
-              <div className="flex flex-wrap gap-2 pt-1">
-                <button
-                  type="submit"
-                  className="flex-1 py-2 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
-                >
-                  Terbitkan Langsung
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (postTitle.trim().length >= 3 && postContent.trim().length >= 5) {
-                      onSchedulePost(site, postTitle.trim(), postContent.trim(), false);
-                      setPostTitle('');
-                      setPostExcerpt('');
-                      setPostContent('');
-                    }
-                  }}
-                  className="py-2 px-3 rounded-lg border border-slate-200 dark:border-[#2A303E] text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1E2330] cursor-pointer"
-                >
-                  Kirim ke Auto-Post
-                </button>
-              </div>
-            </form>
-
-            <div className="lg:col-span-7 space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
-                  Daftar Artikel ({site.posts.length})
-                </h3>
-                <a
-                  href={`/api/tenant/${encodeURIComponent(site.hostname)}?format=rss`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="font-mono text-xs text-blue-600 dark:text-blue-400 hover:underline"
-                >
-                  /rss.xml
-                </a>
-              </div>
-              {site.posts.length === 0 ? (
-                <div className="p-6 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] text-xs text-slate-500">
-                  Belum ada artikel. Gunakan formulir di samping atau jalankan Auto-Post Cron.
+          <div className="max-w-5xl mx-auto space-y-4">
+            {/* Go-Blog Quota Banner */}
+            <div className="p-4 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <div className="text-xs font-semibold text-slate-900 dark:text-white">
+                  {blogLimitCfg.mode === 'unlimited_fair_use'
+                    ? lang === 'id'
+                      ? 'Kuota Artikel Go-Blog: Unlimited (dengan Batas Wajar Harian)'
+                      : 'Go-Blog Quota: Unlimited (with Daily Fair-Use Guard)'
+                    : lang === 'id'
+                      ? `Kuota Artikel Go-Blog: Maksimal ${blogLimitCfg.maxTotalPosts} Artikel`
+                      : `Go-Blog Quota: Fixed Cap ${blogLimitCfg.maxTotalPosts} Articles`}
                 </div>
-              ) : (
-                site.posts.map((post) => (
-                  <div
-                    key={post.id}
-                    className="p-4 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] flex items-start justify-between gap-4"
-                  >
-                    <div className="min-w-0">
-                      <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                        /{post.slug} · {post.source} · {(post.publishedAt ?? post.updatedAt).slice(0, 10)}
-                      </div>
-                      <h4 className="mt-1 font-display text-sm font-semibold text-slate-900 dark:text-white">
-                        {post.title}
-                      </h4>
-                      <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 line-clamp-2">
-                        {post.excerpt}
-                      </p>
-                    </div>
+                <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                  {lang === 'id' ? 'Total terbit' : 'Total'}: {site.posts.length}
+                  {blogLimitCfg.mode === 'fixed_cap'
+                    ? ` / ${blogLimitCfg.maxTotalPosts}`
+                    : ' (Unlimited)'}{' '}
+                  · {lang === 'id' ? 'Hari ini' : 'Today'}: {currentQuota.postsPublishedToday} /{' '}
+                  {blogLimitCfg.dailyFairUseLimit} artikel/hari
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStudioTab('settings')}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1E2330] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {lang === 'id' ? 'Atur Batas Posting' : 'Configure Limit'}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              <form
+                onSubmit={handleAddBlogPost}
+                className="lg:col-span-5 p-5 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] space-y-3 self-start"
+              >
+                <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                  Tulis Artikel Baru ({site.hostname})
+                </h3>
+                <input
+                  type="text"
+                  required
+                  value={postTitle}
+                  onChange={(e) => setPostTitle(e.target.value)}
+                  placeholder="Judul artikel..."
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
+                />
+                <input
+                  type="text"
+                  value={postExcerpt}
+                  onChange={(e) => setPostExcerpt(e.target.value)}
+                  placeholder="Ringkasan singkat (SEO meta description)..."
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
+                />
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                    <span>Gambar Sampul (opsional)</span>
                     <button
                       type="button"
-                      onClick={async () => {
-                        const updated = {
-                          ...site,
-                          posts: site.posts.filter((p) => p.id !== post.id),
-                        };
-                        onChangeSite(updated);
-                        await onSaveSite(updated);
-                      }}
-                      aria-label={`Hapus artikel ${post.title}`}
-                      className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-lg cursor-pointer shrink-0"
+                      onClick={() => setStudioTab('media')}
+                      className="text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
                     >
-                      <Trash2 className="w-4 h-4" />
+                      Unggah WebP/AVIF
                     </button>
                   </div>
-                ))
-              )}
+                  {siteMedia.length > 0 ? (
+                    <select
+                      aria-label="Pilih gambar sampul artikel"
+                      value={postImageUrl}
+                      onChange={(e) => setPostImageUrl(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
+                    >
+                      <option value="">Tanpa gambar sampul</option>
+                      {siteMedia.map((m) => (
+                        <option key={m.id} value={m.url}>
+                          {m.filename} ({m.mimeType.replace('image/', '').toUpperCase()})
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      value={postImageUrl}
+                      onChange={(e) => setPostImageUrl(e.target.value)}
+                      placeholder="URL gambar sampul https://... atau unggah di tab Media"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-xs text-slate-900 dark:text-white"
+                    />
+                  )}
+                </div>
+                <textarea
+                  rows={6}
+                  required
+                  value={postContent}
+                  onChange={(e) => setPostContent(e.target.value)}
+                  placeholder="Isi artikel (mendukung ## Heading dan daftar - item)..."
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs font-mono text-slate-900 dark:text-white"
+                />
+                <input
+                  type="text"
+                  value={postTags}
+                  onChange={(e) => setPostTags(e.target.value)}
+                  placeholder="Tag dipisah koma (misal: panduan, tutorial)"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
+                />
+
+                {postError && (
+                  <div
+                    role="alert"
+                    className="p-2.5 rounded-lg border border-red-300 dark:border-red-900/60 bg-red-50 dark:bg-red-950/30 text-xs text-red-700 dark:text-red-300"
+                  >
+                    {postError}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button
+                    type="submit"
+                    className="flex-1 py-2 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    Terbitkan Langsung
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (postTitle.trim().length >= 3 && postContent.trim().length >= 5) {
+                        onSchedulePost(site, postTitle.trim(), postContent.trim(), false);
+                        setPostTitle('');
+                        setPostExcerpt('');
+                        setPostContent('');
+                        setPostImageUrl('');
+                      }
+                    }}
+                    className="py-2 px-3 rounded-lg border border-slate-200 dark:border-[#2A303E] text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1E2330] cursor-pointer"
+                  >
+                    Kirim ke Auto-Post
+                  </button>
+                </div>
+              </form>
+
+              <div className="lg:col-span-7 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                    Daftar Artikel ({site.posts.length})
+                  </h3>
+                  <a
+                    href={`/api/tenant/${encodeURIComponent(site.hostname)}?format=rss`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-mono text-xs text-blue-600 dark:text-blue-400 hover:underline"
+                  >
+                    /rss.xml
+                  </a>
+                </div>
+                {site.posts.length === 0 ? (
+                  <div className="p-6 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] text-xs text-slate-500">
+                    Belum ada artikel. Gunakan formulir di samping atau jalankan Auto-Post Terjadwal.
+                  </div>
+                ) : (
+                  site.posts.map((post) => (
+                    <div
+                      key={post.id}
+                      className="p-4 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] flex items-start justify-between gap-4"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                          /{post.slug} · {post.source} · {(post.publishedAt ?? post.updatedAt).slice(0, 10)}
+                        </div>
+                        <h4 className="mt-1 font-display text-sm font-semibold text-slate-900 dark:text-white">
+                          {post.title}
+                        </h4>
+                        <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 line-clamp-2">
+                          {post.excerpt}
+                        </p>
+                        {post.shortUrl && (
+                          <a
+                            href={post.shortUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="mt-1.5 inline-flex items-center gap-1 font-mono text-[11px] text-emerald-700 dark:text-emerald-400 hover:underline"
+                          >
+                            <span>{post.shortUrl}</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenShortlink({
+                              targetUrl: `https://${site.hostname}/post/${encodeURIComponent(post.slug)}`,
+                              title: post.title,
+                              siteId: site.id,
+                              postId: post.id,
+                              existingShortUrl: post.shortUrl,
+                            })
+                          }
+                          aria-label={`Pendekkan URL imy.li untuk artikel ${post.title}`}
+                          className="p-1.5 text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/30 rounded-lg cursor-pointer"
+                        >
+                          <Link2 className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const updated = {
+                              ...site,
+                              posts: site.posts.filter((p) => p.id !== post.id),
+                            };
+                            onChangeSite(updated);
+                            await onSaveSite(updated);
+                          }}
+                          aria-label={`Hapus artikel ${post.title}`}
+                          className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-lg cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
             </div>
           </div>
         </div>
       )}
 
-      {/* STUDIO TAB 3: VZ BUSINESS MARKETPLACE PRODUCTS */}
+      {/* STUDIO TAB 5: VZ BUSINESS MARKETPLACE PRODUCTS */}
       {studioTab === 'products' && (
         <div className="flex-1 overflow-y-auto p-6">
           <div className="max-w-5xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -770,6 +1195,41 @@ export function VisualBuilder({
                   className="px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-xs text-slate-900 dark:text-white"
                 />
               </div>
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                  <span>Foto Produk (opsional)</span>
+                  <button
+                    type="button"
+                    onClick={() => setStudioTab('media')}
+                    className="text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                  >
+                    Unggah WebP/AVIF
+                  </button>
+                </div>
+                {siteMedia.length > 0 ? (
+                  <select
+                    aria-label="Pilih foto produk"
+                    value={prodImageUrl}
+                    onChange={(e) => setProdImageUrl(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
+                  >
+                    <option value="">Tanpa foto produk</option>
+                    {siteMedia.map((m) => (
+                      <option key={m.id} value={m.url}>
+                        {m.filename} ({m.mimeType.replace('image/', '').toUpperCase()})
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    type="text"
+                    value={prodImageUrl}
+                    onChange={(e) => setProdImageUrl(e.target.value)}
+                    placeholder="URL foto https://... atau unggah di tab Media"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-xs text-slate-900 dark:text-white"
+                  />
+                )}
+              </div>
               <textarea
                 rows={3}
                 value={prodSummary}
@@ -799,7 +1259,7 @@ export function VisualBuilder({
                     key={prod.id}
                     className="p-4 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] flex items-start justify-between gap-4"
                   >
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
                         {prod.sku} · {prod.category} · Stok {prod.stock}
                       </div>
@@ -809,25 +1269,58 @@ export function VisualBuilder({
                       <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
                         {prod.summary}
                       </p>
-                      <p className="mt-2 font-mono text-xs font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                        Rp {prod.priceIdr.toLocaleString('id-ID')}
-                      </p>
+                      <div className="mt-2 flex flex-wrap items-center gap-3">
+                        <span className="font-mono text-xs font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                          Rp {prod.priceIdr.toLocaleString('id-ID')}
+                        </span>
+                        {prod.shortUrl && (
+                          <a
+                            href={prod.shortUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 font-mono text-[11px] text-blue-600 dark:text-blue-400 hover:underline"
+                          >
+                            <span>{prod.shortUrl}</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        )}
+                      </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const updated = {
-                          ...site,
-                          products: site.products.filter((p) => p.id !== prod.id),
-                        };
-                        onChangeSite(updated);
-                        await onSaveSite(updated);
-                      }}
-                      aria-label={`Hapus produk ${prod.name}`}
-                      className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-lg cursor-pointer shrink-0"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenShortlink({
+                            targetUrl: `https://${site.hostname}/product/${encodeURIComponent(
+                              prod.sku.toLowerCase()
+                            )}`,
+                            title: prod.name,
+                            siteId: site.id,
+                            productId: prod.id,
+                            existingShortUrl: prod.shortUrl,
+                          })
+                        }
+                        aria-label={`Pendekkan URL imy.li untuk produk ${prod.name}`}
+                        className="p-1.5 text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/30 rounded-lg cursor-pointer"
+                      >
+                        <Link2 className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const updated = {
+                            ...site,
+                            products: site.products.filter((p) => p.id !== prod.id),
+                          };
+                          onChangeSite(updated);
+                          await onSaveSite(updated);
+                        }}
+                        aria-label={`Hapus produk ${prod.name}`}
+                        className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-lg cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
                 ))
               )}
@@ -836,118 +1329,263 @@ export function VisualBuilder({
         </div>
       )}
 
-      {/* STUDIO TAB 4: SUBDOMAIN & SEO */}
+      {/* STUDIO TAB 6: SUBDOMAIN, SEO, BLOG LIMIT & IMY.LI */}
       {studioTab === 'settings' && (
         <div className="flex-1 overflow-y-auto p-6">
-          <div className="max-w-2xl mx-auto p-6 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] space-y-4">
-            <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
-              Pengaturan Subdomain Wildcard &amp; SEO
-            </h3>
+          <div className="max-w-2xl mx-auto space-y-5">
+            <div className="p-6 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] space-y-4">
+              <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                Pengaturan Subdomain Wildcard &amp; SEO
+              </h3>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Nama Situs
-              </label>
-              <input
-                type="text"
-                value={site.name}
-                onChange={(e) => onChangeSite({ ...site, name: e.target.value })}
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-sm text-slate-900 dark:text-white"
-              />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Slug Subdomain
+                  Nama Situs
                 </label>
                 <input
                   type="text"
-                  value={site.slug}
-                  onChange={(e) => {
-                    const nextSlug = sanitizeSlug(e.target.value);
-                    onChangeSite({
-                      ...site,
-                      slug: nextSlug,
-                      hostname: `${nextSlug}.${site.rootDomain}`,
-                    });
-                  }}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-sm text-slate-900 dark:text-white"
+                  value={site.name}
+                  onChange={(e) => onChangeSite({ ...site, name: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-sm text-slate-900 dark:text-white"
                 />
               </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Slug Subdomain
+                  </label>
+                  <input
+                    type="text"
+                    value={site.slug}
+                    onChange={(e) => {
+                      const nextSlug = sanitizeSlug(e.target.value);
+                      onChangeSite({
+                        ...site,
+                        slug: nextSlug,
+                        hostname: `${nextSlug}.${site.rootDomain}`,
+                      });
+                    }}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-sm text-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Domain Wildcard
+                  </label>
+                  <select
+                    value={site.rootDomain}
+                    disabled={domainRules.locked}
+                    onChange={(e) => {
+                      const nextRoot = e.target.value as WildcardRootDomain;
+                      onChangeSite({
+                        ...site,
+                        rootDomain: nextRoot,
+                        hostname: `${site.slug}.${nextRoot}`,
+                      });
+                    }}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-sm text-slate-900 dark:text-white disabled:opacity-70"
+                  >
+                    {domainRules.allowedDomains.map((d) => (
+                      <option key={d} value={d}>
+                        .{d}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                {lang === 'id' ? domainRules.reasonId : domainRules.reasonEn}
+              </p>
+
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Domain Wildcard
+                  SEO Title (&lt;title&gt; &amp; og:title)
                 </label>
-                <select
-                  value={site.rootDomain}
-                  disabled={domainRules.locked}
-                  onChange={(e) => {
-                    const nextRoot = e.target.value as WildcardRootDomain;
-                    onChangeSite({
-                      ...site,
-                      rootDomain: nextRoot,
-                      hostname: `${site.slug}.${nextRoot}`,
-                    });
-                  }}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-sm text-slate-900 dark:text-white disabled:opacity-70"
-                >
-                  {domainRules.allowedDomains.map((d) => (
-                    <option key={d} value={d}>
-                      .{d}
-                    </option>
-                  ))}
-                </select>
+                <input
+                  type="text"
+                  value={site.seoTitle}
+                  onChange={(e) => onChangeSite({ ...site, seoTitle: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  SEO Description
+                </label>
+                <textarea
+                  rows={3}
+                  value={site.seoDescription}
+                  onChange={(e) => onChangeSite({ ...site, seoDescription: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-6 pt-2 text-xs">
+                <label className="inline-flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={site.webhookEnabled}
+                    onChange={(e) =>
+                      onChangeSite({ ...site, webhookEnabled: e.target.checked })
+                    }
+                  />
+                  <span>Aktifkan Webhook Auto-Posting</span>
+                </label>
+                <label className="inline-flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={site.rssEnabled}
+                    onChange={(e) => onChangeSite({ ...site, rssEnabled: e.target.checked })}
+                  />
+                  <span>Aktifkan Umpan RSS 2.0</span>
+                </label>
               </div>
             </div>
 
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-              {lang === 'id' ? domainRules.reasonId : domainRules.reasonEn}
-            </p>
+            {/* Go-Blog Post Limit Policy Card */}
+            {site.service === 'blog' && (
+              <div className="p-6 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] space-y-4">
+                <div>
+                  <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                    Kebijakan Batas Posting Go-Blog
+                  </h3>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                    Teks artikel sangat ringan sehingga total posting bisa Unlimited dengan batas wajar harian anti-spam, atau Anda bisa mengatur batas total kustom.
+                  </p>
+                </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                SEO Title (&lt;title&gt; &amp; og:title)
-              </label>
-              <input
-                type="text"
-                value={site.seoTitle}
-                onChange={(e) => onChangeSite({ ...site, seoTitle: e.target.value })}
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
-              />
-            </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeSite({
+                        ...site,
+                        blogLimitConfig: {
+                          ...blogLimitCfg,
+                          mode: 'unlimited_fair_use',
+                        },
+                      })
+                    }
+                    className={`text-left p-3.5 rounded-lg border text-xs cursor-pointer ${
+                      blogLimitCfg.mode === 'unlimited_fair_use'
+                        ? 'border-blue-600 bg-blue-600/5 dark:bg-blue-500/10'
+                        : 'border-slate-200 dark:border-[#2A303E]'
+                    }`}
+                  >
+                    <div className="font-semibold text-slate-900 dark:text-white">
+                      Unlimited + Fair-Use Harian
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                      Total artikel tanpa batas, dibatasi per hari agar bebas spam.
+                    </div>
+                  </button>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                SEO Description
-              </label>
-              <textarea
-                rows={3}
-                value={site.seoDescription}
-                onChange={(e) => onChangeSite({ ...site, seoDescription: e.target.value })}
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
-              />
-            </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeSite({
+                        ...site,
+                        blogLimitConfig: {
+                          ...blogLimitCfg,
+                          mode: 'fixed_cap',
+                        },
+                      })
+                    }
+                    className={`text-left p-3.5 rounded-lg border text-xs cursor-pointer ${
+                      blogLimitCfg.mode === 'fixed_cap'
+                        ? 'border-blue-600 bg-blue-600/5 dark:bg-blue-500/10'
+                        : 'border-slate-200 dark:border-[#2A303E]'
+                    }`}
+                  >
+                    <div className="font-semibold text-slate-900 dark:text-white">
+                      Batas Total Kustom
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                      Tentukan batas maksimal total artikel per blog secara eksplisit.
+                    </div>
+                  </button>
+                </div>
 
-            <div className="flex flex-wrap items-center gap-6 pt-2 text-xs">
-              <label className="inline-flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={site.webhookEnabled}
-                  onChange={(e) =>
-                    onChangeSite({ ...site, webhookEnabled: e.target.checked })
-                  }
-                />
-                <span>Aktifkan Webhook Auto-Posting</span>
-              </label>
-              <label className="inline-flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={site.rssEnabled}
-                  onChange={(e) => onChangeSite({ ...site, rssEnabled: e.target.checked })}
-                />
-                <span>Aktifkan Umpan RSS 2.0</span>
-              </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      Batas Wajar Harian (artikel/hari)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={blogLimitCfg.dailyFairUseLimit}
+                      onChange={(e) =>
+                        onChangeSite({
+                          ...site,
+                          blogLimitConfig: {
+                            ...blogLimitCfg,
+                            dailyFairUseLimit: Math.max(1, Math.min(100, Number(e.target.value) || 10)),
+                          },
+                        })
+                      }
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-xs text-slate-900 dark:text-white"
+                    />
+                  </div>
+
+                  {blogLimitCfg.mode === 'fixed_cap' && (
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                        Maksimal Total Artikel
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={10000}
+                        value={blogLimitCfg.maxTotalPosts}
+                        onChange={(e) =>
+                          onChangeSite({
+                            ...site,
+                            blogLimitConfig: {
+                              ...blogLimitCfg,
+                              maxTotalPosts: Math.max(1, Math.min(10000, Number(e.target.value) || 50)),
+                            },
+                          })
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-xs text-slate-900 dark:text-white"
+                      />
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* imy.li Shortlink Quick Card */}
+            <div className="p-6 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                  Tautan Pendek imy.li (VZ Links)
+                </h3>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  {site.shortUrl
+                    ? `Aktif: ${site.shortUrl}`
+                    : `Pendekkan https://${site.hostname} menjadi tautan ringkas imy.li/s/... siap bagikan.`}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenShortlink({
+                    targetUrl: `https://${site.hostname}`,
+                    title: site.name,
+                    siteId: site.id,
+                    existingShortUrl: site.shortUrl,
+                  })
+                }
+                className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Link2 className="w-3.5 h-3.5" />
+                <span>{site.shortUrl ? 'Kelola imy.li' : 'Buat Tautan imy.li'}</span>
+              </button>
             </div>
           </div>
         </div>

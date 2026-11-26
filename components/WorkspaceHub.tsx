@@ -6,6 +6,7 @@ import {
   ExternalLink,
   Eye,
   Globe,
+  Link2,
   PenLine,
   Plus,
   Search,
@@ -31,6 +32,7 @@ interface WorkspaceHubProps {
   onOpenCreate: (presetService?: ServiceType) => void;
   onOpenEditor: (site: SiteProject) => void;
   onPreviewSite: (site: SiteProject) => void;
+  onOpenShortlink: (site: SiteProject) => void;
   onDeleteSite: (siteId: string) => void;
 }
 
@@ -45,6 +47,7 @@ export function WorkspaceHub({
   onOpenCreate,
   onOpenEditor,
   onPreviewSite,
+  onOpenShortlink,
   onDeleteSite,
 }: WorkspaceHubProps) {
   const t = UI_COPY[lang].hub;
@@ -326,6 +329,18 @@ export function WorkspaceHub({
                             <span>{site.hostname}</span>
                             <ExternalLink className="w-3 h-3" />
                           </Link>
+                          {site.shortUrl && (
+                            <div className="mt-0.5">
+                              <a
+                                href={site.shortUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="font-mono text-[11px] text-emerald-700 dark:text-emerald-400 hover:underline whitespace-nowrap"
+                              >
+                                {site.shortUrl.replace(/^https?:\/\//, '')}
+                              </a>
+                            </div>
+                          )}
                         </td>
                         <td className="py-3 px-4 whitespace-nowrap">
                           <span
@@ -349,6 +364,15 @@ export function WorkspaceHub({
                               className="px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-700 text-white text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer"
                             >
                               {t.openStudio}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onOpenShortlink(site)}
+                              aria-label={`Pendekkan URL imy.li untuk ${site.name}`}
+                              title={lang === 'id' ? 'Buat tautan pendek imy.li' : 'Create imy.li shortlink'}
+                              className="p-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/30 cursor-pointer"
+                            >
+                              <Link2 className="w-3.5 h-3.5" />
                             </button>
                             <button
                               type="button"

@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { validateSiteSubdomain } from '@/lib/domainRules';
+import {
+  evaluateBlogPostQuota,
+  validateSiteSubdomain,
+} from '@/lib/domainRules';
 import { readWorkspaceStore, writeWorkspaceStore } from '@/lib/serverStore';
 import type { SiteProject, WildcardRootDomain } from '@/lib/types';
 
@@ -63,6 +66,38 @@ export async function PATCH(
       nextHostname = validation.hostname;
     }
 
+    const nextBlogLimitConfig = patch.blogLimitConfig
+      ? {
+          mode:
+            patch.blogLimitConfig.mode === 'fixed_cap'
+              ? ('fixed_cap' as const)
+              : ('unlimited_fair_use' as const),
+          dailyFairUseLimit: Math.max(
+            1,
+            Math.min(100, Math.floor(Number(patch.blogLimitConfig.dailyFairUseLimit) || 10))
+          ),
+          maxTotalPosts: Math.max(
+            1,
+            Math.min(10_000, Math.floor(Number(patch.blogLimitConfig.maxTotalPosts) || 50))
+          ),
+        }
+      : current.blogLimitConfig;
+
+    const nextPosts = Array.isArray(patch.posts) ? patch.posts : current.posts;
+
+    // Enforce Go-Blog post limits (Unlimited + Fair-Use daily rate limit OR custom fixed cap)
+    const quotaCheck = evaluateBlogPostQuota({
+      site: { ...current, blogLimitConfig: nextBlogLimitConfig },
+      nextPosts,
+      nowIso,
+    });
+    if (!quotaCheck.allowed) {
+      return NextResponse.json(
+        { error: quotaCheck.errorMessage ?? 'Batas posting Go-Blog tercapai.' },
+        { status: 429 }
+      );
+    }
+
     const nextStatus =
       patch.status === 'published' || patch.status === 'draft'
         ? patch.status
@@ -84,9 +119,14 @@ export async function PATCH(
         typeof patch.seoDescription === 'string'
           ? patch.seoDescription.slice(0, 260)
           : current.seoDescription,
+      shortUrl:
+        typeof patch.shortUrl === 'string' ? patch.shortUrl.slice(0, 160) : current.shortUrl,
+      templateId:
+        typeof patch.templateId === 'string' ? patch.templateId.slice(0, 64) : current.templateId,
+      blogLimitConfig: nextBlogLimitConfig,
       theme: patch.theme ? { ...current.theme, ...patch.theme } : current.theme,
       blocks: Array.isArray(patch.blocks) ? patch.blocks : current.blocks,
-      posts: Array.isArray(patch.posts) ? patch.posts : current.posts,
+      posts: nextPosts,
       products: Array.isArray(patch.products) ? patch.products : current.products,
       webhookEnabled:
         typeof patch.webhookEnabled === 'boolean'

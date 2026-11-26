@@ -4,13 +4,29 @@ import {
   buildTenantJsonLd,
   buildTenantRssXml,
   buildTenantSitemapXml,
+  evaluateBlogPostQuota,
   getAllowedDomainsForService,
   PORTAL_HOSTS,
   resolveIncomingHost,
+  resolvePortalNavigationAction,
   sanitizeHref,
+  sanitizeMediaImageUrl,
+  validateShortlinkTargetUrl,
   validateSiteSubdomain,
 } from './domainRules';
 import { computeNextRunIso, runDueAutoPostJobs } from './autopostEngine';
+import {
+  computeScaledDimensions,
+  getCompressionPresetSpec,
+  isAcceptedImageFileMime,
+} from './imageCompressor';
+import { detectSafeImageMagicMime } from './serverStore';
+import {
+  applyTemplateToSite,
+  duplicateBlockAt,
+  reorderBlocks,
+  SITE_TEMPLATES,
+} from './templates';
 import type { SiteProject, WorkspaceStoreData } from './types';
 
 test('subdomain rules enforce strict 3-way exclusivity: blog -> .kaca.blog only, marketplace -> .jajanan.online only, personal builder -> .orgz.top & .kopi.pw only', () => {
@@ -298,3 +314,186 @@ test('runDueAutoPostJobs publishes due blog articles and marketplace products an
   const jsonLd = buildTenantJsonLd(updatedBiz);
   assert.equal(jsonLd['@type'], 'Store');
 });
+
+test('resolvePortalNavigationAction redirects across live vz.gay dedicated subdomains and switches locally on preview/localhost', () => {
+  const prodRedirect = resolvePortalNavigationAction('builder.vz.gay', 'business.vz.gay');
+  assert.deepEqual(prodRedirect, {
+    mode: 'redirect',
+    href: 'https://business.vz.gay',
+    host: 'business.vz.gay',
+  });
+
+  const prodBlog = resolvePortalNavigationAction('business.vz.gay', 'go-blog.vz.gay');
+  assert.deepEqual(prodBlog, {
+    mode: 'redirect',
+    href: 'https://go-blog.vz.gay',
+    host: 'go-blog.vz.gay',
+  });
+
+  const sameHost = resolvePortalNavigationAction('builder.vz.gay', 'builder.vz.gay');
+  assert.equal(sameHost.mode, 'local_switch');
+
+  const localPreview = resolvePortalNavigationAction('localhost', 'go-blog.vz.gay');
+  assert.equal(localPreview.mode, 'local_switch');
+});
+
+test('templates gallery and block reorder/duplicate helpers work deterministically', () => {
+  assert.ok(SITE_TEMPLATES.some((t) => t.service === 'builder'));
+  assert.ok(SITE_TEMPLATES.some((t) => t.service === 'business'));
+  assert.ok(SITE_TEMPLATES.some((t) => t.service === 'blog'));
+
+  const baseSite: SiteProject = {
+    id: 'site_tpl_1',
+    name: 'Kopi Pagi',
+    service: 'business',
+    accountMode: 'business',
+    slug: 'kopipagi',
+    rootDomain: 'jajanan.online',
+    hostname: 'kopipagi.jajanan.online',
+    status: 'published',
+    ownerEmail: 'owner@vz.gay',
+    seoTitle: 'Kopi Pagi',
+    seoDescription: 'Toko kopi',
+    theme: { accentHex: '#2563EB', surfaceMode: 'light', fontStyle: 'modern', borderRadius: 'medium' },
+    blocks: [],
+    posts: [],
+    products: [],
+    webhookEnabled: false,
+    webhookTokenPreview: 'vzb_***123',
+    rssEnabled: false,
+    monthlyViews: 0,
+    createdAt: '2026-11-26T00:00:00.000Z',
+    updatedAt: '2026-11-26T00:00:00.000Z',
+    publishedAt: null,
+  };
+
+  const applied = applyTemplateToSite(baseSite, 'biz-kuliner-store');
+  assert.equal(applied.templateId, 'biz-kuliner-store');
+  assert.ok(applied.blocks.length >= 3);
+  assert.equal(applied.hostname, 'kopipagi.jajanan.online');
+
+  const firstId = applied.blocks[0].id;
+  const secondId = applied.blocks[1].id;
+  const reordered = reorderBlocks(applied.blocks, 0, 1);
+  assert.equal(reordered[0].id, secondId);
+  assert.equal(reordered[1].id, firstId);
+
+  const duped = duplicateBlockAt(reordered, 0);
+  assert.equal(duped.blocks.length, reordered.length + 1);
+  assert.ok(duped.duplicatedId);
+  assert.equal(duped.blocks[1].id, duped.duplicatedId);
+});
+
+test('evaluateBlogPostQuota enforces Unlimited + Fair-Use daily limit and optional fixed cap mode', () => {
+  const makePost = (i: number, dateStr: string) => ({
+    id: `p_${i}`,
+    slug: `post-${i}`,
+    title: `Artikel ${i}`,
+    excerpt: 'Ringkasan',
+    content: 'Isi artikel singkat.',
+    authorName: 'penulis',
+    tags: ['blog'],
+    status: 'published' as const,
+    publishedAt: `${dateStr}T08:00:00.000Z`,
+    scheduledAt: null,
+    source: 'manual' as const,
+    updatedAt: `${dateStr}T08:00:00.000Z`,
+  });
+
+  const blogSite: SiteProject = {
+    id: 'blog_quota_1',
+    name: 'Catatan Harian',
+    service: 'blog',
+    accountMode: 'personal',
+    slug: 'harian',
+    rootDomain: 'kaca.blog',
+    hostname: 'harian.kaca.blog',
+    status: 'published',
+    ownerEmail: 'penulis@vz.gay',
+    seoTitle: 'Catatan',
+    seoDescription: 'Blog',
+    blogLimitConfig: { mode: 'unlimited_fair_use', dailyFairUseLimit: 2, maxTotalPosts: 50 },
+    theme: { accentHex: '#2563EB', surfaceMode: 'light', fontStyle: 'editorial', borderRadius: 'medium' },
+    blocks: [],
+    posts: [
+      makePost(1, '2026-11-25'),
+      makePost(2, '2026-11-26'),
+      makePost(3, '2026-11-26'),
+    ],
+    products: [],
+    webhookEnabled: true,
+    webhookTokenPreview: 'vzb_***1',
+    rssEnabled: true,
+    monthlyViews: 0,
+    createdAt: '2026-11-20T00:00:00.000Z',
+    updatedAt: '2026-11-26T00:00:00.000Z',
+    publishedAt: null,
+  };
+
+  // Adding a 3rd post on the same day exceeds dailyFairUseLimit=2
+  const blockedDaily = evaluateBlogPostQuota({
+    site: blogSite,
+    nextPosts: [makePost(4, '2026-11-26'), ...blogSite.posts],
+    nowIso: '2026-11-26T12:00:00.000Z',
+  });
+  assert.equal(blockedDaily.allowed, false);
+
+  // Next day is allowed (total posts remain unlimited)
+  const allowedNextDay = evaluateBlogPostQuota({
+    site: blogSite,
+    nextPosts: [makePost(4, '2026-11-27'), ...blogSite.posts],
+    nowIso: '2026-11-27T09:00:00.000Z',
+  });
+  assert.equal(allowedNextDay.allowed, true);
+  assert.equal(allowedNextDay.maxTotalPosts, null);
+
+  // Fixed cap mode blocks when exceeding maxTotalPosts
+  const fixedSite: SiteProject = {
+    ...blogSite,
+    blogLimitConfig: { mode: 'fixed_cap', dailyFairUseLimit: 10, maxTotalPosts: 3 },
+  };
+  const blockedCap = evaluateBlogPostQuota({
+    site: fixedSite,
+    nextPosts: [makePost(5, '2026-11-27'), ...fixedSite.posts],
+    nowIso: '2026-11-27T09:00:00.000Z',
+  });
+  assert.equal(blockedCap.allowed, false);
+});
+
+test('validateShortlinkTargetUrl allows ecosystem HTTPS URLs and blocks external/non-HTTPS/private hosts', () => {
+  assert.equal(validateShortlinkTargetUrl('https://catatan.kaca.blog/post/halo').valid, true);
+  assert.equal(validateShortlinkTargetUrl('https://kopisenja.jajanan.online').valid, true);
+  assert.equal(validateShortlinkTargetUrl('https://portofolio.kopi.pw').valid, true);
+  assert.equal(validateShortlinkTargetUrl('https://studio.orgz.top').valid, true);
+  assert.equal(validateShortlinkTargetUrl('http://catatan.kaca.blog').valid, false);
+  assert.equal(validateShortlinkTargetUrl('https://evil.example.com/phish').valid, false);
+  assert.equal(validateShortlinkTargetUrl('https://127.0.0.1/admin').valid, false);
+});
+
+test('image compressor specs, MIME checks, magic-byte verification, and media URL sanitizer reject unsafe formats', () => {
+  assert.equal(getCompressionPresetSpec('high').targetMime, 'image/webp');
+  assert.equal(getCompressionPresetSpec('standard').targetMime, 'image/webp');
+  assert.equal(getCompressionPresetSpec('saver').targetMime, 'image/avif');
+  assert.deepEqual(computeScaledDimensions(4000, 2000, 1080), { width: 1080, height: 540 });
+
+  assert.equal(isAcceptedImageFileMime('image/png'), true);
+  assert.equal(isAcceptedImageFileMime('image/jpeg'), true);
+  assert.equal(isAcceptedImageFileMime('application/pdf'), false);
+
+  // Valid PNG magic header
+  const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+  assert.equal(detectSafeImageMagicMime(pngBytes), 'image/png');
+
+  // Valid WebP magic header ("RIFF....WEBP")
+  const webpBytes = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]);
+  assert.equal(detectSafeImageMagicMime(webpBytes), 'image/webp');
+
+  // Spoofed SVG/HTML payload must return null
+  const svgBytes = new TextEncoder().encode('<svg onload=alert(1)></svg>');
+  assert.equal(detectSafeImageMagicMime(svgBytes), null);
+
+  assert.equal(sanitizeMediaImageUrl('/api/media/med_123'), '/api/media/med_123');
+  assert.equal(sanitizeMediaImageUrl('data:image/svg+xml;base64,PHN2Zz4='), null);
+  assert.equal(sanitizeMediaImageUrl('javascript:alert(1)'), null);
+});
+

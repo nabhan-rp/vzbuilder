@@ -264,6 +264,220 @@ export function resolveIncomingHost(rawHost: string): ResolvedHostRoute {
   };
 }
 
+export type PortalNavigationAction =
+  | { mode: 'redirect'; href: string; host: PortalHost }
+  | { mode: 'local_switch'; host: PortalHost };
+
+/**
+ * Mirrors nabhan-rp/vzmail's dedicated-subdomain navigation pattern:
+ * - On live production vz.gay / tenant hosts, switching portal in the dropdown
+ *   navigates directly to the target dedicated subdomain (e.g. https://business.vz.gay)
+ *   so each service runs on its own origin & session.
+ * - On localhost / preview hosts, switches the active workspace view in-place.
+ */
+export function resolvePortalNavigationAction(
+  currentHostname: string,
+  targetHost: PortalHost
+): PortalNavigationAction {
+  const normalizedCurrent = currentHostname.toLowerCase().trim().split(':')[0];
+  const isProductionEcosystemHost =
+    PORTAL_HOSTS.includes(normalizedCurrent as PortalHost) ||
+    normalizedCurrent === 'vz.gay' ||
+    normalizedCurrent.endsWith('.vz.gay') ||
+    WILDCARD_DOMAINS.some(
+      (domain) => normalizedCurrent === domain || normalizedCurrent.endsWith(`.${domain}`)
+    );
+
+  if (isProductionEcosystemHost && normalizedCurrent !== targetHost) {
+    return {
+      mode: 'redirect',
+      href: `https://${targetHost}`,
+      host: targetHost,
+    };
+  }
+
+  return {
+    mode: 'local_switch',
+    host: targetHost,
+  };
+}
+
+export const DEFAULT_BLOG_DAILY_FAIR_USE_LIMIT = 10;
+export const DEFAULT_BLOG_FIXED_CAP_FALLBACK = 50;
+export const MAX_BLOG_POST_BODY_CHARS = 50_000;
+
+export function getEffectiveBlogLimitConfig(site: SiteProject): {
+  mode: 'unlimited_fair_use' | 'fixed_cap';
+  dailyFairUseLimit: number;
+  maxTotalPosts: number;
+} {
+  const cfg = site.blogLimitConfig;
+  const mode = cfg?.mode === 'fixed_cap' ? 'fixed_cap' : 'unlimited_fair_use';
+  const dailyFairUseLimit = Math.max(
+    1,
+    Math.min(100, Math.floor(cfg?.dailyFairUseLimit ?? DEFAULT_BLOG_DAILY_FAIR_USE_LIMIT))
+  );
+  const maxTotalPosts = Math.max(
+    1,
+    Math.min(10_000, Math.floor(cfg?.maxTotalPosts ?? DEFAULT_BLOG_FIXED_CAP_FALLBACK))
+  );
+  return { mode, dailyFairUseLimit, maxTotalPosts };
+}
+
+export interface BlogPostQuotaCheck {
+  allowed: boolean;
+  mode: 'unlimited_fair_use' | 'fixed_cap';
+  totalPosts: number;
+  maxTotalPosts: number | null;
+  postsPublishedToday: number;
+  dailyFairUseLimit: number;
+  errorMessage?: string;
+}
+
+/**
+ * Evaluates Go-Blog post limits:
+ * - Default mode (`unlimited_fair_use`): Unlimited total articles, guarded by a fair-use
+ *   daily publishing rate limit (default 10 posts/day) and max 50,000 chars per article.
+ * - Optional `fixed_cap` mode: Enforces an explicit total article ceiling configured per blog.
+ */
+export function evaluateBlogPostQuota(params: {
+  site: SiteProject;
+  nextPosts: SiteProject['posts'];
+  nowIso?: string;
+}): BlogPostQuotaCheck {
+  const { site, nextPosts } = params;
+  const todayPrefix = (params.nowIso ?? new Date().toISOString()).slice(0, 10);
+  const cfg = getEffectiveBlogLimitConfig(site);
+
+  const existingIds = new Set(site.posts.map((p) => p.id));
+  const newlyAdded = nextPosts.filter((p) => !existingIds.has(p.id));
+
+  const postsToday = nextPosts.filter((p) =>
+    (p.publishedAt ?? p.updatedAt).slice(0, 10) === todayPrefix
+  ).length;
+
+  for (const post of newlyAdded) {
+    if (post.content.length > MAX_BLOG_POST_BODY_CHARS) {
+      return {
+        allowed: false,
+        mode: cfg.mode,
+        totalPosts: nextPosts.length,
+        maxTotalPosts: cfg.mode === 'fixed_cap' ? cfg.maxTotalPosts : null,
+        postsPublishedToday: postsToday,
+        dailyFairUseLimit: cfg.dailyFairUseLimit,
+        errorMessage: `Panjang isi artikel melebihi batas wajar ${MAX_BLOG_POST_BODY_CHARS.toLocaleString('id-ID')} karakter.`,
+      };
+    }
+  }
+
+  if (site.service !== 'blog' || newlyAdded.length === 0) {
+    return {
+      allowed: true,
+      mode: cfg.mode,
+      totalPosts: nextPosts.length,
+      maxTotalPosts: cfg.mode === 'fixed_cap' ? cfg.maxTotalPosts : null,
+      postsPublishedToday: postsToday,
+      dailyFairUseLimit: cfg.dailyFairUseLimit,
+    };
+  }
+
+  if (cfg.mode === 'fixed_cap' && nextPosts.length > cfg.maxTotalPosts) {
+    return {
+      allowed: false,
+      mode: cfg.mode,
+      totalPosts: nextPosts.length,
+      maxTotalPosts: cfg.maxTotalPosts,
+      postsPublishedToday: postsToday,
+      dailyFairUseLimit: cfg.dailyFairUseLimit,
+      errorMessage: `Batas maksimal ${cfg.maxTotalPosts} artikel untuk blog ini telah tercapai. Hapus artikel lama atau ubah ke mode Unlimited (Fair-Use) di Pengaturan.`,
+    };
+  }
+
+  if (postsToday > cfg.dailyFairUseLimit) {
+    return {
+      allowed: false,
+      mode: cfg.mode,
+      totalPosts: nextPosts.length,
+      maxTotalPosts: cfg.mode === 'fixed_cap' ? cfg.maxTotalPosts : null,
+      postsPublishedToday: postsToday,
+      dailyFairUseLimit: cfg.dailyFairUseLimit,
+      errorMessage: `Batas wajar harian Go-Blog (${cfg.dailyFairUseLimit} artikel/hari) telah tercapai untuk mencegah spam. Total artikel tetap unlimited — silakan lanjutkan besok atau jadwalkan lewat Auto-Post.`,
+    };
+  }
+
+  return {
+    allowed: true,
+    mode: cfg.mode,
+    totalPosts: nextPosts.length,
+    maxTotalPosts: cfg.mode === 'fixed_cap' ? cfg.maxTotalPosts : null,
+    postsPublishedToday: postsToday,
+    dailyFairUseLimit: cfg.dailyFairUseLimit,
+  };
+}
+
+/**
+ * Validates URLs before forwarding to links.vz.gay (imy.li) shortlink API.
+ * Strictly permits only HTTPS URLs within the vz.gay multi-tenant ecosystem.
+ */
+export function validateShortlinkTargetUrl(rawUrl: string): {
+  valid: boolean;
+  normalizedUrl?: string;
+  error?: string;
+} {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 1024) {
+    return { valid: false, error: 'URL tujuan tidak boleh kosong.' };
+  }
+  const withProtocol = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(withProtocol);
+    if (parsed.protocol !== 'https:') {
+      return { valid: false, error: 'Hanya alamat https:// yang diperbolehkan untuk tautan pendek imy.li.' };
+    }
+    const host = parsed.hostname.toLowerCase();
+    const isAllowedEcosystem =
+      host === 'vz.gay' ||
+      host.endsWith('.vz.gay') ||
+      WILDCARD_DOMAINS.some((domain) => host === domain || host.endsWith(`.${domain}`));
+
+    if (!isAllowedEcosystem) {
+      return {
+        valid: false,
+        error: 'Pemendek tautan imy.li di VZ Builder hanya menerima domain situs ekosistem vz.gay (*.kaca.blog, *.jajanan.online, *.orgz.top, *.kopi.pw, *.vz.gay).',
+      };
+    }
+
+    return { valid: true, normalizedUrl: parsed.toString() };
+  } catch {
+    return { valid: false, error: 'Format URL tujuan tidak valid.' };
+  }
+}
+
+/**
+ * Allows only safe raster image URLs (internal media proxy, local assets, https URLs,
+ * or safe non-SVG raster data URIs). Explicitly blocks javascript: and image/svg+xml.
+ */
+export function sanitizeMediaImageUrl(rawUrl: string | undefined): string | null {
+  if (!rawUrl) return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('/api/media/') || trimmed.startsWith('/assets/')) {
+    return trimmed;
+  }
+  if (/^data:image\/(webp|avif|jpeg|jpg|png|gif);base64,[a-zA-Z0-9+/=]+$/.test(trimmed)) {
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 /**
  * Strict URL sanitizer blocking javascript:, data:, vbscript: schemes.
  */
