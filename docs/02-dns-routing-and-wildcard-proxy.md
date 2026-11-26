@@ -68,11 +68,12 @@ Aturan ini ditegakkan di sisi UI dan server (`lib/domainRules.ts`):
 
 ### Langkah B — Perbarui Kode `vz-wildcard-proxy` (Drop-In Replacement)
 
+> **File Siap Salin Penuh (Tanpa Markdown)**: Anda dapat langsung membuka **`/docs/vz-wildcard-proxy.worker.js`** di repositori privat, klik **Copy raw file**, lalu tempel seluruh isinya ke menu **Edit code** milik Worker `vz-wildcard-proxy`.
+
 Kode di bawah ini **mempertahankan 100%** seluruh `REDIRECT_MAP` dan `TARGET_GROUPS` eksisting Anda (`vzfiles`, `searchgay`, `lovelogicai`, `jajananonline`, `omnipostai`, `vzapp`, `wiyataxlms`), lalu menambahkan penerusan otomatis via `env.VZ_BUILDER` untuk subdomain `*.kaca.blog` dan `*.kopi.pw` (serta `*.orgz.top` jika kelak dipindahkan ke proxy):
 
 ```js
-// Worker: vz-wildcard-proxy
-// Daftar domain lama/alias yang ingin langsung di-redirect ke domain baru
+// Worker: vz-wildcard-proxy (sama persis dengan /docs/vz-wildcard-proxy.worker.js)
 const REDIRECT_MAP = {
   "wiyataxlms.code.vz.gay": "wiyataxlms.orgz.top",
   "wiyataxlms.vz.gay": "wiyataxlms.orgz.top",
@@ -86,43 +87,21 @@ const REDIRECT_MAP = {
   "link.vz.gay": "links.vz.gay",
 };
 
-// Daftarkan project Cloudflare Pages tujuan beserta daftar subdomain-nya
 const TARGET_GROUPS = {
-  "vzfiles.pages.dev": [
-    "file.vz.gay",
-    "files.vz.gay",
-  ],
-  "searchgay.pages.dev": [
-    "search.vz.gay",
-  ],
-  "lovelogicai.pages.dev": [
-    "lovelogicai.kopi.pw",
-  ],
-  "jajananonline.pages.dev": [
-    "demo.jajanan.online",
-  ],
-  "omnipostai.pages.dev": [
-    "omnipostai.code.vz.gay",
-  ],
-  "vzapp.pages.dev": [
-    "app.vz.gay",
-    "play.vz.gay",
-  ],
+  "vzfiles.pages.dev": ["file.vz.gay", "files.vz.gay"],
+  "searchgay.pages.dev": ["search.vz.gay"],
+  "lovelogicai.pages.dev": ["lovelogicai.kopi.pw"],
+  "jajananonline.pages.dev": ["demo.jajanan.online"],
+  "omnipostai.pages.dev": ["omnipostai.code.vz.gay"],
+  "vzapp.pages.dev": ["app.vz.gay", "play.vz.gay"],
 };
 
 const HOST_MAP = Object.entries(TARGET_GROUPS).reduce((acc, [target, hosts]) => {
-  for (const host of hosts) {
-    acc[host] = target;
-  }
+  for (const host of hosts) acc[host] = target;
   return acc;
 }, {});
 
-// Zona wildcard yang diteruskan ke Worker `vzbuilder` melalui Service Binding `VZ_BUILDER`
-const VZ_BUILDER_WILDCARD_SUFFIXES = [
-  ".kaca.blog",
-  ".kopi.pw",
-  ".orgz.top",
-];
+const VZ_BUILDER_WILDCARD_SUFFIXES = [".kaca.blog", ".kopi.pw", ".orgz.top"];
 
 function isBuilderWildcardHost(hostname) {
   return VZ_BUILDER_WILDCARD_SUFFIXES.some(
@@ -135,18 +114,15 @@ export default {
     const url = new URL(request.url);
     const originalHost = url.hostname.toLowerCase();
 
-    // 1. Tangani redirect ke domain tujuan (301/302)
     const redirectTargetHost = REDIRECT_MAP[originalHost];
     if (redirectTargetHost) {
       url.hostname = redirectTargetHost;
       return Response.redirect(url.toString(), 302);
     }
 
-    // 2. Tangani reverse proxy untuk *.pages.dev (prioritas lebih tinggi dari wildcard builder)
     const targetHost = HOST_MAP[originalHost];
     if (targetHost) {
       url.hostname = targetHost;
-
       const headers = new Headers(request.headers);
       headers.set("X-Forwarded-Host", originalHost);
       headers.set("X-Original-Host", originalHost);
@@ -172,19 +148,14 @@ export default {
       });
     }
 
-    // 3. Teruskan wildcard tenant (*.kaca.blog, *.kopi.pw, *.orgz.top) ke Worker `vzbuilder`
-    // via Service Binding `VZ_BUILDER` (0 ms network hop, privat dalam akun Cloudflare yang sama)
-    if (env?.VZ_BUILDER && isBuilderWildcardHost(originalHost)) {
+    if (env && env.VZ_BUILDER && isBuilderWildcardHost(originalHost)) {
       const headers = new Headers(request.headers);
       headers.set("X-Forwarded-Host", originalHost);
       headers.set("X-Original-Host", originalHost);
       headers.set("X-Proxy-Origin", "vz-wildcard-proxy");
-
-      const forwardedRequest = new Request(request, { headers });
-      return env.VZ_BUILDER.fetch(forwardedRequest);
+      return env.VZ_BUILDER.fetch(new Request(request, { headers }));
     }
 
-    // 4. Fallback default untuk host lainnya
     return fetch(request);
   },
 };
@@ -201,7 +172,7 @@ Saat ini `*.orgz.top/*` dimiliki oleh Worker **`wiyataxlms`**. Pilih salah satu 
 ### Jalur A (Paling Sederhana — jika `wiyataxlms` hanya memakai 1 host `wiyataxlms.orgz.top`)
 1. Di Worker **`wiyataxlms`** → *Domains & Routes*, ubah rute `*.orgz.top/*` menjadi rute spesifik **`wiyataxlms.orgz.top/*`** (atau Custom Domain `wiyataxlms.orgz.top`).
 2. Di Worker **`vz-wildcard-proxy`** → *Domains & Routes*, tambahkan rute **`*.orgz.top/*`** (zone `orgz.top`).
-3. Karena kode `vz-wildcard-proxy` di Bagian 4 sudah menyertakan `.orgz.top`, semua subdomain `*.orgz.top` selain `wiyataxlms.orgz.top` otomatis masuk ke `vzbuilder`.
+3. Karena kode `vz-wildcard-proxy` sudah menyertakan `.orgz.top`, semua subdomain `*.orgz.top` selain `wiyataxlms.orgz.top` otomatis masuk ke `vzbuilder`.
 
 ### Jalur B (Jika `wiyataxlms` bersifat Multi-Tenant di banyak subdomain `*.orgz.top`)
 1. Biarkan rute **`*.orgz.top/*`** tetap berada di Worker **`wiyataxlms`**.
@@ -213,7 +184,7 @@ Saat ini `*.orgz.top/*` dimiliki oleh Worker **`wiyataxlms`**. Pilih salah satu 
      const headers = new Headers(request.headers);
      headers.set("X-Forwarded-Host", originalHost);
      headers.set("X-Original-Host", originalHost);
-     headers.set("X-Proxy-Origin", "vz-wildcard-proxy");
+     headers.set("X-Proxy-Origin", "wiyataxlms");
      return env.VZ_BUILDER.fetch(new Request(request, { headers }));
    }
    ```
@@ -226,3 +197,22 @@ Pada setiap zona domain klien (`kaca.blog`, `jajanan.online`, `orgz.top`, `kopi.
 1. Pastikan **SSL/TLS → Overview** berada pada mode **Full (Strict)**.
 2. Pastikan **Universal SSL** aktif untuk apex dan wildcard tingkat pertama (`*.domain`).
 3. Pastikan record DNS wildcard Proxied (awan oranye aktif) tersedia: `AAAA * → 100::` (atau `CNAME *` yang sudah aktif di zona tersebut).
+
+---
+
+## 7. Daftar Uji Verifikasi Pasca-Deploy
+
+Setelah `vzbuilder` selesai *deploy* dan `vz-wildcard-proxy` diperbarui dengan Service Binding `VZ_BUILDER`, uji seluruh URL berikut:
+
+| URL Uji | Jalur Routing | Hasil yang Diharapkan |
+| :--- | :--- | :--- |
+| `https://builder.vz.gay` | Langsung `vzbuilder` | Dasbor Hub 3-in-1 VZ Builder |
+| `https://business.vz.gay` | Langsung `vzbuilder` | Dasbor VZ Business (Marketplace) |
+| `https://go-blog.vz.gay` | Langsung `vzbuilder` | Dasbor Go-Blog (`*.kaca.blog`) |
+| `https://goblog.vz.gay` | `vz-wildcard-proxy` (Redirect) | Redirect ke `https://go-blog.vz.gay` |
+| `https://kopisenja.jajanan.online` | Langsung `vzbuilder` | Etalase publik Kopi Senja Roastery |
+| `https://demo.jajanan.online` | Guard `vzbuilder` → Pages | Tetap tampil `jajananonline.pages.dev` |
+| `https://catatan.kaca.blog` | `vz-wildcard-proxy` → `VZ_BUILDER` | Halaman publik blog + `/rss.xml` & `/sitemap.xml` |
+| `https://kopikode.kopi.pw` | `vz-wildcard-proxy` → `VZ_BUILDER` | Halaman publik Kopi Kode Portfolio |
+| `https://lovelogicai.kopi.pw` | `vz-wildcard-proxy` → Pages | Tetap tampil `lovelogicai.pages.dev` |
+| `https://belumada.kaca.blog` | `vz-wildcard-proxy` → `VZ_BUILDER` | Halaman "Subdomain Belum Terdaftar" + tombol ke `https://builder.vz.gay` |

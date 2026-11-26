@@ -2,7 +2,7 @@ import { defineConfig, globalIgnores } from "eslint/config";
 import next from "eslint-config-next";
 
 export default defineConfig([
-  globalIgnores([".next/**", ".open-next/**", "out/**", "build/**"]),
+  globalIgnores([".next/**", ".open-next/**", "out/**", "build/**", "docs/**"]),
   {
     extends: [...next],
   },

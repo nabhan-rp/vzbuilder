@@ -62,12 +62,14 @@ interface ExecutionContextLike {
 
 const DEMO_JAJANAN_HOST = 'demo.jajanan.online';
 const DEMO_JAJANAN_PAGES_ORIGIN = 'jajananonline.pages.dev';
+const TRUSTED_PROXY_ORIGINS = new Set(['vz-wildcard-proxy', 'wiyataxlms']);
 
 /**
  * Safely determines the effective hostname for routing.
- * Honors `X-Original-Host` / `X-Forwarded-Host` when forwarded from `vz-wildcard-proxy`
- * via Service Binding, while validating that the forwarded host belongs to a recognized
- * ecosystem domain to prevent host-header spoofing.
+ * Honors `X-Original-Host` / `X-Forwarded-Host` when forwarded from trusted
+ * ecosystem Workers (`vz-wildcard-proxy` or `wiyataxlms`) via Service Binding,
+ * while validating that the forwarded host belongs to a recognized ecosystem
+ * domain to prevent host-header spoofing.
  */
 function resolveEffectiveHostname(request: Request, url: URL): string {
   const directHost = url.hostname.toLowerCase();
@@ -75,7 +77,7 @@ function resolveEffectiveHostname(request: Request, url: URL): string {
   const forwardedRaw =
     request.headers.get('X-Original-Host') ?? request.headers.get('X-Forwarded-Host');
 
-  if (proxyOrigin === 'vz-wildcard-proxy' && forwardedRaw) {
+  if (proxyOrigin && TRUSTED_PROXY_ORIGINS.has(proxyOrigin) && forwardedRaw) {
     const candidate = forwardedRaw.split(',')[0].trim().toLowerCase().split(':')[0];
     if (candidate && /^[a-z0-9.-]+$/.test(candidate)) {
       const check = resolveIncomingHost(candidate);
@@ -271,6 +273,7 @@ const worker = {
         url.pathname.startsWith('/_next/') ||
         url.pathname.startsWith('/api/') ||
         url.pathname.startsWith('/preview/') ||
+        url.pathname.startsWith('/assets/') ||
         url.pathname === '/favicon.ico'
       ) {
         return openNextWorker.fetch(request, env, ctx);

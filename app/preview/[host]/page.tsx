@@ -1,5 +1,4 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
 import { TenantSiteRenderer } from '@/components/TenantSiteRenderer';
 import { buildTenantJsonLd } from '@/lib/domainRules';
 import { readWorkspaceStore } from '@/lib/serverStore';
@@ -57,12 +56,12 @@ export default async function TenantPreviewPage(props: {
           <p className="text-xs text-slate-600 dark:text-slate-400">
             Subdomain ini tersedia untuk diklaim melalui VZ Builder (builder.vz.gay).
           </p>
-          <Link
-            href="/"
-            className="inline-flex items-center justify-center px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold"
+          <a
+            href="https://builder.vz.gay"
+            className="inline-flex items-center justify-center px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors"
           >
             Kembali ke VZ Builder
-          </Link>
+          </a>
         </div>
       </main>
     );

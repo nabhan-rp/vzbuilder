@@ -9,8 +9,9 @@
 
 1. **[01 — Deployment Cloudflare Workers (Staging & Produksi)](./01-cloudflare-workers-deployment.md)**
    Panduan penuh deployment Worker `vzbuilder` (D1 SQLite, Workers KV, R2 Object Storage, Cron Triggers `*/5 * * * *`, Secrets, serta pemisahan Cloudflare Login Profile vs Cloudflare Account).
-2. **[02 — Matriks Wildcard DNS & Worker `vz-wildcard-proxy`](./02-dns-routing-and-wildcard-proxy.md)**
-   Aturan eksklusivitas 3-arah subdomain wildcard (`*.kaca.blog`, `*.jajanan.online`, `*.orgz.top`, `*.kopi.pw`), proteksi slug cadangan (`demo.jajanan.online`), konfigurasi SSL Full (Strict), dan kode redirect 301 untuk Worker terpisah `vz-wildcard-proxy`.
+2. **[02 — Matriks Wildcard DNS, Service Binding `vz-wildcard-proxy` & `wiyataxlms`](./02-dns-routing-and-wildcard-proxy.md)**
+   Aturan eksklusivitas 3-arah subdomain wildcard, proteksi `demo.jajanan.online` / `lovelogicai.kopi.pw` / `wiyataxlms.orgz.top`, panduan Service Binding `VZ_BUILDER`, dan daftar uji verifikasi pasca-deploy.
+   - Skrip siap salin penuh untuk dashboard `vz-wildcard-proxy`: **[`vz-wildcard-proxy.worker.js`](./vz-wildcard-proxy.worker.js)**
 3. **[03 — Integrasi Lintas Layanan & Cross-Worker (`vz.gay`)](./03-cross-service-ecosystem-integration.md)**
    Step-by-step menghubungkan antar-Worker dalam satu Cloudflare Account menggunakan **Cloudflare Service Bindings**, konfigurasi **Auth0 SSO** (`accounts.vz.gay` / tenant `galbay`), serta peta layanan aktif (`vz.gay`, `app.vz.gay` / `play.vz.gay`, `desk.vz.gay`, `mail.vz.gay`, `files.vz.gay`, `links.vz.gay`, `builder.vz.gay`).
 4. **[04 — Panduan Menambah Layanan Masa Depan (`games.vz.gay` & `myaccount.vz.gay`)](./04-onboarding-future-services.md)**
