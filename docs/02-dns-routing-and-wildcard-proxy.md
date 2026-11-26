@@ -85,6 +85,7 @@ const REDIRECT_MAP = {
   "doc.vz.gay": "docs.vz.gay",
   "form.vz.gay": "forms.vz.gay",
   "link.vz.gay": "links.vz.gay",
+  "game.vz.gay": "games.vz.gay",
 };
 
 const TARGET_GROUPS = {
