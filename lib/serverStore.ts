@@ -6,6 +6,10 @@ import type { WorkspaceStoreData } from './types';
 const STORE_DIR = path.resolve(process.cwd(), '.vz-builder-data');
 const STORE_FILE = path.resolve(STORE_DIR, 'workspace.store');
 
+declare global {
+  var __vzBuilderMemoryStore: WorkspaceStoreData | undefined;
+}
+
 function assertConfinedPath(targetPath: string): void {
   const normalizedTarget = path.resolve(targetPath);
   const normalizedDir = path.resolve(STORE_DIR);
@@ -14,31 +18,46 @@ function assertConfinedPath(targetPath: string): void {
   }
 }
 
+function cloneStore(data: WorkspaceStoreData): WorkspaceStoreData {
+  return JSON.parse(JSON.stringify(data)) as WorkspaceStoreData;
+}
+
 export function readWorkspaceStore(): WorkspaceStoreData {
+  // 1. Prefer persisted local file store in Node.js environments
   try {
     assertConfinedPath(STORE_FILE);
     if (fs.existsSync(STORE_FILE)) {
       const raw = fs.readFileSync(STORE_FILE, 'utf8');
       const parsed = JSON.parse(raw) as Partial<WorkspaceStoreData>;
       if (Array.isArray(parsed.sites) && Array.isArray(parsed.jobs)) {
-        return {
+        const loaded: WorkspaceStoreData = {
           sites: parsed.sites,
           jobs: parsed.jobs,
           logs: Array.isArray(parsed.logs) ? parsed.logs : [],
           abuseReports: Array.isArray(parsed.abuseReports) ? parsed.abuseReports : [],
         };
+        globalThis.__vzBuilderMemoryStore = cloneStore(loaded);
+        return loaded;
       }
     }
   } catch {
-    // Fallback to clean seed data if file is missing or unreadable
+    // Expected in read-only edge runtimes (Cloudflare Workers) without filesystem access
   }
 
+  // 2. Fallback to isolate in-memory store for Cloudflare Workers runtime
+  if (globalThis.__vzBuilderMemoryStore) {
+    return cloneStore(globalThis.__vzBuilderMemoryStore);
+  }
+
+  // 3. Initialize clean seed store
   const initial = createInitialWorkspaceStore();
+  globalThis.__vzBuilderMemoryStore = cloneStore(initial);
   writeWorkspaceStore(initial);
   return initial;
 }
 
 export function writeWorkspaceStore(data: WorkspaceStoreData): void {
+  globalThis.__vzBuilderMemoryStore = cloneStore(data);
   try {
     assertConfinedPath(STORE_FILE);
     if (!fs.existsSync(STORE_DIR)) {
@@ -49,6 +68,6 @@ export function writeWorkspaceStore(data: WorkspaceStoreData): void {
     fs.writeFileSync(tempFile, JSON.stringify(data, null, 2), 'utf8');
     fs.renameSync(tempFile, STORE_FILE);
   } catch {
-    // Ignore read-only filesystem errors in constrained runtimes
+    // Ignore read-only filesystem errors in Cloudflare Workers (memory cache remains updated)
   }
 }

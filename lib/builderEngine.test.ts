@@ -81,6 +81,24 @@ test('validateSiteSubdomain blocks disallowed domains (including personal on .ja
   assert.equal(reservedDemo.valid, false);
   assert.equal(reservedDemo.errorCode, 'RESERVED_SLUG');
 
+  const reservedLovelogicai = validateSiteSubdomain({
+    slug: 'lovelogicai',
+    rootDomain: 'kopi.pw',
+    service: 'builder',
+    accountMode: 'personal',
+  });
+  assert.equal(reservedLovelogicai.valid, false);
+  assert.equal(reservedLovelogicai.errorCode, 'RESERVED_SLUG');
+
+  const reservedWiyata = validateSiteSubdomain({
+    slug: 'wiyataxlms',
+    rootDomain: 'orgz.top',
+    service: 'builder',
+    accountMode: 'personal',
+  });
+  assert.equal(reservedWiyata.valid, false);
+  assert.equal(reservedWiyata.errorCode, 'RESERVED_SLUG');
+
   const dup = validateSiteSubdomain({
     slug: 'kopisenja',
     rootDomain: 'jajanan.online',

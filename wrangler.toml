@@ -1,21 +1,30 @@
 #:schema node_modules/wrangler/config-schema.json
 name = "vzbuilder"
 main = "cloudflare/worker-builder.ts"
-compatibility_date = "2025-01-01"
+compatibility_date = "2026-03-01"
+compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public"]
 
-# 1 Cloudflare Worker housing 3 canonical services + 4 client wildcard domains
-# Alias & root 301 redirects (goblog.vz.gay, blog.vz.gay, kaca.blog -> go-blog.vz.gay)
-# are managed separately by the `vz-wildcard-proxy` Worker to avoid route overlap.
+[assets]
+directory = ".open-next/assets"
+binding = "ASSETS"
+
+# Required by @opennextjs/cloudflare for internal self-reference routing & Cron self-invocation
+[[services]]
+binding = "WORKER_SELF_REFERENCE"
+service = "vzbuilder"
+
+# Non-conflicting routes owned directly by `vzbuilder`:
+# - Canonical 3-in-1 portal hosts are more specific than `*.vz.gay/*` (on vz-wildcard-proxy), so Cloudflare allows both cleanly.
+# - `*.jajanan.online/*` is owned directly by `vzbuilder` (with `demo.jajanan.online` transparently proxied to jajananonline.pages.dev).
+# - Shared wildcards (`*.kaca.blog/*`, `*.kopi.pw/*` on `vz-wildcard-proxy`, and `*.orgz.top/*` on `wiyataxlms`)
+#   are NOT declared here to avoid Cloudflare Worker route collisions; they forward traffic to `vzbuilder` via Service Binding (`VZ_BUILDER`).
 routes = [
   # Canonical 3-in-1 Portal Subdomains
   { pattern = "builder.vz.gay/*", zone_name = "vz.gay" },
   { pattern = "business.vz.gay/*", zone_name = "vz.gay" },
   { pattern = "go-blog.vz.gay/*", zone_name = "vz.gay" },
-  # Wildcard Multi-Tenant Client Domains
-  { pattern = "*.kaca.blog/*", zone_name = "kaca.blog" },
-  { pattern = "*.orgz.top/*", zone_name = "orgz.top" },
-  { pattern = "*.jajanan.online/*", zone_name = "jajanan.online" },
-  { pattern = "*.kopi.pw/*", zone_name = "kopi.pw" }
+  # Dedicated SaaS Marketplace Wildcard Domain
+  { pattern = "*.jajanan.online/*", zone_name = "jajanan.online" }
 ]
 
 # Cloudflare Cron Triggers — executes scheduled Auto-Posting every 5 minutes

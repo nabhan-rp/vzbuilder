@@ -43,8 +43,8 @@ export const RESERVED_SLUGS: Readonly<Record<string, readonly string[]>> = {
   ],
   'jajanan.online': ['demo', 'selfhost', 'reseller-demo'],
   'kaca.blog': ['go-blog', 'goblog', 'blog'],
-  'kopi.pw': ['lovelogicalai', 'bladegenerator'],
-  'orgz.top': ['myvault', 'qioslink-demo', 'semangatliterasi'],
+  'kopi.pw': ['lovelogicai', 'lovelogicalai', 'bladegenerator'],
+  'orgz.top': ['wiyataxlms', 'myvault', 'qioslink-demo', 'semangatliterasi'],
 };
 
 export interface DomainRuleDescriptor {

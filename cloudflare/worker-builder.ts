@@ -1,13 +1,13 @@
 /**
- * Unified 3-in-1 Cloudflare Worker for vz.gay Web Builder Ecosystem:
- * - builder.vz.gay (VZ Web Builder Hub — Personal: *.orgz.top & *.kopi.pw; Business/Marketplace: *.jajanan.online)
- * - business.vz.gay (VZ Business Marketplace SaaS — exclusive *.jajanan.online)
- * - go-blog.vz.gay (Go-Blog — exclusive *.kaca.blog)
- * - Alias & Root 301 Redirects (goblog.vz.gay, blog.vz.gay, kaca.blog) are handled externally by vz-wildcard-proxy
- * - Wildcard Edge Rendering: *.kaca.blog, *.orgz.top, *.jajanan.online, *.kopi.pw
- * - Scheduled Cron Triggers (every 5 min) for automated blog/site/marketplace auto-posting
+ * Unified 3-in-1 Cloudflare Worker for vz.gay Web Builder Ecosystem (OpenNext + Edge Wildcard + Cron):
+ * - Direct portal routes: builder.vz.gay/*, business.vz.gay/*, go-blog.vz.gay/* -> Full Next.js 15 UI via OpenNext
+ * - Direct marketplace wildcard: *.jajanan.online/* (with demo.jajanan.online transparently proxied to jajananonline.pages.dev)
+ * - Shared wildcards (*.kaca.blog/*, *.kopi.pw/*, *.orgz.top/*): received via Cloudflare Service Binding (`VZ_BUILDER`)
+ *   from `vz-wildcard-proxy` (and optionally `wiyataxlms`), using `X-Original-Host` / `X-Forwarded-Host` headers.
+ * - Scheduled Cron Triggers (every 5 min) for automated blog/site/marketplace auto-posting.
  */
 
+import openNextWorker from '../.open-next/worker.js';
 import {
   buildTenantJsonLd,
   buildTenantRssXml,
@@ -37,13 +37,18 @@ interface R2Bucket {
   get(key: string): Promise<{ body: ReadableStream; writeHttpMetadata(headers: Headers): void } | null>;
 }
 
+interface FetcherLike {
+  fetch(input: Request | string, init?: RequestInit): Promise<Response>;
+}
+
 interface WorkerEnv {
+  ASSETS?: FetcherLike;
+  WORKER_SELF_REFERENCE?: FetcherLike;
   BUILDER_DB?: D1Database;
   TENANT_ROUTING_KV?: KVNamespace;
   BUILDER_MEDIA_R2?: R2Bucket;
   AUTH0_DOMAIN?: string;
   AUTOPOST_WEBHOOK_SECRET?: string;
-  ORIGIN_APP_URL?: string;
 }
 
 interface ScheduledEventLike {
@@ -53,6 +58,72 @@ interface ScheduledEventLike {
 
 interface ExecutionContextLike {
   waitUntil(promise: Promise<unknown>): void;
+}
+
+const DEMO_JAJANAN_HOST = 'demo.jajanan.online';
+const DEMO_JAJANAN_PAGES_ORIGIN = 'jajananonline.pages.dev';
+
+/**
+ * Safely determines the effective hostname for routing.
+ * Honors `X-Original-Host` / `X-Forwarded-Host` when forwarded from `vz-wildcard-proxy`
+ * via Service Binding, while validating that the forwarded host belongs to a recognized
+ * ecosystem domain to prevent host-header spoofing.
+ */
+function resolveEffectiveHostname(request: Request, url: URL): string {
+  const directHost = url.hostname.toLowerCase();
+  const proxyOrigin = request.headers.get('X-Proxy-Origin');
+  const forwardedRaw =
+    request.headers.get('X-Original-Host') ?? request.headers.get('X-Forwarded-Host');
+
+  if (proxyOrigin === 'vz-wildcard-proxy' && forwardedRaw) {
+    const candidate = forwardedRaw.split(',')[0].trim().toLowerCase().split(':')[0];
+    if (candidate && /^[a-z0-9.-]+$/.test(candidate)) {
+      const check = resolveIncomingHost(candidate);
+      if (
+        check.kind === 'tenant' ||
+        candidate === 'builder.vz.gay' ||
+        candidate === 'business.vz.gay' ||
+        candidate === 'go-blog.vz.gay'
+      ) {
+        return candidate;
+      }
+    }
+  }
+
+  return directHost;
+}
+
+/**
+ * Preserves `demo.jajanan.online` (self-hosted code demo hosted on jajananonline.pages.dev)
+ * even when `vzbuilder` owns `*.jajanan.online/*` directly.
+ */
+async function proxyDemoJajanan(request: Request, url: URL): Promise<Response> {
+  const targetUrl = new URL(url.toString());
+  targetUrl.hostname = DEMO_JAJANAN_PAGES_ORIGIN;
+
+  const headers = new Headers(request.headers);
+  headers.set('X-Forwarded-Host', DEMO_JAJANAN_HOST);
+  headers.set('X-Original-Host', DEMO_JAJANAN_HOST);
+  headers.set('X-Proxy-Origin', 'vzbuilder-demo-guard');
+
+  const response = await fetch(targetUrl.toString(), {
+    method: request.method,
+    headers,
+    body: request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body,
+    redirect: 'manual',
+  });
+
+  const newHeaders = new Headers(response.headers);
+  const location = newHeaders.get('Location');
+  if (location && location.includes(DEMO_JAJANAN_PAGES_ORIGIN)) {
+    newHeaders.set('Location', location.replace(DEMO_JAJANAN_PAGES_ORIGIN, DEMO_JAJANAN_HOST));
+  }
+
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: newHeaders,
+  });
 }
 
 function renderTenantHtml(site: SiteProject): string {
@@ -178,134 +249,168 @@ async function resolveTenantFromEdge(
 }
 
 const worker = {
-  async fetch(request: Request, env: WorkerEnv): Promise<Response> {
+  async fetch(
+    request: Request,
+    env: WorkerEnv,
+    ctx: ExecutionContextLike
+  ): Promise<Response> {
     const url = new URL(request.url);
-    const resolved = resolveIncomingHost(url.hostname);
+    const effectiveHost = resolveEffectiveHostname(request, url);
 
-    // 1. Wildcard Tenant Subdomains (*.kaca.blog, *.orgz.top, *.jajanan.online, *.kopi.pw)
+    // 1. Protect `demo.jajanan.online` so the self-hosted demo on jajananonline.pages.dev stays live
+    if (effectiveHost === DEMO_JAJANAN_HOST) {
+      return proxyDemoJajanan(request, url);
+    }
+
+    const resolved = resolveIncomingHost(effectiveHost);
+
+    // 2. Wildcard Tenant Subdomains (*.jajanan.online direct, plus *.kaca.blog / *.kopi.pw / *.orgz.top via vz-wildcard-proxy Service Binding)
     if (resolved.kind === 'tenant') {
-      const site = await resolveTenantFromEdge(resolved.hostname, env);
-      if (!site) {
-        return new Response(`Subdomain ${resolved.hostname} belum diterbitkan di VZ Builder.`, {
-          status: 404,
-          headers: { 'Content-Type': 'text/plain; charset=utf-8' },
-        });
+      // Allow Next.js static assets and API endpoints requested from tenant preview pages to pass directly to OpenNext
+      if (
+        url.pathname.startsWith('/_next/') ||
+        url.pathname.startsWith('/api/') ||
+        url.pathname.startsWith('/preview/') ||
+        url.pathname === '/favicon.ico'
+      ) {
+        return openNextWorker.fetch(request, env, ctx);
       }
 
-      if (url.pathname === '/rss.xml') {
-        return new Response(buildTenantRssXml(site), {
-          headers: { 'Content-Type': 'application/rss+xml; charset=utf-8' },
-        });
-      }
-      if (url.pathname === '/sitemap.xml') {
-        return new Response(buildTenantSitemapXml(site), {
-          headers: { 'Content-Type': 'application/xml; charset=utf-8' },
-        });
-      }
       if (url.pathname === '/robots.txt') {
         return new Response(
-          `User-agent: *\nAllow: /\nSitemap: https://${site.hostname}/sitemap.xml\n`,
+          `User-agent: *\nAllow: /\nSitemap: https://${resolved.hostname}/sitemap.xml\n`,
           { headers: { 'Content-Type': 'text/plain; charset=utf-8' } }
         );
       }
 
-      return new Response(renderTenantHtml(site), {
-        headers: {
-          'Content-Type': 'text/html; charset=utf-8',
-          'Cache-Control': 'public, max-age=60, s-maxage=300',
-          'X-VZ-Service': site.service,
-        },
-      });
+      // Fast-path edge rendering when D1 or KV bindings are attached in production
+      const edgeSite = await resolveTenantFromEdge(resolved.hostname, env);
+      if (edgeSite) {
+        if (url.pathname === '/rss.xml') {
+          return new Response(buildTenantRssXml(edgeSite), {
+            headers: { 'Content-Type': 'application/rss+xml; charset=utf-8' },
+          });
+        }
+        if (url.pathname === '/sitemap.xml') {
+          return new Response(buildTenantSitemapXml(edgeSite), {
+            headers: { 'Content-Type': 'application/xml; charset=utf-8' },
+          });
+        }
+        return new Response(renderTenantHtml(edgeSite), {
+          headers: {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'public, max-age=60, s-maxage=300',
+            'X-VZ-Service': edgeSite.service,
+          },
+        });
+      }
+
+      // OpenNext Next.js fallback for seeded/in-memory tenant sites (full styled storefront/blog/site)
+      const rewrittenUrl = new URL(request.url);
+      if (url.pathname === '/rss.xml') {
+        rewrittenUrl.pathname = `/api/tenant/${encodeURIComponent(resolved.hostname)}`;
+        rewrittenUrl.search = '?format=rss';
+      } else if (url.pathname === '/sitemap.xml') {
+        rewrittenUrl.pathname = `/api/tenant/${encodeURIComponent(resolved.hostname)}`;
+        rewrittenUrl.search = '?format=sitemap';
+      } else {
+        rewrittenUrl.pathname = `/preview/${encodeURIComponent(resolved.hostname)}`;
+      }
+
+      const rewrittenReq = new Request(rewrittenUrl.toString(), request);
+      return openNextWorker.fetch(rewrittenReq, env, ctx);
     }
 
-    // 2. Canonical Portal Hosts (builder.vz.gay, business.vz.gay, go-blog.vz.gay)
-    // Forward to deployed Next.js / OpenNext origin if configured
-    if (env.ORIGIN_APP_URL) {
-      const originUrl = new URL(url.pathname + url.search, env.ORIGIN_APP_URL);
-      const proxiedHeaders = new Headers(request.headers);
-      proxiedHeaders.set('X-VZ-Portal-Host', resolved.host);
-      return fetch(originUrl.toString(), {
-        method: request.method,
-        headers: proxiedHeaders,
-        body: request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body,
-      });
-    }
-
-    return new Response(
-      JSON.stringify({
-        service: 'vzbuilder-3in1-worker',
-        portalHost: resolved.host,
-        defaultService: resolved.defaultServiceFilter,
-        wildcards: ['*.kaca.blog', '*.orgz.top', '*.jajanan.online', '*.kopi.pw'],
-      }),
-      { headers: { 'Content-Type': 'application/json; charset=utf-8' } }
-    );
+    // 3. Canonical Portal Hosts (builder.vz.gay, business.vz.gay, go-blog.vz.gay) & workers.dev previews
+    // Served directly by the full Next.js 15 OpenNext bundle
+    const portalHeaders = new Headers(request.headers);
+    portalHeaders.set('X-VZ-Portal-Host', resolved.host);
+    const portalRequest = new Request(request, { headers: portalHeaders });
+    return openNextWorker.fetch(portalRequest, env, ctx);
   },
 
-  async scheduled(_event: ScheduledEventLike, env: WorkerEnv, ctx: ExecutionContextLike): Promise<void> {
-    if (!env.BUILDER_DB) return;
+  async scheduled(
+    _event: ScheduledEventLike,
+    env: WorkerEnv,
+    ctx: ExecutionContextLike
+  ): Promise<void> {
     const nowIso = new Date().toISOString();
 
-    ctx.waitUntil(
-      (async () => {
-        const due = await env.BUILDER_DB!.prepare(
-          'SELECT id, site_id, site_hostname, payload_type, title, excerpt, body, recurrence FROM autopost_jobs WHERE status = ? AND scheduled_at <= ? LIMIT 25'
-        )
-          .bind('scheduled', nowIso)
-          .all<Record<string, unknown>>();
-
-        for (const job of due.results) {
-          const jobId = String(job.id);
-          const siteId = String(job.site_id);
-          const siteHostname = String(job.site_hostname);
-          const title = String(job.title);
-          const slug = title
-            .toLowerCase()
-            .replace(/[^a-z0-9]+/g, '-')
-            .replace(/^-+|-+$/g, '')
-            .slice(0, 48);
-
-          await env.BUILDER_DB!.prepare(
-            'INSERT OR REPLACE INTO blog_posts (id, site_id, slug, title, excerpt, content, author_name, status, source, published_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    // Mode A: Production D1 Auto-Post execution
+    if (env.BUILDER_DB) {
+      ctx.waitUntil(
+        (async () => {
+          const due = await env.BUILDER_DB!.prepare(
+            'SELECT id, site_id, site_hostname, payload_type, title, excerpt, body, recurrence FROM autopost_jobs WHERE status = ? AND scheduled_at <= ? LIMIT 25'
           )
-            .bind(
-              `post_${jobId}`,
-              siteId,
-              slug || jobId,
-              title,
-              String(job.excerpt || ''),
-              String(job.body || ''),
-              'Cron Auto-Post',
-              'published',
-              'cron_autopost',
-              nowIso,
-              nowIso
+            .bind('scheduled', nowIso)
+            .all<Record<string, unknown>>();
+
+          for (const job of due.results) {
+            const jobId = String(job.id);
+            const siteId = String(job.site_id);
+            const siteHostname = String(job.site_hostname);
+            const title = String(job.title);
+            const slug = title
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, '-')
+              .replace(/^-+|-+$/g, '')
+              .slice(0, 48);
+
+            await env.BUILDER_DB!.prepare(
+              'INSERT OR REPLACE INTO blog_posts (id, site_id, slug, title, excerpt, content, author_name, status, source, published_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
             )
-            .run();
+              .bind(
+                `post_${jobId}`,
+                siteId,
+                slug || jobId,
+                title,
+                String(job.excerpt || ''),
+                String(job.body || ''),
+                'Auto-Post Terjadwal',
+                'published',
+                'cron_autopost',
+                nowIso,
+                nowIso
+              )
+              .run();
 
-          await env.BUILDER_DB!.prepare(
-            'UPDATE autopost_jobs SET status = ?, last_run_at = ? WHERE id = ?'
-          )
-            .bind('published', nowIso, jobId)
-            .run();
-
-          await env.BUILDER_DB!.prepare(
-            'INSERT INTO autopost_logs (id, job_id, site_id, site_hostname, trigger_type, outcome, message, executed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-          )
-            .bind(
-              `log_${Date.now()}_${jobId}`,
-              jobId,
-              siteId,
-              siteHostname,
-              'cron',
-              'success',
-              `Cron published "${title}" to https://${siteHostname}`,
-              nowIso
+            await env.BUILDER_DB!.prepare(
+              'UPDATE autopost_jobs SET status = ?, last_run_at = ? WHERE id = ?'
             )
-            .run();
-        }
-      })()
-    );
+              .bind('published', nowIso, jobId)
+              .run();
+
+            await env.BUILDER_DB!.prepare(
+              'INSERT INTO autopost_logs (id, job_id, site_id, site_hostname, trigger_type, outcome, message, executed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+            )
+              .bind(
+                `log_${Date.now()}_${jobId}`,
+                jobId,
+                siteId,
+                siteHostname,
+                'cron',
+                'success',
+                `Auto-post "${title}" berhasil dipublikasikan ke https://${siteHostname}`,
+                nowIso
+              )
+              .run();
+          }
+        })()
+      );
+      return;
+    }
+
+    // Mode B: Staging fallback via OpenNext internal self-reference
+    if (env.WORKER_SELF_REFERENCE) {
+      ctx.waitUntil(
+        env.WORKER_SELF_REFERENCE.fetch('https://builder.vz.gay/api/autopost/run', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ trigger: 'cron' }),
+        })
+      );
+    }
   },
 };
 
