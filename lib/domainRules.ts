@@ -24,28 +24,198 @@ export const RESERVED_SLUGS: Readonly<Record<string, readonly string[]>> = {
     'www',
     'api',
     'admin',
+    'administrator',
     'auth',
     'accounts',
+    'account',
+    'login',
+    'signin',
+    'signup',
+    'sso',
+    'oauth',
     'mail',
+    'webmail',
+    'email',
     'smtp',
+    'imap',
+    'pop',
+    'pop3',
+    'mx',
     'ftp',
+    'sftp',
+    'ssh',
+    'vpn',
+    'cpanel',
+    'whm',
+    'plesk',
+    'panel',
+    'dashboard',
+    'console',
     'ns1',
     'ns2',
+    'ns3',
+    'ns4',
+    'dns',
+    'doh',
     'cdn',
     'static',
     'assets',
+    'media',
+    'files',
+    'storage',
+    'r2',
+    's3',
     'status',
+    'health',
+    'monitor',
+    'metrics',
     'support',
+    'help',
+    'docs',
     'billing',
+    'pay',
+    'payment',
+    'checkout',
     'root',
     'system',
+    'sys',
+    'internal',
+    'localhost',
+    'local',
+    'dev',
+    'staging',
+    'stage',
+    'test',
+    'sandbox',
+    'beta',
+    'alpha',
+    'preview',
+    'security',
+    'abuse',
+    'dmca',
+    'legal',
+    'privacy',
+    'terms',
+    'tos',
+    'whois',
+    'postmaster',
+    'hostmaster',
+    'webmaster',
+    'noreply',
+    'no-reply',
+    'autodiscover',
+    'autoconfig',
+    'mta-sts',
     'vz',
+    'vz-builder',
+    'builder',
+    'business',
+    'desk',
+    'links',
+    'proxy',
+    'worker',
+    'workers',
+    'edge',
+    'gateway',
+    'webhook',
+    'webhooks',
+    'cron',
+    'rss',
+    'sitemap',
+    'robots',
   ],
-  'jajanan.online': ['demo', 'selfhost', 'reseller-demo'],
-  'kaca.blog': ['go-blog', 'goblog', 'blog'],
+  'jajanan.online': ['demo', 'selfhost', 'reseller-demo', 'marketplace', 'store-admin'],
+  'kaca.blog': ['go-blog', 'goblog', 'blog', 'editorial-admin'],
   'kopi.pw': ['lovelogicai', 'lovelogicalai', 'bladegenerator'],
   'orgz.top': ['wiyataxlms', 'myvault', 'qioslink-demo', 'semangatliterasi'],
 };
+
+const RESERVED_PATTERN_RULES: ReadonlyArray<{
+  id: string;
+  regex: RegExp;
+  label: string;
+}> = [
+  { id: 'underscore_service', regex: /^_/, label: 'Prefiks record layanan DNS (_dmarc, _acme-challenge, dll.)' },
+  { id: 'punycode', regex: /^xn--/, label: 'Prefiks IDN Punycode (xn--) dicadangkan sistem' },
+  { id: 'vz_brand_prefix', regex: /^vz-/, label: 'Prefiks brand ekosistem (vz-*) dicadangkan sistem' },
+  { id: 'nameserver_pattern', regex: /^ns\d+$/, label: 'Pola nameserver (ns1, ns2, ...) dicadangkan sistem' },
+  {
+    id: 'infra_suffix',
+    regex: /-(admin|auth|sso|internal|system|api|mail|webmail|status|health|cpanel)$/,
+    label: 'Akhiran infrastruktur/keamanan (-admin, -auth, -api, -status, dll.) dicadangkan sistem',
+  },
+  {
+    id: 'infra_prefix',
+    regex: /^(admin|auth|sso|internal|system|cpanel|webmail)-/,
+    label: 'Prefiks infrastruktur/keamanan (admin-, auth-, sso-, system-, dll.) dicadangkan sistem',
+  },
+];
+
+export interface ReservedGuardResult {
+  reserved: boolean;
+  ruleId?: string;
+  reason?: string;
+}
+
+/**
+ * Multi-layer guard blocking exact global reserved names, per-domain active system/project names,
+ * and structural DNS/security patterns (e.g. `_acme-challenge`, `xn--`, `vz-*`, `*-admin`).
+ */
+export function checkReservedSubdomainGuard(
+  rawSlug: string,
+  rootDomain: WildcardRootDomain
+): ReservedGuardResult {
+  const loweredRaw = rawSlug.toLowerCase().trim();
+  if (loweredRaw.startsWith('_')) {
+    return {
+      reserved: true,
+      ruleId: 'underscore_service',
+      reason: 'Prefiks underscore (_) dicadangkan khusus untuk record layanan DNS sistem.',
+    };
+  }
+  if (loweredRaw.startsWith('xn--')) {
+    return {
+      reserved: true,
+      ruleId: 'punycode',
+      reason: 'Prefiks IDN Punycode (xn--) dicadangkan oleh sistem dan tidak diperbolehkan sebagai subdomain.',
+    };
+  }
+
+  const normalized = sanitizeSlug(rawSlug);
+  if (!normalized) {
+    return { reserved: false };
+  }
+
+  const globalReserved = RESERVED_SLUGS['*'] ?? [];
+  if (globalReserved.includes(normalized)) {
+    return {
+      reserved: true,
+      ruleId: 'global_reserved',
+      reason: `Subdomain "${normalized}.${rootDomain}" termasuk daftar cadangan sistem global ekosistem vz.gay.`,
+    };
+  }
+
+  const domainReserved = RESERVED_SLUGS[rootDomain] ?? [];
+  if (domainReserved.includes(normalized)) {
+    return {
+      reserved: true,
+      ruleId: 'domain_reserved',
+      reason: `Subdomain "${normalized}.${rootDomain}" dicadangkan khusus untuk layanan aktif pada zona .${rootDomain}.`,
+    };
+  }
+
+  for (const rule of RESERVED_PATTERN_RULES) {
+    if (rule.regex.test(normalized)) {
+      return {
+        reserved: true,
+        ruleId: rule.id,
+        reason: `Subdomain "${normalized}.${rootDomain}" ditolak oleh guard sistem: ${rule.label}.`,
+      };
+    }
+  }
+
+  return { reserved: false };
+}
 
 export interface DomainRuleDescriptor {
   allowedDomains: WildcardRootDomain[];
@@ -120,6 +290,7 @@ export interface SubdomainValidationResult {
     | 'DOMAIN_NOT_ALLOWED'
     | 'DUPLICATE_HOSTNAME';
   errorMessage?: string;
+  reservedRuleId?: string;
 }
 
 export function validateSiteSubdomain(params: {
@@ -130,8 +301,22 @@ export function validateSiteSubdomain(params: {
   existingHostnames?: string[];
   excludeHostname?: string;
 }): SubdomainValidationResult {
+  const rawSlugTrimmed = params.slug.toLowerCase().trim();
   const normalizedSlug = sanitizeSlug(params.slug);
   const rules = getAllowedDomainsForService(params.service, params.accountMode);
+
+  // Guard leading underscore / DNS service labels before stripping characters
+  if (rawSlugTrimmed.startsWith('_')) {
+    return {
+      valid: false,
+      normalizedSlug,
+      hostname: normalizedSlug ? `${normalizedSlug}.${params.rootDomain}` : '',
+      errorCode: 'RESERVED_SLUG',
+      reservedRuleId: 'underscore_service',
+      errorMessage:
+        'Prefiks underscore (_) dicadangkan khusus untuk record layanan DNS sistem.',
+    };
+  }
 
   if (!normalizedSlug || normalizedSlug.length < 3) {
     return {
@@ -153,15 +338,17 @@ export function validateSiteSubdomain(params: {
     };
   }
 
-  const globalReserved = RESERVED_SLUGS['*'] ?? [];
-  const domainReserved = RESERVED_SLUGS[params.rootDomain] ?? [];
-  if (globalReserved.includes(normalizedSlug) || domainReserved.includes(normalizedSlug)) {
+  const reservedGuard = checkReservedSubdomainGuard(params.slug, params.rootDomain);
+  if (reservedGuard.reserved) {
     return {
       valid: false,
       normalizedSlug,
       hostname: `${normalizedSlug}.${params.rootDomain}`,
       errorCode: 'RESERVED_SLUG',
-      errorMessage: `Subdomain "${normalizedSlug}.${params.rootDomain}" dicadangkan oleh sistem ekosistem vz.gay.`,
+      reservedRuleId: reservedGuard.ruleId,
+      errorMessage:
+        reservedGuard.reason ??
+        `Subdomain "${normalizedSlug}.${params.rootDomain}" dicadangkan oleh sistem ekosistem vz.gay.`,
     };
   }
 
@@ -302,7 +489,8 @@ export function resolvePortalNavigationAction(
   };
 }
 
-export const DEFAULT_BLOG_DAILY_FAIR_USE_LIMIT = 10;
+export const DEFAULT_BLOG_DAILY_FAIR_USE_LIMIT = 25;
+export const LEGACY_BLOG_DAILY_FAIR_USE_LIMIT = 10;
 export const DEFAULT_BLOG_FIXED_CAP_FALLBACK = 50;
 export const MAX_BLOG_POST_BODY_CHARS = 50_000;
 
@@ -337,7 +525,7 @@ export interface BlogPostQuotaCheck {
 /**
  * Evaluates Go-Blog post limits:
  * - Default mode (`unlimited_fair_use`): Unlimited total articles, guarded by a fair-use
- *   daily publishing rate limit (default 10 posts/day) and max 50,000 chars per article.
+ *   daily publishing rate limit (default 25 posts/day) and max 50,000 chars per article.
  * - Optional `fixed_cap` mode: Enforces an explicit total article ceiling configured per blog.
  */
 export function evaluateBlogPostQuota(params: {

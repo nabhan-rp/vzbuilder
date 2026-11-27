@@ -4,6 +4,8 @@ import {
   buildTenantJsonLd,
   buildTenantRssXml,
   buildTenantSitemapXml,
+  checkReservedSubdomainGuard,
+  DEFAULT_BLOG_DAILY_FAIR_USE_LIMIT,
   evaluateBlogPostQuota,
   getAllowedDomainsForService,
   PORTAL_HOSTS,
@@ -14,6 +16,20 @@ import {
   validateShortlinkTargetUrl,
   validateSiteSubdomain,
 } from './domainRules';
+import {
+  buildSubdomainSuggestions,
+  checkSubdomainAvailability,
+  evaluateSubdomainSignals,
+} from './subdomainChecker';
+import { summarizeServiceHealth } from './serviceHealth';
+import {
+  CURRENT_LEGAL_VERSION,
+  evaluateScrollToBottomState,
+  findValidLegalConsentRecord,
+  isValidConsentEmail,
+  normalizeConsentEmail,
+  upsertLegalConsentRecord,
+} from './legalConsent';
 import { computeNextRunIso, runDueAutoPostJobs } from './autopostEngine';
 import {
   computeScaledDimensions,
@@ -1336,6 +1352,344 @@ test('Phase 4: buildSanitizedCommunityTemplateSubmission strips custom code/ads/
   assert.equal(applied.templateId, submission.id);
   assert.equal(applied.blocks[0].heading, 'Judul Template');
 });
+
+test('Go-Blog default daily fair-use quota is 25 articles/day and blocks the 26th post on the same day', () => {
+  assert.equal(DEFAULT_BLOG_DAILY_FAIR_USE_LIMIT, 25);
+
+  const makePost = (n: number) => ({
+    id: `post_25_${n}`,
+    slug: `artikel-25-${n}`,
+    title: `Artikel ${n}`,
+    excerpt: 'Ringkasan',
+    content: 'Isi artikel',
+    authorName: 'Nabhan',
+    tags: ['test'],
+    status: 'published' as const,
+    publishedAt: '2026-11-26T09:00:00.000Z',
+    scheduledAt: null,
+    source: 'manual' as const,
+    updatedAt: '2026-11-26T09:00:00.000Z',
+  });
+
+  const blogWithoutConfig: SiteProject = {
+    id: 'blog_default_25',
+    name: 'Blog Default 25',
+    service: 'blog',
+    accountMode: 'personal',
+    slug: 'default25',
+    rootDomain: 'kaca.blog',
+    hostname: 'default25.kaca.blog',
+    status: 'published',
+    ownerEmail: 'penulis@vz.gay',
+    seoTitle: 'Default 25',
+    seoDescription: 'Blog',
+    theme: { accentHex: '#2563EB', surfaceMode: 'light', fontStyle: 'editorial', borderRadius: 'medium' },
+    blocks: [],
+    posts: Array.from({ length: 15 }, (_, idx) => makePost(idx + 1)),
+    products: [],
+    webhookEnabled: true,
+    webhookTokenPreview: 'vzb_***25',
+    rssEnabled: true,
+    monthlyViews: 0,
+    createdAt: '2026-11-20T00:00:00.000Z',
+    updatedAt: '2026-11-26T00:00:00.000Z',
+    publishedAt: null,
+  };
+
+  // 16th post on same day is well within 25/day limit
+  const allowed16 = evaluateBlogPostQuota({
+    site: blogWithoutConfig,
+    nextPosts: [makePost(16), ...blogWithoutConfig.posts],
+    nowIso: '2026-11-26T12:00:00.000Z',
+  });
+  assert.equal(allowed16.allowed, true);
+  assert.equal(allowed16.dailyFairUseLimit, 25);
+
+  // 25th post on same day is allowed; 26th post is blocked
+  const twentyFivePosts = Array.from({ length: 25 }, (_, idx) => makePost(idx + 1));
+  const allowed25 = evaluateBlogPostQuota({
+    site: blogWithoutConfig,
+    nextPosts: twentyFivePosts,
+    nowIso: '2026-11-26T12:00:00.000Z',
+  });
+  assert.equal(allowed25.allowed, true);
+
+  const blocked26 = evaluateBlogPostQuota({
+    site: blogWithoutConfig,
+    nextPosts: [makePost(26), ...twentyFivePosts],
+    nowIso: '2026-11-26T12:00:00.000Z',
+  });
+  assert.equal(blocked26.allowed, false);
+  assert.equal(blocked26.dailyFairUseLimit, 25);
+});
+
+test('Windows-style EULA scroll-to-bottom check unlocks only at bottom and legal consent store normalizes SSO emails', () => {
+  const topState = evaluateScrollToBottomState({
+    scrollTop: 0,
+    clientHeight: 200,
+    scrollHeight: 1000,
+  });
+  assert.equal(topState.reachedBottom, false);
+  assert.equal(topState.progressPct, 0);
+
+  const midState = evaluateScrollToBottomState({
+    scrollTop: 400,
+    clientHeight: 200,
+    scrollHeight: 1000,
+  });
+  assert.equal(midState.reachedBottom, false);
+  assert.equal(midState.progressPct, 50);
+
+  const nearBottomUnlocked = evaluateScrollToBottomState({
+    scrollTop: 786,
+    clientHeight: 200,
+    scrollHeight: 1000,
+  });
+  assert.equal(nearBottomUnlocked.reachedBottom, true);
+  assert.equal(nearBottomUnlocked.progressPct, 100);
+
+  assert.equal(normalizeConsentEmail('  User.Demo@Gmail.COM\r\n '), 'user.demo@gmail.com');
+  assert.equal(isValidConsentEmail('user.demo@gmail.com'), true);
+  assert.equal(isValidConsentEmail('invalid-email'), false);
+
+  const saved = upsertLegalConsentRecord([], {
+    email: 'User.Demo@Gmail.COM',
+    legalVersion: CURRENT_LEGAL_VERSION,
+    acceptedTerms: true,
+    acceptedPrivacy: true,
+    acceptedAt: '2026-11-26T10:00:00.000Z',
+    source: 'sso_onboarding',
+  });
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].email, 'user.demo@gmail.com');
+
+  const hit = findValidLegalConsentRecord(saved, 'user.demo@gmail.com', CURRENT_LEGAL_VERSION);
+  assert.ok(hit);
+  assert.equal(hit?.source, 'sso_onboarding');
+
+  const stale = findValidLegalConsentRecord(saved, 'user.demo@gmail.com', '2027-01-01');
+  assert.equal(stale, null);
+});
+
+test('System Reserved Subdomain Guard blocks global, per-domain, underscore, punycode, and infra patterns', () => {
+  assert.equal(checkReservedSubdomainGuard('admin', 'kaca.blog').reserved, true);
+  assert.equal(checkReservedSubdomainGuard('cpanel', 'orgz.top').reserved, true);
+  assert.equal(checkReservedSubdomainGuard('webmail', 'kopi.pw').reserved, true);
+  assert.equal(checkReservedSubdomainGuard('demo', 'jajanan.online').reserved, true);
+  assert.equal(checkReservedSubdomainGuard('_dmarc', 'kaca.blog').reserved, true);
+  assert.equal(checkReservedSubdomainGuard('_acme-challenge', 'orgz.top').reserved, true);
+  assert.equal(checkReservedSubdomainGuard('xn--p1ai', 'kopi.pw').reserved, true);
+  assert.equal(checkReservedSubdomainGuard('vz-official', 'kaca.blog').reserved, true);
+  assert.equal(checkReservedSubdomainGuard('toko-admin', 'jajanan.online').reserved, true);
+  assert.equal(checkReservedSubdomainGuard('auth-portal', 'orgz.top').reserved, true);
+  assert.equal(checkReservedSubdomainGuard('ns99', 'kopi.pw').reserved, true);
+
+  // Regular user slug is allowed
+  assert.equal(checkReservedSubdomainGuard('kopi-nusantara', 'jajanan.online').reserved, false);
+
+  const suggestions = buildSubdomainSuggestions('admin', 'kaca.blog', ['admin-id.kaca.blog']);
+  assert.equal(suggestions.length, 3);
+  assert.ok(!suggestions.includes('admin'));
+  assert.ok(!suggestions.includes('admin-id'));
+});
+
+test('Subdomain Availability Checker distinguishes wildcard baseline fallback vs live HTTP 200 content, redirect, dedicated DNS, and timeout warning', async () => {
+  const wildcardBaseline = {
+    rootDomain: 'kaca.blog' as const,
+    probeHostname: 'vz-wildprobe-9x7k4m2q.kaca.blog',
+    hasWildcardDns: true,
+    capturedAt: Date.now(),
+    dns: {
+      ok: true,
+      timedOut: false,
+      aRecords: ['104.21.10.1', '172.67.20.2'],
+      aaaaRecords: [],
+      cnameRecords: [],
+      hasRecords: true,
+      latencyMs: 25,
+    },
+    http: {
+      ok: true,
+      timedOut: false,
+      statusCode: 404,
+      hasContent: true,
+      bodyBytes: 120,
+      titlePreview: 'Subdomain Not Found',
+      redirectLocation: null,
+      serverHeader: 'cloudflare',
+      fingerprint: '404|loc:|title:subdomain not found|body:not found for <host>',
+      latencyMs: 40,
+    },
+  };
+
+  // 1. Matches wildcard baseline -> AVAILABLE (no false positive!)
+  const availableViaBaseline = evaluateSubdomainSignals({
+    slug: 'jurnal-baru',
+    rootDomain: 'kaca.blog',
+    baseline: wildcardBaseline,
+    dns: { ...wildcardBaseline.dns },
+    http: { ...wildcardBaseline.http },
+  });
+  assert.equal(availableViaBaseline.status, 'available');
+  assert.equal(availableViaBaseline.canProceed, true);
+  assert.equal(availableViaBaseline.wildcardDetected, true);
+
+  // 2. Live HTTP 200 with unique real content -> TAKEN
+  const takenHttp200 = evaluateSubdomainSignals({
+    slug: 'catatan-aktif',
+    rootDomain: 'kaca.blog',
+    baseline: wildcardBaseline,
+    dns: { ...wildcardBaseline.dns },
+    http: {
+      ok: true,
+      timedOut: false,
+      statusCode: 200,
+      hasContent: true,
+      bodyBytes: 2480,
+      titlePreview: 'Blog Catatan Aktif',
+      redirectLocation: null,
+      serverHeader: 'cloudflare',
+      fingerprint: '200|loc:|title:blog catatan aktif|body:<h1>welcome</h1>',
+      latencyMs: 65,
+    },
+  });
+  assert.equal(takenHttp200.status, 'taken');
+  assert.equal(takenHttp200.reasonCode, 'TAKEN_LIVE_HTTP');
+  assert.equal(takenHttp200.canProceed, false);
+
+  // 3. Live HTTP 301 redirect differing from baseline -> TAKEN
+  const takenRedirect = evaluateSubdomainSignals({
+    slug: 'promo-lama',
+    rootDomain: 'kaca.blog',
+    baseline: wildcardBaseline,
+    dns: { ...wildcardBaseline.dns },
+    http: {
+      ok: true,
+      timedOut: false,
+      statusCode: 301,
+      hasContent: false,
+      bodyBytes: 0,
+      titlePreview: null,
+      redirectLocation: 'https://go-blog.vz.gay/',
+      serverHeader: 'cloudflare',
+      fingerprint: '301|loc:https://go-blog.vz.gay/',
+      latencyMs: 32,
+    },
+  });
+  assert.equal(takenRedirect.status, 'taken');
+  assert.equal(takenRedirect.reasonCode, 'TAKEN_LIVE_REDIRECT');
+  assert.equal(takenRedirect.canProceed, false);
+
+  // 4. Dedicated CNAME / IP distinct from wildcard baseline -> TAKEN
+  const takenDedicatedDns = evaluateSubdomainSignals({
+    slug: 'external-app',
+    rootDomain: 'kaca.blog',
+    baseline: wildcardBaseline,
+    dns: {
+      ok: true,
+      timedOut: false,
+      aRecords: ['203.0.113.42'],
+      aaaaRecords: [],
+      cnameRecords: ['custom-app.pages.dev'],
+      hasRecords: true,
+      latencyMs: 28,
+    },
+    http: { ...wildcardBaseline.http, ok: false, statusCode: null, hasContent: false, bodyBytes: 0, fingerprint: '' },
+  });
+  assert.equal(takenDedicatedDns.status, 'taken');
+  assert.equal(takenDedicatedDns.reasonCode, 'TAKEN_LIVE_DNS');
+  assert.equal(takenDedicatedDns.canProceed, false);
+
+  // 5. Both DNS & HTTP timed out -> WARNING (canProceed = true per user choice)
+  const timeoutWarning = evaluateSubdomainSignals({
+    slug: 'uji-timeout',
+    rootDomain: 'kaca.blog',
+    baseline: null,
+    dns: {
+      ok: false,
+      timedOut: true,
+      aRecords: [],
+      aaaaRecords: [],
+      cnameRecords: [],
+      hasRecords: false,
+      latencyMs: 3200,
+    },
+    http: {
+      ok: false,
+      timedOut: true,
+      statusCode: null,
+      hasContent: false,
+      bodyBytes: 0,
+      titlePreview: null,
+      redirectLocation: null,
+      serverHeader: null,
+      fingerprint: '',
+      latencyMs: 3200,
+    },
+  });
+  assert.equal(timeoutWarning.status, 'warning');
+  assert.equal(timeoutWarning.reasonCode, 'PROBE_TIMEOUT_WARNING');
+  assert.equal(timeoutWarning.canProceed, true);
+
+  // 6. Full pipeline short-circuits reserved & internal store without network
+  const reservedDirect = await checkSubdomainAvailability({
+    slug: 'cpanel',
+    rootDomain: 'orgz.top',
+    existingHostnames: [],
+  });
+  assert.equal(reservedDirect.status, 'reserved');
+  assert.equal(reservedDirect.canProceed, false);
+  assert.equal(reservedDirect.dns.checked, false);
+
+  const internalDup = await checkSubdomainAvailability({
+    slug: 'catatan',
+    rootDomain: 'kaca.blog',
+    existingHostnames: ['catatan.kaca.blog'],
+  });
+  assert.equal(internalDup.status, 'taken');
+  assert.equal(internalDup.internalTaken, true);
+  assert.equal(internalDup.canProceed, false);
+});
+
+test('Service Health summarizer computes overall status and average latency accurately', () => {
+  const mk = (id: string, status: 'operational' | 'degraded' | 'outage', latencyMs: number) => ({
+    id,
+    category: 'wildcard_dns' as const,
+    name: id,
+    target: id,
+    status,
+    latencyMs,
+    detail: 'ok',
+    checkedAt: '2026-11-27T00:00:00.000Z',
+  });
+
+  const allHealthy = summarizeServiceHealth(
+    [mk('dns1', 'operational', 20), mk('dns2', 'operational', 40)],
+    [mk('w1', 'operational', 60)],
+    [mk('api1', 'operational', 10)]
+  );
+  assert.equal(allHealthy.overallStatus, 'operational');
+  assert.equal(allHealthy.summary.operational, 4);
+  assert.equal(allHealthy.summary.avgLatencyMs, 33);
+
+  const partialDegraded = summarizeServiceHealth(
+    [mk('dns1', 'operational', 20), mk('dns2', 'degraded', 2100)],
+    [mk('w1', 'operational', 80)],
+    [mk('api1', 'operational', 10)]
+  );
+  assert.equal(partialDegraded.overallStatus, 'degraded');
+  assert.equal(partialDegraded.summary.degraded, 1);
+
+  const majorOutage = summarizeServiceHealth(
+    [mk('dns1', 'outage', 3500), mk('dns2', 'outage', 3500)],
+    [mk('w1', 'outage', 3500)],
+    [mk('api1', 'operational', 10)]
+  );
+  assert.equal(majorOutage.overallStatus, 'outage');
+  assert.equal(majorOutage.summary.outage, 3);
+});
+
+
 
 
 

@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  Activity,
   Clock,
   ExternalLink,
   FileCode2,
@@ -231,6 +232,20 @@ export function Sidebar({
               </span>
               <span className="font-mono text-[11px] tabular-nums opacity-75">
                 {counts.scheduledJobs}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                onSelectView('health');
+                onCloseMobile();
+              }}
+              className={navItemClass(activeView === 'health')}
+            >
+              <span className="inline-flex items-center gap-2 truncate">
+                <Activity className="w-4 h-4 shrink-0" />
+                <span className="truncate">{t.health}</span>
               </span>
             </button>
 

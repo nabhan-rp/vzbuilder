@@ -3,10 +3,12 @@ import { sanitizeAnalyticsConfig } from '@/lib/analyticsEngine';
 import { getEffectiveCollabShareConfig } from '@/lib/collabEngine';
 import { broadcastSiteMutationToRoom } from '@/lib/collabRoomHub';
 import {
+  DEFAULT_BLOG_DAILY_FAIR_USE_LIMIT,
   evaluateBlogPostQuota,
   validateSiteSubdomain,
 } from '@/lib/domainRules';
 import { readWorkspaceStore, writeWorkspaceStore } from '@/lib/serverStore';
+import { checkSubdomainAvailability } from '@/lib/subdomainChecker';
 import {
   DEFAULT_ADS_CONFIG,
   DEFAULT_ADVANCED_DESIGN,
@@ -56,6 +58,7 @@ export async function PATCH(
     let nextSlug = current.slug;
     let nextRoot: WildcardRootDomain = current.rootDomain;
     let nextHostname = current.hostname;
+    let availabilityWarning: string | null = null;
 
     if (
       (typeof patch.slug === 'string' && patch.slug !== current.slug) ||
@@ -74,9 +77,36 @@ export async function PATCH(
 
       if (!validation.valid) {
         return NextResponse.json(
-          { error: validation.errorMessage ?? 'Subdomain tidak valid.' },
-          { status: 400 }
+          {
+            error: validation.errorMessage ?? 'Subdomain tidak valid.',
+            code: validation.errorCode,
+          },
+          { status: validation.errorCode === 'DUPLICATE_HOSTNAME' ? 409 : 400 }
         );
+      }
+
+      const liveAvailability = await checkSubdomainAvailability({
+        slug: targetSlug,
+        rootDomain: targetRoot,
+        service: current.service,
+        accountMode: current.accountMode,
+        existingHostnames: store.sites.map((s) => s.hostname),
+        excludeHostname: current.hostname,
+      });
+
+      if (!liveAvailability.canProceed) {
+        return NextResponse.json(
+          {
+            error: liveAvailability.message,
+            code: liveAvailability.reasonCode,
+            suggestions: liveAvailability.suggestions,
+          },
+          { status: liveAvailability.status === 'taken' ? 409 : 400 }
+        );
+      }
+
+      if (liveAvailability.status === 'warning') {
+        availabilityWarning = liveAvailability.message;
       }
 
       nextSlug = validation.normalizedSlug;
@@ -92,7 +122,13 @@ export async function PATCH(
               : ('unlimited_fair_use' as const),
           dailyFairUseLimit: Math.max(
             1,
-            Math.min(100, Math.floor(Number(patch.blogLimitConfig.dailyFairUseLimit) || 10))
+            Math.min(
+              100,
+              Math.floor(
+                Number(patch.blogLimitConfig.dailyFairUseLimit) ||
+                  DEFAULT_BLOG_DAILY_FAIR_USE_LIMIT
+              )
+            )
           ),
           maxTotalPosts: Math.max(
             1,
@@ -245,7 +281,7 @@ export async function PATCH(
       actorClientId: clientIdHeader,
       actorName: clientNameHeader,
     });
-    return NextResponse.json({ site: updated });
+    return NextResponse.json({ site: updated, availabilityWarning });
   } catch {
     return NextResponse.json({ error: 'Gagal memperbarui situs.' }, { status: 400 });
   }

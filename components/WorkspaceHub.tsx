@@ -20,7 +20,9 @@ import type {
   PortalHost,
   ServiceType,
   SiteProject,
+  WildcardRootDomain,
 } from '@/lib/types';
+import { SubdomainCheckerWidget } from './SubdomainCheckerWidget';
 
 interface WorkspaceHubProps {
   lang: Language;
@@ -30,7 +32,10 @@ interface WorkspaceHubProps {
   scheduledJobCount: number;
   loading: boolean;
   onChangeFilter: (filter: ServiceType | 'all') => void;
-  onOpenCreate: (presetService?: ServiceType) => void;
+  onOpenCreate: (
+    presetService?: ServiceType,
+    presetSubdomain?: { slug: string; rootDomain: WildcardRootDomain }
+  ) => void;
   onOpenEditor: (site: SiteProject) => void;
   onPreviewSite: (site: SiteProject) => void;
   onOpenShortlink: (site: SiteProject) => void;
@@ -226,6 +231,14 @@ export function WorkspaceHub({
           </button>
         </div>
       </section>
+
+      {/* Live Subdomain Availability Checker & System Reserved Guard Widget */}
+      <SubdomainCheckerWidget
+        lang={lang}
+        onUseSubdomain={({ service, slug, rootDomain }) =>
+          onOpenCreate(service, { slug, rootDomain })
+        }
+      />
 
       {/* Filter Bar + Sites Data Table */}
       <section aria-label="Daftar Situs" className="space-y-4">

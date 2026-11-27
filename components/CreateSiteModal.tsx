@@ -8,23 +8,32 @@ import {
   validateSiteSubdomain,
 } from '@/lib/domainRules';
 import { UI_COPY } from '@/lib/i18n';
+import { writeCachedLegalConsent } from '@/lib/legalConsent';
 import { SERVICE_BRANDS } from '@/lib/serviceBrand';
 import { getTemplatesForService } from '@/lib/templates';
 import type {
   BuilderAccountMode,
   Language,
+  LegalConsentRecord,
   ServiceType,
   SiteProject,
+  SubdomainAvailabilityResult,
   WildcardRootDomain,
 } from '@/lib/types';
+import { LegalConsentScrollBox } from './LegalConsentScrollBox';
+import { SubdomainAvailabilityStatus } from './SubdomainAvailabilityStatus';
 
 interface CreateSiteModalProps {
   isOpen: boolean;
   lang: Language;
   presetService?: ServiceType;
+  presetSlug?: string;
+  presetRootDomain?: WildcardRootDomain;
   existingHostnames: string[];
   ownerEmail: string;
-  onCreated: (site: SiteProject) => void;
+  existingConsent?: LegalConsentRecord | null;
+  onConsentSaved?: (record: LegalConsentRecord) => void;
+  onCreated: (site: SiteProject, availabilityWarning?: string | null) => void;
   onClose: () => void;
 }
 
@@ -32,8 +41,12 @@ export function CreateSiteModal({
   isOpen,
   lang,
   presetService,
+  presetSlug,
+  presetRootDomain,
   existingHostnames,
   ownerEmail,
+  existingConsent,
+  onConsentSaved,
   onCreated,
   onClose,
 }: CreateSiteModalProps) {
@@ -43,6 +56,10 @@ export function CreateSiteModal({
     initialService === 'business' ? 'business' : 'personal';
   const initialRules = getAllowedDomainsForService(initialService, initialMode);
   const initialTemplates = getTemplatesForService(initialService);
+  const initialRootDomain =
+    presetRootDomain && initialRules.allowedDomains.includes(presetRootDomain)
+      ? presetRootDomain
+      : initialRules.defaultDomain;
 
   const [service, setService] = useState<ServiceType>(initialService);
   const [accountMode, setAccountMode] = useState<BuilderAccountMode>(initialMode);
@@ -50,10 +67,15 @@ export function CreateSiteModal({
     initialTemplates[0]?.id ?? ''
   );
   const [name, setName] = useState('');
-  const [slug, setSlug] = useState('');
-  const [slugTouched, setSlugTouched] = useState(false);
-  const [rootDomain, setRootDomain] = useState<WildcardRootDomain>(initialRules.defaultDomain);
+  const [slug, setSlug] = useState(presetSlug ? sanitizeSlug(presetSlug) : '');
+  const [slugTouched, setSlugTouched] = useState(Boolean(presetSlug));
+  const [rootDomain, setRootDomain] = useState<WildcardRootDomain>(initialRootDomain);
   const [seoDescription, setSeoDescription] = useState('');
+  const [consentScrolledToBottom, setConsentScrolledToBottom] = useState(false);
+  const [consentChecked, setConsentChecked] = useState(false);
+  const [liveChecking, setLiveChecking] = useState(false);
+  const [liveAvailability, setLiveAvailability] =
+    useState<SubdomainAvailabilityResult | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
 
@@ -109,6 +131,18 @@ export function CreateSiteModal({
       setServerError(liveValidation.errorMessage ?? 'Subdomain tidak valid.');
       return;
     }
+    if (liveAvailability && !liveAvailability.canProceed) {
+      setServerError(liveAvailability.message);
+      return;
+    }
+    if (!consentScrolledToBottom || !consentChecked) {
+      setServerError(
+        lang === 'id'
+          ? 'Harap gulir Syarat & Ketentuan serta Kebijakan Privasi hingga bawah lalu centang kotak persetujuan.'
+          : 'Please scroll the Terms & Privacy document to the bottom and check the agreement box.'
+      );
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -124,14 +158,25 @@ export function CreateSiteModal({
           templateId: effectiveTemplateId,
           seoDescription: seoDescription.trim(),
           ownerEmail,
+          legalConsentAccepted: consentChecked,
+          legalScrolledToBottom: consentScrolledToBottom,
         }),
       });
-      const data = (await res.json()) as { site?: SiteProject; error?: string };
+      const data = (await res.json()) as {
+        site?: SiteProject;
+        legalConsent?: LegalConsentRecord | null;
+        availabilityWarning?: string | null;
+        error?: string;
+      };
       if (!res.ok || !data.site) {
         setServerError(data.error ?? 'Gagal membuat situs.');
         return;
       }
-      onCreated(data.site);
+      if (data.legalConsent) {
+        writeCachedLegalConsent(data.legalConsent);
+        onConsentSaved?.(data.legalConsent);
+      }
+      onCreated(data.site, data.availabilityWarning);
     } catch {
       setServerError('Kesalahan jaringan saat membuat situs.');
     } finally {
@@ -363,6 +408,23 @@ export function CreateSiteModal({
                 </p>
               )}
             </div>
+
+            <SubdomainAvailabilityStatus
+              lang={lang}
+              slug={slug || name}
+              rootDomain={rootDomain}
+              service={effectiveService}
+              accountMode={accountMode}
+              onSelectSuggestion={(altSlug) => {
+                setSlugTouched(true);
+                setSlug(altSlug);
+                setServerError(null);
+              }}
+              onStateChange={({ checking, result }) => {
+                setLiveChecking(checking);
+                setLiveAvailability(result);
+              }}
+            />
           </div>
 
           {/* SEO Description */}
@@ -383,6 +445,17 @@ export function CreateSiteModal({
             />
           </div>
 
+          <LegalConsentScrollBox
+            lang={lang}
+            ownerEmail={ownerEmail}
+            existingConsent={existingConsent}
+            onConsentChange={({ scrolledToBottom, checked }) => {
+              setConsentScrolledToBottom(scrolledToBottom);
+              setConsentChecked(checked);
+              if (serverError) setServerError(null);
+            }}
+          />
+
           {serverError && (
             <div className="p-3 rounded-lg border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-950/30 text-xs text-red-700 dark:text-red-300">
               {serverError}
@@ -399,8 +472,14 @@ export function CreateSiteModal({
             </button>
             <button
               type="submit"
-              disabled={submitting}
-              className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+              disabled={
+                submitting ||
+                liveChecking ||
+                !consentScrolledToBottom ||
+                !consentChecked ||
+                (liveAvailability !== null && !liveAvailability.canProceed)
+              }
+              className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold cursor-pointer"
             >
               {submitting ? t.submitting : t.submit}
             </button>

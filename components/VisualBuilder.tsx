@@ -55,6 +55,7 @@ import { MultiModeTextEditor } from './MultiModeTextEditor';
 import type { ShortlinkModalTarget } from './ShortlinkModal';
 import { SiteAdsPanel } from './SiteAdsPanel';
 import { SiteAnalyticsPanel } from './SiteAnalyticsPanel';
+import { SubdomainAvailabilityStatus } from './SubdomainAvailabilityStatus';
 import { TemplatesThemesPanel } from './TemplatesThemesPanel';
 import { TenantSiteRenderer } from './TenantSiteRenderer';
 
@@ -201,6 +202,7 @@ export function VisualBuilder({
   const [studioTab, setStudioTab] = useState<StudioTab>(
     site.service === 'blog' ? 'posts' : site.service === 'business' ? 'products' : 'canvas'
   );
+  const [initialSavedHostname] = useState<string>(site.hostname);
   const [selectedBlockId, setSelectedBlockId] = useState<string>(site.blocks[0]?.id ?? '');
   const [viewport, setViewport] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
   const [consoleLogs, setConsoleLogs] = useState<SandboxConsoleEntry[]>([]);
@@ -1669,6 +1671,22 @@ export function VisualBuilder({
                 {lang === 'id' ? domainRules.reasonId : domainRules.reasonEn}
               </p>
 
+              <SubdomainAvailabilityStatus
+                lang={lang}
+                slug={site.slug}
+                rootDomain={site.rootDomain}
+                service={site.service}
+                accountMode={site.accountMode}
+                excludeHostname={initialSavedHostname}
+                onSelectSuggestion={(altSlug) =>
+                  onChangeSite({
+                    ...site,
+                    slug: altSlug,
+                    hostname: `${altSlug}.${site.rootDomain}`,
+                  })
+                }
+              />
+
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                   SEO Title (&lt;title&gt; &amp; og:title)
@@ -1802,7 +1820,7 @@ export function VisualBuilder({
                           ...site,
                           blogLimitConfig: {
                             ...blogLimitCfg,
-                            dailyFairUseLimit: Math.max(1, Math.min(100, Number(e.target.value) || 10)),
+                            dailyFairUseLimit: Math.max(1, Math.min(100, Number(e.target.value) || 25)),
                           },
                         })
                       }

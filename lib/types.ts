@@ -419,6 +419,15 @@ export interface AbuseEmailDeliverySummary {
   reporterReceiptSent: boolean;
 }
 
+export interface LegalConsentRecord {
+  email: string;
+  legalVersion: string;
+  acceptedTerms: boolean;
+  acceptedPrivacy: boolean;
+  acceptedAt: string;
+  source: 'sso_onboarding' | 'create_site';
+}
+
 export interface WorkspaceStoreData {
   sites: SiteProject[];
   jobs: AutoPostJob[];
@@ -429,6 +438,7 @@ export interface WorkspaceStoreData {
   shortlinks?: ShortlinkEntry[];
   analyticsEvents?: AnalyticsEventRecord[];
   communityTemplates?: CommunityTemplateRecord[];
+  legalConsents?: LegalConsentRecord[];
 }
 
 export interface AuthSessionUser {
@@ -441,11 +451,101 @@ export interface AuthSessionUser {
   provider: 'auth0_galbay' | 'local_preview';
 }
 
+export type SubdomainAvailabilityStatus =
+  | 'available'
+  | 'taken'
+  | 'reserved'
+  | 'invalid'
+  | 'warning';
+
+export interface SubdomainDnsProbeSummary {
+  checked: boolean;
+  ok: boolean;
+  timedOut: boolean;
+  hasRecords: boolean;
+  aRecords: string[];
+  aaaaRecords: string[];
+  cnameRecords: string[];
+  matchesWildcardBaseline: boolean;
+  latencyMs: number;
+}
+
+export interface SubdomainHttpProbeSummary {
+  checked: boolean;
+  ok: boolean;
+  timedOut: boolean;
+  statusCode: number | null;
+  hasContent: boolean;
+  bodyBytes: number;
+  titlePreview?: string | null;
+  redirectLocation?: string | null;
+  serverHeader?: string | null;
+  matchesWildcardBaseline: boolean;
+  latencyMs: number;
+}
+
+export interface SubdomainAvailabilityResult {
+  hostname: string;
+  normalizedSlug: string;
+  rootDomain: WildcardRootDomain;
+  status: SubdomainAvailabilityStatus;
+  canProceed: boolean;
+  reasonCode:
+    | 'AVAILABLE'
+    | 'INVALID_SLUG'
+    | 'DOMAIN_NOT_ALLOWED'
+    | 'RESERVED_SYSTEM'
+    | 'TAKEN_INTERNAL_STORE'
+    | 'TAKEN_LIVE_HTTP'
+    | 'TAKEN_LIVE_REDIRECT'
+    | 'TAKEN_LIVE_DNS'
+    | 'PROBE_TIMEOUT_WARNING';
+  message: string;
+  reservedMatchRule?: string | null;
+  internalTaken: boolean;
+  wildcardDetected: boolean;
+  dns: SubdomainDnsProbeSummary;
+  http: SubdomainHttpProbeSummary;
+  suggestions: string[];
+  checkedAt: string;
+}
+
+export type ServiceHealthStatus = 'operational' | 'degraded' | 'outage';
+
+export interface ServiceHealthItem {
+  id: string;
+  category: 'wildcard_dns' | 'worker_portal' | 'api_endpoint';
+  name: string;
+  target: string;
+  status: ServiceHealthStatus;
+  latencyMs: number;
+  httpStatus?: number | null;
+  detail: string;
+  records?: string[];
+  checkedAt: string;
+}
+
+export interface ServiceHealthSnapshot {
+  overallStatus: ServiceHealthStatus;
+  checkedAt: string;
+  summary: {
+    total: number;
+    operational: number;
+    degraded: number;
+    outage: number;
+    avgLatencyMs: number;
+  };
+  wildcardDns: ServiceHealthItem[];
+  workers: ServiceHealthItem[];
+  apiEndpoints: ServiceHealthItem[];
+}
+
 export type ActiveWorkspaceView =
   | 'hub'
   | 'assets'
   | 'editor'
   | 'autopost'
+  | 'health'
   | 'legal'
   | 'changelog'
   | 'moderation'

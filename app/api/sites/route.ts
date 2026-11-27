@@ -1,10 +1,19 @@
 import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import {
+  DEFAULT_BLOG_DAILY_FAIR_USE_LIMIT,
+  DEFAULT_BLOG_FIXED_CAP_FALLBACK,
   getAllowedDomainsForService,
   validateSiteSubdomain,
 } from '@/lib/domainRules';
+import {
+  CURRENT_LEGAL_VERSION,
+  isValidConsentEmail,
+  normalizeConsentEmail,
+  upsertLegalConsentRecord,
+} from '@/lib/legalConsent';
 import { readWorkspaceStore, writeWorkspaceStore } from '@/lib/serverStore';
+import { checkSubdomainAvailability } from '@/lib/subdomainChecker';
 import {
   DEFAULT_BLOG_SETTINGS,
   DEFAULT_BUILDER_SETTINGS,
@@ -152,7 +161,19 @@ export async function POST(req: NextRequest) {
       templateId?: unknown;
       seoDescription?: unknown;
       ownerEmail?: unknown;
+      legalConsentAccepted?: unknown;
+      legalScrolledToBottom?: unknown;
     };
+
+    if (body.legalConsentAccepted !== true || body.legalScrolledToBottom !== true) {
+      return NextResponse.json(
+        {
+          error:
+            'Wajib membaca & menggulir Syarat & Ketentuan serta Kebijakan Privasi hingga bawah lalu mencentang persetujuan sebelum membuat situs baru.',
+        },
+        { status: 400 }
+      );
+    }
 
     const name = typeof body.name === 'string' ? body.name.trim() : '';
     if (name.length < 2 || name.length > 80) {
@@ -195,9 +216,32 @@ export async function POST(req: NextRequest) {
           error: validation.errorMessage ?? 'Subdomain tidak valid.',
           code: validation.errorCode,
         },
-        { status: 400 }
+        { status: validation.errorCode === 'DUPLICATE_HOSTNAME' ? 409 : 400 }
       );
     }
+
+    const liveAvailability = await checkSubdomainAvailability({
+      slug: typeof body.slug === 'string' && body.slug.trim() ? body.slug : name,
+      rootDomain: requestedRoot,
+      service: effectiveService,
+      accountMode,
+      existingHostnames: store.sites.map((s) => s.hostname),
+    });
+
+    if (!liveAvailability.canProceed) {
+      const statusCode = liveAvailability.status === 'taken' ? 409 : 400;
+      return NextResponse.json(
+        {
+          error: liveAvailability.message,
+          code: liveAvailability.reasonCode,
+          suggestions: liveAvailability.suggestions,
+        },
+        { status: statusCode }
+      );
+    }
+
+    const availabilityWarning =
+      liveAvailability.status === 'warning' ? liveAvailability.message : null;
 
     const nowIso = new Date().toISOString();
     const siteId = `site_${effectiveService}_${crypto.randomUUID().slice(0, 8)}`;
@@ -230,6 +274,14 @@ export async function POST(req: NextRequest) {
       seoTitle: `${name} · ${validation.hostname}`,
       seoDescription: seoDesc,
       templateId: starterTemplate?.id,
+      blogLimitConfig:
+        effectiveService === 'blog'
+          ? {
+              mode: 'unlimited_fair_use',
+              dailyFairUseLimit: DEFAULT_BLOG_DAILY_FAIR_USE_LIMIT,
+              maxTotalPosts: DEFAULT_BLOG_FIXED_CAP_FALLBACK,
+            }
+          : undefined,
       builderSettings:
         effectiveService === 'builder'
           ? starterTemplate && starterTemplate.service === 'builder'
@@ -307,9 +359,28 @@ export async function POST(req: NextRequest) {
     };
 
     store.sites.unshift(newSite);
+    const consentEmail = normalizeConsentEmail(ownerEmail);
+    const consentRecord = isValidConsentEmail(consentEmail)
+      ? {
+          email: consentEmail,
+          legalVersion: CURRENT_LEGAL_VERSION,
+          acceptedTerms: true,
+          acceptedPrivacy: true,
+          acceptedAt: nowIso,
+          source: 'create_site' as const,
+        }
+      : null;
+
+    if (consentRecord) {
+      store.legalConsents = upsertLegalConsentRecord(store.legalConsents, consentRecord);
+    }
+
     writeWorkspaceStore(store);
 
-    return NextResponse.json({ site: newSite }, { status: 201 });
+    return NextResponse.json(
+      { site: newSite, legalConsent: consentRecord, availabilityWarning },
+      { status: 201 }
+    );
   } catch {
     return NextResponse.json({ error: 'Payload JSON tidak valid.' }, { status: 400 });
   }

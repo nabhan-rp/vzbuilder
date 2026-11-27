@@ -1,7 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  DEFAULT_BLOG_DAILY_FAIR_USE_LIMIT,
+  DEFAULT_BLOG_FIXED_CAP_FALLBACK,
+  LEGACY_BLOG_DAILY_FAIR_USE_LIMIT,
+} from './domainRules';
 import { createInitialWorkspaceStore } from './seedData';
-import type { SiteMediaAsset, WorkspaceStoreData } from './types';
+import type { SiteMediaAsset, SiteProject, WorkspaceStoreData } from './types';
 
 const STORE_DIR = path.resolve(process.cwd(), '.vz-builder-data');
 const STORE_FILE = path.resolve(STORE_DIR, 'workspace.store');
@@ -36,6 +41,30 @@ function cloneStore(data: WorkspaceStoreData): WorkspaceStoreData {
   return JSON.parse(JSON.stringify(data)) as WorkspaceStoreData;
 }
 
+function normalizeBlogSitesQuota(sites: SiteProject[]): {
+  sites: SiteProject[];
+  upgraded: boolean;
+} {
+  let upgraded = false;
+  const next = sites.map((s) => {
+    if (s.service !== 'blog') return s;
+    const cfg = s.blogLimitConfig;
+    if (!cfg || cfg.dailyFairUseLimit === LEGACY_BLOG_DAILY_FAIR_USE_LIMIT) {
+      upgraded = true;
+      return {
+        ...s,
+        blogLimitConfig: {
+          mode: cfg?.mode ?? 'unlimited_fair_use',
+          dailyFairUseLimit: DEFAULT_BLOG_DAILY_FAIR_USE_LIMIT,
+          maxTotalPosts: cfg?.maxTotalPosts ?? DEFAULT_BLOG_FIXED_CAP_FALLBACK,
+        },
+      };
+    }
+    return s;
+  });
+  return { sites: next, upgraded };
+}
+
 export function readWorkspaceStore(): WorkspaceStoreData {
   // 1. Prefer persisted local file store in Node.js environments
   try {
@@ -47,21 +76,25 @@ export function readWorkspaceStore(): WorkspaceStoreData {
         const missingCatatanCollab = parsed.sites.some(
           (s) => s.id === 'site_blog_catatan' && !s.collabShare
         );
+        const quotaMigration = normalizeBlogSitesQuota(parsed.sites);
         const needsBackfill =
           !Array.isArray(parsed.mediaFolders) ||
           !Array.isArray(parsed.analyticsEvents) ||
           !Array.isArray(parsed.communityTemplates) ||
-          missingCatatanCollab;
+          !Array.isArray(parsed.legalConsents) ||
+          missingCatatanCollab ||
+          quotaMigration.upgraded;
         const seedFallback = needsBackfill ? createInitialWorkspaceStore() : null;
-        const backfilledSites = missingCatatanCollab && seedFallback
-          ? parsed.sites.map((s) => {
-              if (s.id === 'site_blog_catatan' && !s.collabShare) {
-                const seedCatatan = seedFallback.sites.find((st) => st.id === 'site_blog_catatan');
-                return { ...s, collabShare: seedCatatan?.collabShare };
-              }
-              return s;
-            })
-          : parsed.sites;
+        const backfilledSites =
+          missingCatatanCollab && seedFallback
+            ? quotaMigration.sites.map((s) => {
+                if (s.id === 'site_blog_catatan' && !s.collabShare) {
+                  const seedCatatan = seedFallback.sites.find((st) => st.id === 'site_blog_catatan');
+                  return { ...s, collabShare: seedCatatan?.collabShare };
+                }
+                return s;
+              })
+            : quotaMigration.sites;
         const loaded: WorkspaceStoreData = {
           sites: backfilledSites,
           jobs: parsed.jobs,
@@ -78,6 +111,9 @@ export function readWorkspaceStore(): WorkspaceStoreData {
           communityTemplates: Array.isArray(parsed.communityTemplates)
             ? parsed.communityTemplates
             : seedFallback?.communityTemplates ?? [],
+          legalConsents: Array.isArray(parsed.legalConsents)
+            ? parsed.legalConsents
+            : [],
         };
         globalThis.__vzBuilderMemoryStore = cloneStore(loaded);
         if (needsBackfill) {
@@ -93,8 +129,10 @@ export function readWorkspaceStore(): WorkspaceStoreData {
   // 2. Fallback to isolate in-memory store for Cloudflare Workers runtime
   if (globalThis.__vzBuilderMemoryStore) {
     const mem = cloneStore(globalThis.__vzBuilderMemoryStore);
+    const quotaMigration = normalizeBlogSitesQuota(mem.sites);
     return {
       ...mem,
+      sites: quotaMigration.sites,
       media: Array.isArray(mem.media) ? mem.media : [],
       mediaFolders: Array.isArray(mem.mediaFolders) ? mem.mediaFolders : [],
       shortlinks: Array.isArray(mem.shortlinks) ? mem.shortlinks : [],
@@ -102,13 +140,16 @@ export function readWorkspaceStore(): WorkspaceStoreData {
       communityTemplates: Array.isArray(mem.communityTemplates)
         ? mem.communityTemplates
         : [],
+      legalConsents: Array.isArray(mem.legalConsents) ? mem.legalConsents : [],
     };
   }
 
   // 3. Initialize clean seed store
   const initialSeed = createInitialWorkspaceStore();
+  const initialQuota = normalizeBlogSitesQuota(initialSeed.sites);
   const initial: WorkspaceStoreData = {
     ...initialSeed,
+    sites: initialQuota.sites,
     media: Array.isArray(initialSeed.media) ? initialSeed.media : [],
     mediaFolders: Array.isArray(initialSeed.mediaFolders)
       ? initialSeed.mediaFolders
@@ -119,6 +160,9 @@ export function readWorkspaceStore(): WorkspaceStoreData {
       : [],
     communityTemplates: Array.isArray(initialSeed.communityTemplates)
       ? initialSeed.communityTemplates
+      : [],
+    legalConsents: Array.isArray(initialSeed.legalConsents)
+      ? initialSeed.legalConsents
       : [],
   };
   globalThis.__vzBuilderMemoryStore = cloneStore(initial);
@@ -137,6 +181,9 @@ export function writeWorkspaceStore(data: WorkspaceStoreData): void {
       : [],
     communityTemplates: Array.isArray(data.communityTemplates)
       ? data.communityTemplates
+      : [],
+    legalConsents: Array.isArray(data.legalConsents)
+      ? data.legalConsents.slice(-2000)
       : [],
   };
   globalThis.__vzBuilderMemoryStore = cloneStore(normalized);

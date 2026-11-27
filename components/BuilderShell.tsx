@@ -13,6 +13,13 @@ import {
   resolveIncomingHost,
   resolvePortalNavigationAction,
 } from '@/lib/domainRules';
+import {
+  CURRENT_LEGAL_VERSION,
+  findValidLegalConsentRecord,
+  readCachedLegalConsent,
+  upsertLegalConsentRecord,
+  writeCachedLegalConsent,
+} from '@/lib/legalConsent';
 import { getPortalBrandMeta } from '@/lib/serviceBrand';
 import type {
   ActiveWorkspaceView,
@@ -20,6 +27,7 @@ import type {
   AutoPostJob,
   AutoPostLog,
   Language,
+  LegalConsentRecord,
   LegalTabId,
   MediaFolder,
   PortalHost,
@@ -28,6 +36,7 @@ import type {
   SiteMediaAsset,
   SiteProject,
   ThemeMode,
+  WildcardRootDomain,
   WorkspaceStoreData,
 } from '@/lib/types';
 import { AbuseInboxView } from './AbuseInboxView';
@@ -35,8 +44,10 @@ import { Auth0Modal } from './Auth0Modal';
 import { AutoPostView } from './AutoPostView';
 import { BrandFooter } from './BrandFooter';
 import { CreateSiteModal } from './CreateSiteModal';
+import { FirstLoginConsentModal } from './FirstLoginConsentModal';
 import { ChangelogView, LegalCenterView } from './LegalCenterView';
 import { MediaLibraryPanel } from './MediaLibraryPanel';
+import { ServiceHealthView } from './ServiceHealthView';
 import { ShortlinkModal, type ShortlinkModalTarget } from './ShortlinkModal';
 import { Sidebar } from './Sidebar';
 import { TenantSiteRenderer } from './TenantSiteRenderer';
@@ -110,6 +121,9 @@ export function BuilderShell({
   const [shortlinks, setShortlinks] = useState<ShortlinkEntry[]>(
     initialData.shortlinks ?? []
   );
+  const [legalConsents, setLegalConsents] = useState<LegalConsentRecord[]>(
+    initialData.legalConsents ?? []
+  );
 
   const [activeSiteId, setActiveSiteId] = useState<string | null>(
     initialTenantMatch ? initialTenantMatch.id : null
@@ -120,7 +134,12 @@ export function BuilderShell({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [createPreset, setCreatePreset] = useState<ServiceType | undefined>(undefined);
+  const [createPresetSlug, setCreatePresetSlug] = useState<string | undefined>(undefined);
+  const [createPresetRootDomain, setCreatePresetRootDomain] = useState<
+    WildcardRootDomain | undefined
+  >(undefined);
   const [authOpen, setAuthOpen] = useState(false);
+  const [firstLoginConsentEmail, setFirstLoginConsentEmail] = useState<string | null>(null);
   const [shortlinkTarget, setShortlinkTarget] = useState<ShortlinkModalTarget | null>(null);
 
   const [user, setUser] = useState<AuthSessionUser>({
@@ -239,11 +258,62 @@ export function BuilderShell({
     };
   }, [user.isAuthenticated, user.sub, auth0Domain, auth0ClientId]);
 
+  // Verify server & browser consent state whenever an SSO user logs in
+  useEffect(() => {
+    if (!user.isAuthenticated || !user.email) {
+      return;
+    }
+
+    let active = true;
+    const email = user.email;
+
+    void (async () => {
+      const cached = readCachedLegalConsent(email);
+      try {
+        const res = await fetch(
+          `/api/legal/consent?email=${encodeURIComponent(email)}`,
+          { cache: 'no-store' }
+        );
+        if (!active) return;
+        if (res.ok) {
+          const data = (await res.json()) as {
+            hasAccepted?: boolean;
+            record?: LegalConsentRecord | null;
+          };
+          if (data.hasAccepted && data.record) {
+            writeCachedLegalConsent(data.record);
+            setLegalConsents((prev) => upsertLegalConsentRecord(prev, data.record!));
+            setFirstLoginConsentEmail(null);
+          } else if (cached && cached.legalVersion === CURRENT_LEGAL_VERSION) {
+            setLegalConsents((prev) => upsertLegalConsentRecord(prev, cached));
+            setFirstLoginConsentEmail(null);
+          } else {
+            setFirstLoginConsentEmail(email);
+          }
+        }
+      } catch {
+        if (!active) return;
+        if (cached && cached.legalVersion === CURRENT_LEGAL_VERSION) {
+          setLegalConsents((prev) => upsertLegalConsentRecord(prev, cached));
+          setFirstLoginConsentEmail(null);
+        } else {
+          setFirstLoginConsentEmail(email);
+        }
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [user.isAuthenticated, user.email]);
+
   useEffect(() => {
     document.title =
       activeView === 'moderation'
         ? `Kotak Masuk Abuse — ${getPortalBrandMeta(activeHost).brandName}`
-        : getPortalBrandMeta(activeHost).pageTitle;
+        : activeView === 'health'
+          ? `Service Health — ${getPortalBrandMeta(activeHost).brandName}`
+          : getPortalBrandMeta(activeHost).pageTitle;
   }, [activeHost, activeView]);
 
   const navigateView = (nextView: ActiveWorkspaceView) => {
@@ -312,13 +382,21 @@ export function BuilderShell({
           status: 'published',
         }),
       });
-      const data = (await res.json()) as { site?: SiteProject; error?: string };
+      const data = (await res.json()) as {
+        site?: SiteProject;
+        availabilityWarning?: string | null;
+        error?: string;
+      };
       if (!res.ok || !data.site) {
         showToast(data.error ?? 'Gagal menyimpan situs.');
         return;
       }
       setSites((prev) => prev.map((s) => (s.id === data.site!.id ? data.site! : s)));
-      showToast(`Dipublikasikan ke https://${data.site.hostname}`);
+      showToast(
+        data.availabilityWarning
+          ? `Dipublikasikan ke https://${data.site.hostname} (Peringatan probe DNS/HTTP timeout)`
+          : `Dipublikasikan ke https://${data.site.hostname}`
+      );
     } finally {
       setSavingSite(false);
     }
@@ -401,6 +479,8 @@ export function BuilderShell({
         onSelectView={(view) => navigateView(view)}
         onOpenCreateSite={(preset) => {
           setCreatePreset(preset);
+          setCreatePresetSlug(undefined);
+          setCreatePresetRootDomain(undefined);
           setCreateOpen(true);
         }}
         onOpenAuth={() => setAuthOpen(true)}
@@ -452,8 +532,10 @@ export function BuilderShell({
               scheduledJobCount={jobs.filter((j) => j.status === 'scheduled').length}
               loading={false}
               onChangeFilter={setServiceFilter}
-              onOpenCreate={(preset) => {
+              onOpenCreate={(preset, presetSubdomain) => {
                 setCreatePreset(preset);
+                setCreatePresetSlug(presetSubdomain?.slug);
+                setCreatePresetRootDomain(presetSubdomain?.rootDomain);
                 setCreateOpen(true);
               }}
               onOpenEditor={(site) => {
@@ -501,6 +583,7 @@ export function BuilderShell({
 
           {activeView === 'editor' && activeSite && (
             <VisualBuilder
+              key={activeSite.id}
               lang={lang}
               site={activeSite}
               media={media}
@@ -538,6 +621,8 @@ export function BuilderShell({
               }}
             />
           )}
+
+          {activeView === 'health' && <ServiceHealthView lang={lang} />}
 
           {activeView === 'legal' && (
             <LegalCenterView
@@ -582,20 +667,50 @@ export function BuilderShell({
       </div>
 
       <CreateSiteModal
-        key={createOpen ? `open-${createPreset ?? 'all'}` : 'create-closed'}
+        key={
+          createOpen
+            ? `open-${createPreset ?? 'all'}-${createPresetSlug ?? ''}-${createPresetRootDomain ?? ''}`
+            : 'create-closed'
+        }
         isOpen={createOpen}
         lang={lang}
         presetService={createPreset}
+        presetSlug={createPresetSlug}
+        presetRootDomain={createPresetRootDomain}
         existingHostnames={sites.map((s) => s.hostname)}
         ownerEmail={user.email || 'nabhan@vz.gay'}
-        onCreated={(newSite) => {
+        existingConsent={findValidLegalConsentRecord(
+          legalConsents,
+          user.email || 'nabhan@vz.gay',
+          CURRENT_LEGAL_VERSION
+        )}
+        onConsentSaved={(record) =>
+          setLegalConsents((prev) => upsertLegalConsentRecord(prev, record))
+        }
+        onCreated={(newSite, availabilityWarning) => {
           setSites((prev) => [newSite, ...prev]);
           setActiveSiteId(newSite.id);
           setCreateOpen(false);
           setActiveView('editor');
-          showToast(`Subdomain https://${newSite.hostname} aktif!`);
+          showToast(
+            availabilityWarning
+              ? `Subdomain https://${newSite.hostname} aktif! (Catatan: probe DNS/HTTP sempat timeout)`
+              : `Subdomain https://${newSite.hostname} aktif!`
+          );
         }}
         onClose={() => setCreateOpen(false)}
+      />
+
+      <FirstLoginConsentModal
+        key={user.email ? `sso-consent-${user.email}` : 'sso-consent-anon'}
+        isOpen={Boolean(user.isAuthenticated && user.email && firstLoginConsentEmail === user.email)}
+        lang={lang}
+        email={user.email}
+        onAccepted={(record) => {
+          setLegalConsents((prev) => upsertLegalConsentRecord(prev, record));
+          setFirstLoginConsentEmail(null);
+          showToast('Persetujuan Syarat & Ketentuan serta Kebijakan Privasi tersimpan.');
+        }}
       />
 
       <Auth0Modal

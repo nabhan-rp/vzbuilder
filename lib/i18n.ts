@@ -13,6 +13,7 @@ export const UI_COPY: Record<
       automation: string;
       assets: string;
       autopost: string;
+      health: string;
       legal: string;
       changelog: string;
       ownerSection: string;
@@ -133,6 +134,7 @@ export const UI_COPY: Record<
       automation: 'Otomasi & Aset',
       assets: 'Manajer Aset & Media',
       autopost: 'Auto-Posting Terjadwal',
+      health: 'Service Health',
       legal: 'Legal & Kepatuhan',
       changelog: 'Pembaruan (Changelog)',
       ownerSection: 'Moderasi Owner',
@@ -257,6 +259,7 @@ export const UI_COPY: Record<
       automation: 'Automation & Assets',
       assets: 'Asset & Media Manager',
       autopost: 'Scheduled Auto-Posting',
+      health: 'Service Health',
       legal: 'Legal & Compliance',
       changelog: 'Updates (Changelog)',
       ownerSection: 'Owner Moderation',

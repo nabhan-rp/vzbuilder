@@ -94,7 +94,7 @@ export const LEGAL_DOCS: Record<
         heading: '3. Kepatuhan Hukum Republik Indonesia (UU ITE, UU PDP & PSE Komdigi)',
         paragraphs: [
           'Pengoperasian layanan tunduk pada hukum Republik Indonesia, termasuk UU No. 27 Tahun 2022 tentang Pelindungan Data Pribadi (UU PDP), UU Informasi dan Transaksi Elektronik (UU ITE), serta regulasi Penyelenggara Sistem Elektronik (PSE) Lingkup Privat Kementerian Komunikasi dan Digital (Komdigi).',
-          'Pengguna bertanggung jawab penuh atas legalitas barang/jasa yang dijual melalui VZ Business (*.jajanan.online) dan keaslian artikel yang diterbitkan otomatis melalui Go-Blog (*.kaca.blog).',
+          'Pengguna bertanggung jawab penuh atas legalitas barang/jasa yang dijual melalui VZ Business (*.jajanan.online) dan keaslian artikel yang diterbitkan otomatis melalui Go-Blog (*.kaca.blog), dengan kuota wajar bawaan 25 artikel/hari per situs Go-Blog.',
         ],
       },
     ],
