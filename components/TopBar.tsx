@@ -117,15 +117,17 @@ export function TopBar({
   const viewLabel =
     activeView === 'editor' && activeSite
       ? activeSite.hostname
-      : activeView === 'autopost'
-        ? UI_COPY[lang].nav.autopost
-        : activeView === 'legal'
-          ? UI_COPY[lang].nav.legal
-          : activeView === 'changelog'
-            ? UI_COPY[lang].nav.changelog
-            : activeView === 'moderation'
-              ? UI_COPY[lang].nav.moderation
-              : UI_COPY[lang].nav.hubAll;
+      : activeView === 'assets'
+        ? UI_COPY[lang].nav.assets
+        : activeView === 'autopost'
+          ? UI_COPY[lang].nav.autopost
+          : activeView === 'legal'
+            ? UI_COPY[lang].nav.legal
+            : activeView === 'changelog'
+              ? UI_COPY[lang].nav.changelog
+              : activeView === 'moderation'
+                ? UI_COPY[lang].nav.moderation
+                : UI_COPY[lang].nav.hubAll;
 
   return (
     <header className="sticky top-0 z-30 h-14 border-b border-slate-200 dark:border-[#232732] bg-white/95 dark:bg-[#13161C]/95 backdrop-blur-xs px-4 flex items-center justify-between gap-4">

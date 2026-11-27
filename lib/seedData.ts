@@ -465,5 +465,76 @@ export function createInitialWorkspaceStore(): WorkspaceStoreData {
       },
     ],
     abuseReports: [],
+    mediaFolders: [
+      {
+        id: 'fld_brand',
+        name: 'Brand',
+        parentId: null,
+        path: '/Brand',
+        createdAt: '2026-11-20T08:00:00.000Z',
+      },
+      {
+        id: 'fld_produk',
+        name: 'Produk',
+        parentId: null,
+        path: '/Produk',
+        createdAt: '2026-11-20T08:05:00.000Z',
+      },
+      {
+        id: 'fld_artikel',
+        name: 'Artikel',
+        parentId: null,
+        path: '/Artikel',
+        createdAt: '2026-11-20T08:10:00.000Z',
+      },
+    ],
+    analyticsEvents: (() => {
+      const now = Date.now();
+      const dayMs = 86_400_000;
+      const events: NonNullable<WorkspaceStoreData['analyticsEvents']> = [];
+      const specs = [
+        {
+          siteId: 'site_blog_catatan',
+          hostname: 'catatan.kaca.blog',
+          paths: ['/', '/artikel/panduan-subdomain', '/artikel/auto-posting', '/rss.xml'],
+          refs: ['google.com', 'direct', 't.me', 'go-blog.vz.gay'],
+          conv: 'article_read' as const,
+        },
+        {
+          siteId: 'site_biz_kopisenja',
+          hostname: 'kopisenja.jajanan.online',
+          paths: ['/', '/#catalog', '/#checkout', '/#faq'],
+          refs: ['instagram.com', 'whatsapp.com', 'direct', 'google.com'],
+          conv: 'cart_add' as const,
+        },
+        {
+          siteId: 'site_builder_studio',
+          hostname: 'ruangkarya.orgz.top',
+          paths: ['/', '/#pricing', '/#features'],
+          refs: ['linkedin.com', 'direct', 'google.com', 'builder.vz.gay'],
+          conv: 'cta_click' as const,
+        },
+      ];
+      let seq = 1;
+      for (const spec of specs) {
+        for (let d = 6; d >= 0; d--) {
+          const count = 4 + ((d + seq) % 5);
+          for (let i = 0; i < count; i++) {
+            const ts = new Date(now - d * dayMs + i * 1_800_000).toISOString();
+            events.push({
+              id: `evt_seed_${seq++}`,
+              siteId: spec.siteId,
+              hostname: spec.hostname,
+              path: spec.paths[i % spec.paths.length],
+              referrer: spec.refs[(i + d) % spec.refs.length],
+              device: i % 3 === 0 ? 'mobile' : i % 5 === 0 ? 'tablet' : 'desktop',
+              eventType: i === count - 1 ? spec.conv : 'pageview',
+              timestamp: ts,
+            });
+          }
+        }
+      }
+      return events;
+    })(),
   };
 }

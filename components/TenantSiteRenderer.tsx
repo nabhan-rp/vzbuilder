@@ -11,13 +11,24 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import {
+  buildSandboxedAdSrcDoc,
+  buildSandboxedCodeSrcDoc,
+} from '@/lib/codeValidator';
 import { sanitizeHref, sanitizeMediaImageUrl } from '@/lib/domainRules';
 import {
+  DEFAULT_ADVANCED_DESIGN,
   resolveBlogSettings,
   resolveBuilderSettings,
   resolveBusinessSettings,
 } from '@/lib/templates';
-import type { BlogPost, MarketplaceProduct, SiteProject } from '@/lib/types';
+import type {
+  AdSlotPlacement,
+  AnalyticsEventRecord,
+  BlogPost,
+  MarketplaceProduct,
+  SiteProject,
+} from '@/lib/types';
 
 function estimateReadMinutes(post: BlogPost): number {
   const words = `${post.title} ${post.excerpt} ${post.content}`
@@ -130,6 +141,84 @@ export function TenantSiteRenderer({
   const publishedPosts = site.posts.filter((p) => p.status === 'published');
   const activeProducts = site.products.filter((p) => p.status === 'active');
 
+  const advDesign = {
+    ...DEFAULT_ADVANCED_DESIGN,
+    ...(site.advancedDesign ?? {}),
+  };
+  const customBg =
+    advDesign.customBgHex && /^#[0-9a-fA-F]{6}$/.test(advDesign.customBgHex)
+      ? advDesign.customBgHex
+      : undefined;
+  const customText =
+    advDesign.customTextHex && /^#[0-9a-fA-F]{6}$/.test(advDesign.customTextHex)
+      ? advDesign.customTextHex
+      : undefined;
+  const customSurface =
+    advDesign.customSurfaceHex && /^#[0-9a-fA-F]{6}$/.test(advDesign.customSurfaceHex)
+      ? advDesign.customSurfaceHex
+      : undefined;
+
+  const fontScaleClass =
+    advDesign.fontScale === 'compact'
+      ? 'text-[13px]'
+      : advDesign.fontScale === 'relaxed'
+        ? 'text-[17px]'
+        : '';
+
+  const spacingClass =
+    advDesign.sectionSpacing === 'compact'
+      ? 'py-6 space-y-8'
+      : advDesign.sectionSpacing === 'airy'
+        ? 'py-14 space-y-16'
+        : 'py-10 space-y-12';
+
+  const trackFirstParty = (eventType: AnalyticsEventRecord['eventType'], path = '/') => {
+    if (compactFrame) return;
+    if (site.analyticsConfig?.enabled === false) return;
+    try {
+      void fetch('/api/analytics/collect', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          siteId: site.id,
+          path,
+          eventType,
+        }),
+        keepalive: true,
+      });
+    } catch {
+      // ignore offline beacon failures
+    }
+  };
+
+  const renderAdsForPlacement = (placement: AdSlotPlacement) => {
+    if (!site.adsConfig?.enabled) return null;
+    const slots = (site.adsConfig.slots ?? []).filter(
+      (s) => s.enabled && s.provider === 'external' && s.placement === placement && s.codeHtml.trim()
+    );
+    if (slots.length === 0) return null;
+    return (
+      <div className="space-y-3">
+        {slots.map((slot) => (
+          <div
+            key={slot.id}
+            className={`overflow-hidden border ${radiusClass} ${
+              isDark ? 'border-[#232732] bg-[#13161C]' : 'border-slate-200 bg-white'
+            }`}
+          >
+            <iframe
+              title={slot.label}
+              sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
+              srcDoc={buildSandboxedAdSrcDoc(slot.codeHtml, slot.maxHeightPx)}
+              style={{ height: `${slot.maxHeightPx}px` }}
+              className="w-full block bg-transparent"
+            />
+          </div>
+        ))}
+      </div>
+    );
+  };
+
   const addToCart = (product: MarketplaceProduct) => {
     setCheckoutDone(false);
     setCart((prev) => {
@@ -142,6 +231,7 @@ export function TenantSiteRenderer({
       return [...prev, { product, qty: 1 }];
     });
     setCartOpen(true);
+    trackFirstParty('cart_add', `/product/${product.sku.toLowerCase()}`);
   };
 
   const removeFromCart = (productId: string) => {
@@ -154,9 +244,13 @@ export function TenantSiteRenderer({
 
   return (
     <div
+      style={{
+        ...(customBg ? { backgroundColor: customBg } : {}),
+        ...(customText ? { color: customText } : {}),
+      }}
       className={`${
         isDark ? 'bg-[#0B0D11] text-slate-100' : 'bg-[#FAFAFA] text-slate-900'
-      } ${compactFrame ? 'min-h-[600px]' : 'min-h-screen'} flex flex-col`}
+      } ${fontScaleClass} ${compactFrame ? 'min-h-[600px]' : 'min-h-screen'} flex flex-col`}
     >
       {/* Tenant Site Top Navigation */}
       <header
@@ -188,11 +282,24 @@ export function TenantSiteRenderer({
           </div>
 
           <div className="flex items-center gap-4 shrink-0">
+            {advDesign.customNavLinks.length > 0 && (
+              <nav aria-label="Navigasi situs" className="hidden md:flex items-center gap-3 text-xs font-medium">
+                {advDesign.customNavLinks.map((lnk, idx) => (
+                  <a
+                    key={lnk.id || `${lnk.label}-${idx}`}
+                    href={sanitizeHref(lnk.href)}
+                    className="hover:underline opacity-85 hover:opacity-100"
+                  >
+                    {lnk.label}
+                  </a>
+                ))}
+              </nav>
+            )}
             <span
               className="hidden sm:inline font-mono text-xs truncate max-w-[240px]"
               style={{ color: accent }}
             >
-              https://{site.hostname}
+              https://{site.customDomains?.find((d) => d.isPrimary && d.status === 'verified')?.hostname ?? site.hostname}
             </span>
             {showHeaderRss && (
               <a
@@ -225,7 +332,8 @@ export function TenantSiteRenderer({
       </header>
 
       {/* Main Content */}
-      <main className={`flex-1 ${containerWidthClass} w-full mx-auto px-5 py-10 space-y-12`}>
+      <main className={`flex-1 ${containerWidthClass} w-full mx-auto px-5 ${spacingClass}`}>
+        {renderAdsForPlacement('header_banner')}
         {activePost ? (
           <article
             className={`p-6 sm:p-8 border ${radiusClass} ${
@@ -478,7 +586,10 @@ export function TenantSiteRenderer({
                     </span>
                     <button
                       type="button"
-                      onClick={() => setActivePost(post)}
+                      onClick={() => {
+                        setActivePost(post);
+                        trackFirstParty('article_read', `/post/${post.slug}`);
+                      }}
                       className="inline-flex items-center gap-1 font-semibold whitespace-nowrap shrink-0 cursor-pointer hover:underline"
                       style={{ color: accent }}
                     >
@@ -823,10 +934,43 @@ export function TenantSiteRenderer({
               );
             })
         )}
+
+        {renderAdsForPlacement('in_content')}
+        {renderAdsForPlacement('post_footer')}
+
+        {/* Sandboxed Custom Code Section (if enabled by site owner) */}
+        {site.customCode?.enabled &&
+          (site.customCode.html.trim() ||
+            site.customCode.css.trim() ||
+            site.customCode.js.trim()) && (
+            <section
+              aria-label="Komponen Kode Kustom Terisolasi"
+              className={`overflow-hidden border ${radiusClass} ${
+                isDark ? 'border-[#232732] bg-[#13161C]' : 'border-slate-200 bg-white'
+              }`}
+              style={customSurface ? { backgroundColor: customSurface } : undefined}
+            >
+              <iframe
+                title={`Kode Kustom ${site.name}`}
+                sandbox="allow-scripts"
+                srcDoc={buildSandboxedCodeSrcDoc({
+                  html: site.customCode.html,
+                  css: site.customCode.css,
+                  js: site.customCode.js,
+                  channelId: `tenant_${site.id}`,
+                })}
+                style={{ height: `${site.customCode.sandboxHeightPx || 320}px` }}
+                className="w-full block bg-transparent"
+              />
+            </section>
+          )}
+
+        {renderAdsForPlacement('bottom_banner')}
       </main>
 
       {/* Tenant Footer */}
       <footer
+        style={customSurface ? { backgroundColor: customSurface } : undefined}
         className={`border-t mt-12 ${
           isDark
             ? 'border-[#232732] bg-[#13161C] text-slate-400'
@@ -835,7 +979,9 @@ export function TenantSiteRenderer({
       >
         <div className={`${containerWidthClass} mx-auto px-5 py-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs`}>
           <div>
-            <span className="font-semibold text-current">{site.name}</span>
+            <span className="font-semibold text-current">
+              {advDesign.customFooterText || site.name}
+            </span>
             <span className="mx-2" aria-hidden="true">
               ·
             </span>

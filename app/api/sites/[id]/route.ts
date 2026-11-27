@@ -1,17 +1,24 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { sanitizeAnalyticsConfig } from '@/lib/analyticsEngine';
 import {
   evaluateBlogPostQuota,
   validateSiteSubdomain,
 } from '@/lib/domainRules';
 import { readWorkspaceStore, writeWorkspaceStore } from '@/lib/serverStore';
 import {
+  DEFAULT_ADS_CONFIG,
+  DEFAULT_ADVANCED_DESIGN,
+  DEFAULT_CUSTOM_CODE,
   findTemplateForService,
   resolveBlogSettings,
   resolveBuilderSettings,
   resolveBusinessSettings,
+  sanitizeAdsConfig,
+  sanitizeAdvancedDesign,
   sanitizeBlogSettings,
   sanitizeBuilderSettings,
   sanitizeBusinessSettings,
+  sanitizeCustomCode,
 } from '@/lib/templates';
 import type { SiteProject, WildcardRootDomain } from '@/lib/types';
 
@@ -163,6 +170,27 @@ export async function PATCH(
       builderSettings: nextBuilderSettings,
       businessSettings: nextBusinessSettings,
       blogSettings: nextBlogSettings,
+      advancedDesign: patch.advancedDesign
+        ? sanitizeAdvancedDesign(
+            patch.advancedDesign,
+            current.advancedDesign ?? DEFAULT_ADVANCED_DESIGN
+          )
+        : current.advancedDesign,
+      customCode: patch.customCode
+        ? sanitizeCustomCode(
+            patch.customCode,
+            current.customCode ?? DEFAULT_CUSTOM_CODE
+          )
+        : current.customCode,
+      analyticsConfig: patch.analyticsConfig
+        ? sanitizeAnalyticsConfig({
+            ...(current.analyticsConfig ?? {}),
+            ...patch.analyticsConfig,
+          })
+        : current.analyticsConfig,
+      adsConfig: patch.adsConfig
+        ? sanitizeAdsConfig(patch.adsConfig, current.adsConfig ?? DEFAULT_ADS_CONFIG)
+        : current.adsConfig,
       theme: patch.theme ? { ...current.theme, ...patch.theme } : current.theme,
       blocks: Array.isArray(patch.blocks) ? patch.blocks : current.blocks,
       posts: nextPosts,

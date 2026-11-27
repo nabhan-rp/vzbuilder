@@ -11,6 +11,7 @@ export const UI_COPY: Record<
       serviceBusiness: string;
       serviceBlog: string;
       automation: string;
+      assets: string;
       autopost: string;
       legal: string;
       changelog: string;
@@ -129,7 +130,8 @@ export const UI_COPY: Record<
       serviceBuilder: 'VZ Web Builder',
       serviceBusiness: 'VZ Business (Marketplace)',
       serviceBlog: 'Go-Blog (*.kaca.blog)',
-      automation: 'Otomasi & Kepatuhan',
+      automation: 'Otomasi & Aset',
+      assets: 'Manajer Aset & Media',
       autopost: 'Auto-Posting Terjadwal',
       legal: 'Legal & Kepatuhan',
       changelog: 'Pembaruan (Changelog)',
@@ -252,7 +254,8 @@ export const UI_COPY: Record<
       serviceBuilder: 'VZ Web Builder',
       serviceBusiness: 'VZ Business (Marketplace)',
       serviceBlog: 'Go-Blog (*.kaca.blog)',
-      automation: 'Automation & Compliance',
+      automation: 'Automation & Assets',
+      assets: 'Asset & Media Manager',
       autopost: 'Scheduled Auto-Posting',
       legal: 'Legal & Compliance',
       changelog: 'Updates (Changelog)',

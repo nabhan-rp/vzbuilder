@@ -21,6 +21,7 @@ import type {
   AutoPostLog,
   Language,
   LegalTabId,
+  MediaFolder,
   PortalHost,
   ServiceType,
   ShortlinkEntry,
@@ -35,6 +36,7 @@ import { AutoPostView } from './AutoPostView';
 import { BrandFooter } from './BrandFooter';
 import { CreateSiteModal } from './CreateSiteModal';
 import { ChangelogView, LegalCenterView } from './LegalCenterView';
+import { MediaLibraryPanel } from './MediaLibraryPanel';
 import { ShortlinkModal, type ShortlinkModalTarget } from './ShortlinkModal';
 import { Sidebar } from './Sidebar';
 import { TenantSiteRenderer } from './TenantSiteRenderer';
@@ -102,6 +104,9 @@ export function BuilderShell({
   const [jobs, setJobs] = useState<AutoPostJob[]>(initialData.jobs);
   const [logs, setLogs] = useState<AutoPostLog[]>(initialData.logs);
   const [media, setMedia] = useState<SiteMediaAsset[]>(initialData.media ?? []);
+  const [mediaFolders, setMediaFolders] = useState<MediaFolder[]>(
+    initialData.mediaFolders ?? []
+  );
   const [shortlinks, setShortlinks] = useState<ShortlinkEntry[]>(
     initialData.shortlinks ?? []
   );
@@ -383,6 +388,7 @@ export function BuilderShell({
           business: sites.filter((s) => s.service === 'business').length,
           blog: sites.filter((s) => s.service === 'blog').length,
           scheduledJobs: jobs.filter((j) => j.status === 'scheduled').length,
+          mediaAssets: media.length,
           abuseReports: abuseReportCount,
         }}
         isOwner={isOwner}
@@ -470,15 +476,45 @@ export function BuilderShell({
             />
           )}
 
+          {activeView === 'assets' && (
+            <MediaLibraryPanel
+              lang={lang}
+              mode="workspace"
+              media={media}
+              folders={mediaFolders}
+              onMediaUploaded={(asset) => {
+                setMedia((prev) => [asset, ...prev]);
+                showToast(`Aset ${asset.filename} tersimpan di ${asset.folderPath || '/'}.`);
+              }}
+              onMediaUpdated={(updatedAsset) => {
+                setMedia((prev) =>
+                  prev.map((m) => (m.id === updatedAsset.id ? updatedAsset : m))
+                );
+                showToast(`Aset dipindahkan ke ${updatedAsset.folderPath || '/'}.`);
+              }}
+              onMediaDeleted={(mediaId) =>
+                setMedia((prev) => prev.filter((m) => m.id !== mediaId))
+              }
+              onFoldersChanged={(nextFolders) => setMediaFolders(nextFolders)}
+            />
+          )}
+
           {activeView === 'editor' && activeSite && (
             <VisualBuilder
               lang={lang}
               site={activeSite}
               media={media}
+              folders={mediaFolders}
               onMediaUploaded={(asset) => setMedia((prev) => [asset, ...prev])}
+              onMediaUpdated={(updatedAsset) =>
+                setMedia((prev) =>
+                  prev.map((m) => (m.id === updatedAsset.id ? updatedAsset : m))
+                )
+              }
               onMediaDeleted={(mediaId) =>
                 setMedia((prev) => prev.filter((m) => m.id !== mediaId))
               }
+              onFoldersChanged={(nextFolders) => setMediaFolders(nextFolders)}
               onChangeSite={(updated) =>
                 setSites((prev) => prev.map((s) => (s.id === updated.id ? updated : s)))
               }

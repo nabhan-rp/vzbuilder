@@ -1,5 +1,10 @@
+import { createHash } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { MAX_COMPRESSED_UPLOAD_BYTES } from '@/lib/imageCompressor';
+import {
+  findDuplicateMediaByHash,
+  normalizeFolderPath,
+} from '@/lib/mediaManager';
 import {
   detectSafeImageMagicMime,
   readWorkspaceStore,
@@ -10,11 +15,24 @@ import type { MediaQualityPreset, SiteMediaAsset } from '@/lib/types';
 
 export async function GET(req: NextRequest) {
   const siteId = req.nextUrl.searchParams.get('siteId');
+  const scope = req.nextUrl.searchParams.get('scope');
+  const folderId = req.nextUrl.searchParams.get('folderId');
   const store = readWorkspaceStore();
   const allMedia = store.media ?? [];
-  const filtered = siteId ? allMedia.filter((m) => m.siteId === siteId) : allMedia;
+  const folders = store.mediaFolders ?? [];
+
+  let filtered = allMedia;
+  if (scope !== 'account' && siteId) {
+    filtered = filtered.filter((m) => m.siteId === siteId);
+  }
+  if (folderId === 'root') {
+    filtered = filtered.filter((m) => !m.folderId);
+  } else if (folderId && folderId !== 'all') {
+    filtered = filtered.filter((m) => m.folderId === folderId);
+  }
+
   return NextResponse.json(
-    { media: filtered },
+    { media: filtered, totalAccountMedia: allMedia.length, folders },
     { headers: { 'Cache-Control': 'no-store' } }
   );
 }
@@ -31,18 +49,20 @@ export async function POST(req: NextRequest) {
     const originalBytes = Math.max(0, Number(formData.get('originalBytes')) || 0);
     const width = Math.max(0, Math.min(8000, Math.floor(Number(formData.get('width')) || 0)));
     const height = Math.max(0, Math.min(8000, Math.floor(Number(formData.get('height')) || 0)));
-
-    if (!siteId) {
-      return NextResponse.json(
-        { error: 'ID situs wajib disertakan saat mengunggah gambar.' },
-        { status: 400 }
-      );
-    }
+    const rawFolderId = String(formData.get('folderId') ?? '').trim();
+    const rawOriginalSha256 = String(formData.get('originalSha256') ?? '')
+      .trim()
+      .toLowerCase();
+    const originalSha256 = /^[a-f0-9]{64}$/.test(rawOriginalSha256)
+      ? rawOriginalSha256
+      : undefined;
+    const ownerEmail = String(formData.get('ownerEmail') ?? '').trim().slice(0, 120) || undefined;
+    const originalFilenameInput = String(formData.get('originalFilename') ?? '').trim();
 
     const store = readWorkspaceStore();
-    if (!store.sites.some((s) => s.id === siteId)) {
-      return NextResponse.json({ error: 'Situs tujuan tidak ditemukan.' }, { status: 404 });
-    }
+    const resolvedSiteId = siteId && store.sites.some((s) => s.id === siteId)
+      ? siteId
+      : store.sites[0]?.id ?? 'account_shared';
 
     if (!(file instanceof File)) {
       return NextResponse.json(
@@ -80,14 +100,50 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const safeFilename = (file.name || 'image.webp')
+    // Compute server-side SHA-256 of uploaded bytes for authoritative deduplication
+    const compressedSha256 = createHash('sha256').update(bytes).digest('hex');
+
+    const safeFilename = (originalFilenameInput || file.name || 'image.webp')
       .replace(/[^a-zA-Z0-9._-]+/g, '-')
       .slice(0, 72);
+
+    const existingMedia = store.media ?? [];
+    const existingFolders = store.mediaFolders ?? [];
+
+    // Check account-wide SHA-256 duplicates BEFORE saving binary to R2/disk
+    const dupMatch =
+      (originalSha256
+        ? findDuplicateMediaByHash(existingMedia, originalSha256, safeFilename)
+        : null) ??
+      findDuplicateMediaByHash(existingMedia, compressedSha256, safeFilename);
+
+    if (dupMatch) {
+      return NextResponse.json(
+        {
+          ok: false,
+          duplicate: true,
+          matchKind: dupMatch.kind,
+          existingAsset: dupMatch.existingAsset,
+          folderPath: dupMatch.folderPath,
+          error: dupMatch.messageId,
+          messageEn: dupMatch.messageEn,
+        },
+        { status: 409 }
+      );
+    }
+
+    // Resolve target folder safely
+    const matchedFolder = rawFolderId
+      ? existingFolders.find((f) => f.id === rawFolderId) ?? null
+      : null;
+    const folderId = matchedFolder ? matchedFolder.id : null;
+    const folderPath = matchedFolder ? normalizeFolderPath(matchedFolder.path) : '/';
+
     const id = `med_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 
     const asset: SiteMediaAsset = {
       id,
-      siteId,
+      siteId: resolvedSiteId,
       filename: safeFilename,
       url: `/api/media/${id}`,
       mimeType: verifiedMime,
@@ -97,13 +153,17 @@ export async function POST(req: NextRequest) {
       width,
       height,
       preset,
+      folderId,
+      folderPath,
+      originalSha256: originalSha256 ?? compressedSha256,
+      compressedSha256,
+      ownerEmail,
       createdAt: new Date().toISOString(),
     };
 
     const storageBackend = await saveMediaBinary(asset, bytes);
 
-    const existingMedia = store.media ?? [];
-    store.media = [asset, ...existingMedia].slice(0, 200);
+    store.media = [asset, ...existingMedia].slice(0, 300);
     writeWorkspaceStore(store);
 
     return NextResponse.json(

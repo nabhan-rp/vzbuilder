@@ -4,6 +4,8 @@ import { useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  BarChart3,
+  Code2,
   Copy,
   ExternalLink,
   Eye,
@@ -14,6 +16,7 @@ import {
   Layers,
   LayoutTemplate,
   Link2,
+  Megaphone,
   Monitor,
   Plus,
   Settings,
@@ -34,13 +37,20 @@ import type {
   BlogPost,
   Language,
   MarketplaceProduct,
+  MediaFolder,
   SiteBlock,
   SiteMediaAsset,
   SiteProject,
   WildcardRootDomain,
 } from '@/lib/types';
+import { CodeStudioPanel, type SandboxConsoleEntry } from './CodeStudioPanel';
+import { CustomDomainsPanel } from './CustomDomainsPanel';
+import { DevToolsDrawer } from './DevToolsDrawer';
 import { MediaLibraryPanel } from './MediaLibraryPanel';
+import { MultiModeTextEditor } from './MultiModeTextEditor';
 import type { ShortlinkModalTarget } from './ShortlinkModal';
+import { SiteAdsPanel } from './SiteAdsPanel';
+import { SiteAnalyticsPanel } from './SiteAnalyticsPanel';
 import { TemplatesThemesPanel } from './TemplatesThemesPanel';
 import { TenantSiteRenderer } from './TenantSiteRenderer';
 
@@ -48,8 +58,11 @@ interface VisualBuilderProps {
   lang: Language;
   site: SiteProject;
   media: SiteMediaAsset[];
+  folders: MediaFolder[];
   onMediaUploaded: (asset: SiteMediaAsset) => void;
+  onMediaUpdated: (asset: SiteMediaAsset) => void;
   onMediaDeleted: (mediaId: string) => void;
+  onFoldersChanged: (folders: MediaFolder[]) => void;
   onChangeSite: (updated: SiteProject) => void;
   onSaveSite: (updated: SiteProject) => Promise<void>;
   onSchedulePost: (site: SiteProject, title: string, content: string, isProduct: boolean) => void;
@@ -71,7 +84,16 @@ const BLOCK_TEMPLATES: Array<{ type: BlockType; label: string }> = [
 
 const ACCENT_PRESETS = ['#2563EB', '#0F766E', '#4F46E5', '#B45309', '#BE123C', '#0F172A'];
 
-type StudioTab = 'canvas' | 'templates' | 'media' | 'posts' | 'products' | 'settings';
+type StudioTab =
+  | 'canvas'
+  | 'templates'
+  | 'code'
+  | 'media'
+  | 'posts'
+  | 'products'
+  | 'analytics'
+  | 'ads'
+  | 'settings';
 
 function createNewSiteBlock(type: BlockType, hostname: string): SiteBlock {
   const stamp = Date.now().toString(36);
@@ -153,8 +175,11 @@ export function VisualBuilder({
   lang,
   site,
   media,
+  folders,
   onMediaUploaded,
+  onMediaUpdated,
   onMediaDeleted,
+  onFoldersChanged,
   onChangeSite,
   onSaveSite,
   onSchedulePost,
@@ -166,6 +191,7 @@ export function VisualBuilder({
   );
   const [selectedBlockId, setSelectedBlockId] = useState<string>(site.blocks[0]?.id ?? '');
   const [viewport, setViewport] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
+  const [consoleLogs, setConsoleLogs] = useState<SandboxConsoleEntry[]>([]);
 
   // Drag-and-drop state for block ordering & palette drop
   const [draggedBlockIndex, setDraggedBlockIndex] = useState<number | null>(null);
@@ -192,7 +218,6 @@ export function VisualBuilder({
     site.blocks.find((b) => b.id === selectedBlockId) ?? site.blocks[0] ?? null;
 
   const domainRules = getAllowedDomainsForService(site.service, site.accountMode);
-  const siteMedia = media.filter((m) => m.siteId === site.id);
   const blogLimitCfg = getEffectiveBlogLimitConfig(site);
   const currentQuota = evaluateBlogPostQuota({ site, nextPosts: site.posts });
 
@@ -312,23 +337,26 @@ export function VisualBuilder({
   return (
     <div className="flex flex-col h-[calc(100vh-3.5rem)] overflow-hidden">
       {/* Secondary Studio Mode Strip */}
-      <div className="border-b border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] px-4 py-2 flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-[#181C26] overflow-x-auto max-w-full">
+      <div className="border-b border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] px-4 py-2 flex items-center justify-between gap-2.5 overflow-x-auto">
+        <div className="inline-flex items-center gap-0.5 p-1 rounded-lg bg-slate-100 dark:bg-[#181C26] overflow-x-auto min-w-0">
           {(
             [
               ['canvas', Layers, lang === 'id' ? 'Kanvas Visual' : 'Visual Canvas'],
-              ['templates', LayoutTemplate, lang === 'id' ? 'Template & Tema' : 'Templates & Themes'],
-              ['media', ImageIcon, `${lang === 'id' ? 'Media' : 'Media'} (${siteMedia.length})`],
+              ['templates', LayoutTemplate, lang === 'id' ? 'Template & Desain' : 'Templates & Design'],
+              ['code', Code2, lang === 'id' ? 'Kode & Sandbox' : 'Code & Sandbox'],
+              ['media', ImageIcon, `${lang === 'id' ? 'Aset & Media' : 'Assets & Media'} (${media.length})`],
               ['posts', FileText, `${lang === 'id' ? 'Artikel Blog' : 'Blog Posts'} (${site.posts.length})`],
               ['products', ShoppingBag, `${lang === 'id' ? 'Produk' : 'Products'} (${site.products.length})`],
-              ['settings', Settings, lang === 'id' ? 'Subdomain & SEO' : 'Subdomain & SEO'],
+              ['analytics', BarChart3, 'Analytics'],
+              ['ads', Megaphone, lang === 'id' ? 'Iklan' : 'Ads'],
+              ['settings', Settings, lang === 'id' ? 'Domain & SEO' : 'Domains & SEO'],
             ] as const
           ).map(([tabKey, Icon, label]) => (
             <button
               key={tabKey}
               type="button"
               onClick={() => setStudioTab(tabKey)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
                 studioTab === tabKey
                   ? 'bg-white dark:bg-[#232938] text-slate-900 dark:text-white shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -682,17 +710,14 @@ export function VisualBuilder({
                 )}
 
                 {selectedBlock.type === 'richtext' && (
-                  <div>
-                    <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
-                      Isi Markdown
-                    </label>
-                    <textarea
-                      rows={5}
-                      value={selectedBlock.body ?? ''}
-                      onChange={(e) => updateSelectedBlock({ body: e.target.value })}
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-xs text-slate-900 dark:text-white"
-                    />
-                  </div>
+                  <MultiModeTextEditor
+                    lang={lang}
+                    label={lang === 'id' ? 'Konten Blok (Visual / MD / HTML)' : 'Block Content (Visual / MD / HTML)'}
+                    value={selectedBlock.body ?? ''}
+                    onChange={(nextVal) => updateSelectedBlock({ body: nextVal })}
+                    minRows={5}
+                    mediaAssets={media}
+                  />
                 )}
 
                 {/* Editable items list for Features / Pricing / FAQ / Testimonials */}
@@ -881,7 +906,24 @@ export function VisualBuilder({
         </div>
       )}
 
-      {/* STUDIO TAB 3: MEDIA LIBRARY & CLIENT-SIDE IMAGE OPTIMIZER */}
+      {/* STUDIO TAB 2B: ADVANCED CODE STUDIO & LIVE SYNTAX VERIFICATION */}
+      {studioTab === 'code' && (
+        <div className="flex-1 overflow-y-auto p-6">
+          <CodeStudioPanel
+            lang={lang}
+            site={site}
+            onUpdateCustomCode={(nextCode) => onChangeSite({ ...site, customCode: nextCode })}
+            onSaveNow={() => {
+              void onSaveSite(site);
+            }}
+            onSandboxLog={(entry) =>
+              setConsoleLogs((prev) => [entry, ...prev].slice(0, 80))
+            }
+          />
+        </div>
+      )}
+
+      {/* STUDIO TAB 3: ACCOUNT-WIDE REUSABLE ASSETS & MEDIA MANAGER */}
       {studioTab === 'media' && (
         <div className="flex-1 overflow-y-auto p-6">
           <MediaLibraryPanel
@@ -889,11 +931,14 @@ export function VisualBuilder({
             siteId={site.id}
             siteHostname={site.hostname}
             media={media}
+            folders={folders}
             onMediaUploaded={(asset) => {
               onMediaUploaded(asset);
-              onNotify(`Gambar ${asset.filename} siap digunakan.`);
+              onNotify(`Aset ${asset.filename} siap digunakan lintas situs.`);
             }}
+            onMediaUpdated={onMediaUpdated}
             onMediaDeleted={onMediaDeleted}
+            onFoldersChanged={onFoldersChanged}
             attachLabel={
               selectedBlock
                 ? lang === 'id'
@@ -980,7 +1025,7 @@ export function VisualBuilder({
                       Unggah WebP/AVIF
                     </button>
                   </div>
-                  {siteMedia.length > 0 ? (
+                  {media.length > 0 ? (
                     <select
                       aria-label="Pilih gambar sampul artikel"
                       value={postImageUrl}
@@ -988,9 +1033,9 @@ export function VisualBuilder({
                       className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
                     >
                       <option value="">Tanpa gambar sampul</option>
-                      {siteMedia.map((m) => (
+                      {media.map((m) => (
                         <option key={m.id} value={m.url}>
-                          {m.filename} ({m.mimeType.replace('image/', '').toUpperCase()})
+                          {m.filename} · {m.folderPath || '/'} ({m.mimeType.replace('image/', '').toUpperCase()})
                         </option>
                       ))}
                     </select>
@@ -999,18 +1044,19 @@ export function VisualBuilder({
                       type="text"
                       value={postImageUrl}
                       onChange={(e) => setPostImageUrl(e.target.value)}
-                      placeholder="URL gambar sampul https://... atau unggah di tab Media"
+                      placeholder="URL gambar sampul https://... atau unggah di tab Aset & Media"
                       className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-xs text-slate-900 dark:text-white"
                     />
                   )}
                 </div>
-                <textarea
-                  rows={6}
-                  required
+                <MultiModeTextEditor
+                  lang={lang}
+                  label={lang === 'id' ? 'Konten Artikel (Visual / MD / HTML)' : 'Article Content (Visual / MD / HTML)'}
                   value={postContent}
-                  onChange={(e) => setPostContent(e.target.value)}
-                  placeholder="Isi artikel (mendukung ## Heading dan daftar - item)..."
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs font-mono text-slate-900 dark:text-white"
+                  onChange={setPostContent}
+                  placeholder="Isi artikel (mendukung Markdown, tabel, blok kode, dan HTML)..."
+                  minRows={7}
+                  mediaAssets={media}
                 />
                 <input
                   type="text"
@@ -1206,7 +1252,7 @@ export function VisualBuilder({
                     Unggah WebP/AVIF
                   </button>
                 </div>
-                {siteMedia.length > 0 ? (
+                {media.length > 0 ? (
                   <select
                     aria-label="Pilih foto produk"
                     value={prodImageUrl}
@@ -1214,9 +1260,9 @@ export function VisualBuilder({
                     className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
                   >
                     <option value="">Tanpa foto produk</option>
-                    {siteMedia.map((m) => (
+                    {media.map((m) => (
                       <option key={m.id} value={m.url}>
-                        {m.filename} ({m.mimeType.replace('image/', '').toUpperCase()})
+                        {m.filename} · {m.folderPath || '/'} ({m.mimeType.replace('image/', '').toUpperCase()})
                       </option>
                     ))}
                   </select>
@@ -1225,17 +1271,19 @@ export function VisualBuilder({
                     type="text"
                     value={prodImageUrl}
                     onChange={(e) => setProdImageUrl(e.target.value)}
-                    placeholder="URL foto https://... atau unggah di tab Media"
+                    placeholder="URL foto https://... atau unggah di tab Aset & Media"
                     className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-xs text-slate-900 dark:text-white"
                   />
                 )}
               </div>
-              <textarea
-                rows={3}
+              <MultiModeTextEditor
+                lang={lang}
+                label={lang === 'id' ? 'Deskripsi Produk (Visual / MD / HTML)' : 'Product Description (Visual / MD / HTML)'}
                 value={prodSummary}
-                onChange={(e) => setProdSummary(e.target.value)}
-                placeholder="Deskripsi singkat produk & info pengiriman..."
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
+                onChange={setProdSummary}
+                placeholder="Deskripsi produk, spesifikasi, dan info pengiriman..."
+                minRows={4}
+                mediaAssets={media}
               />
               <button
                 type="submit"
@@ -1329,10 +1377,41 @@ export function VisualBuilder({
         </div>
       )}
 
-      {/* STUDIO TAB 6: SUBDOMAIN, SEO, BLOG LIMIT & IMY.LI */}
+      {/* STUDIO TAB 6: FIRST-PARTY ANALYTICS + GA4 / CF */}
+      {studioTab === 'analytics' && (
+        <div className="flex-1 overflow-y-auto p-6">
+          <SiteAnalyticsPanel
+            lang={lang}
+            site={site}
+            onUpdateAnalyticsConfig={(nextCfg) =>
+              onChangeSite({ ...site, analyticsConfig: nextCfg })
+            }
+            onSaveNow={() => {
+              void onSaveSite(site);
+            }}
+            onNotify={onNotify}
+          />
+        </div>
+      )}
+
+      {/* STUDIO TAB 7: MONETIZATION & AD SLOTS (EXTERNAL SANDBOXED + ADS.VZ.GAY COMING SOON) */}
+      {studioTab === 'ads' && (
+        <div className="flex-1 overflow-y-auto p-6">
+          <SiteAdsPanel
+            lang={lang}
+            site={site}
+            onUpdateAdsConfig={(nextAds) => onChangeSite({ ...site, adsConfig: nextAds })}
+            onSaveNow={() => {
+              void onSaveSite(site);
+            }}
+          />
+        </div>
+      )}
+
+      {/* STUDIO TAB 8: SUBDOMAIN, CUSTOM DOMAINS, SEO, BLOG LIMIT & IMY.LI */}
       {studioTab === 'settings' && (
         <div className="flex-1 overflow-y-auto p-6">
-          <div className="max-w-2xl mx-auto space-y-5">
+          <div className="max-w-3xl mx-auto space-y-5">
             <div className="p-6 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] space-y-4">
               <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
                 Pengaturan Subdomain Wildcard &amp; SEO
@@ -1444,6 +1523,14 @@ export function VisualBuilder({
                 </label>
               </div>
             </div>
+
+            {/* Custom Domains & Custom Subdomains (Root/Apex + Subdomain CNAME + TXT via DoH) */}
+            <CustomDomainsPanel
+              lang={lang}
+              site={site}
+              onSiteUpdated={onChangeSite}
+              onNotify={onNotify}
+            />
 
             {/* Go-Blog Post Limit Policy Card */}
             {site.service === 'blog' && (
@@ -1590,6 +1677,16 @@ export function VisualBuilder({
           </div>
         </div>
       )}
+
+      {/* BUILT-IN DEVTOOLS & SELF-DEBUGGING DRAWER (AVAILABLE ACROSS ALL 3 SERVICES) */}
+      <DevToolsDrawer
+        lang={lang}
+        site={site}
+        media={media}
+        consoleLogs={consoleLogs}
+        onClearConsole={() => setConsoleLogs([])}
+        onJumpToTab={(tab) => setStudioTab(tab)}
+      />
     </div>
   );
 }

@@ -30,6 +30,14 @@ export type BlockType =
 
 export type MediaQualityPreset = 'high' | 'standard' | 'saver';
 
+export interface MediaFolder {
+  id: string;
+  name: string;
+  parentId: string | null;
+  path: string; // e.g. "/Brand/Logo"
+  createdAt: string;
+}
+
 export interface SiteMediaAsset {
   id: string;
   siteId: string;
@@ -42,6 +50,11 @@ export interface SiteMediaAsset {
   width: number;
   height: number;
   preset: MediaQualityPreset;
+  folderId?: string | null;
+  folderPath?: string; // e.g. "/" or "/Brand/Logo"
+  originalSha256?: string;
+  compressedSha256?: string;
+  ownerEmail?: string;
   createdAt: string;
 }
 
@@ -113,6 +126,109 @@ export interface BlogTemplateSettings {
   showRssButton: boolean;
 }
 
+export interface CustomNavLink {
+  id: string;
+  label: string;
+  href: string;
+}
+
+export interface AdvancedDesignConfig {
+  customBgHex?: string;
+  customSurfaceHex?: string;
+  customTextHex?: string;
+  secondaryAccentHex?: string;
+  fontScale: 'compact' | 'normal' | 'relaxed';
+  sectionSpacing: 'compact' | 'comfortable' | 'airy';
+  customNavLinks: CustomNavLink[];
+  customFooterText: string;
+  faviconUrl?: string;
+  ogImageUrl?: string;
+}
+
+export interface CustomCodeConfig {
+  enabled: boolean;
+  html: string;
+  css: string;
+  js: string;
+  headMeta: string;
+  sandboxHeightPx?: number;
+}
+
+export interface CustomDomainDnsSnapshot {
+  txtRecords: string[];
+  cnameRecords: string[];
+  aRecords: string[];
+  checkedVia: string;
+}
+
+export interface CustomDomainRecord {
+  id: string;
+  hostname: string;
+  isSubdomain: boolean;
+  status: 'pending' | 'verified' | 'error';
+  verificationToken: string;
+  cnameTarget: string;
+  txtHost: string;
+  txtVerified: boolean;
+  cnameVerified: boolean;
+  isPrimary: boolean;
+  lastCheckedAt: string | null;
+  lastError?: string | null;
+  dnsSnapshot?: CustomDomainDnsSnapshot;
+  createdAt: string;
+}
+
+export interface SiteAnalyticsConfig {
+  enabled: boolean;
+  ga4MeasurementId?: string;
+  cloudflareBeaconToken?: string;
+  umamiWebsiteId?: string;
+  umamiScriptUrl?: string;
+}
+
+export type AnalyticsEventType =
+  | 'pageview'
+  | 'cta_click'
+  | 'article_read'
+  | 'cart_add'
+  | 'checkout_start'
+  | 'rss_hit';
+
+export interface AnalyticsEventRecord {
+  id: string;
+  siteId: string;
+  hostname: string;
+  eventType: AnalyticsEventType;
+  path: string;
+  referrer: string;
+  device: 'desktop' | 'tablet' | 'mobile';
+  label?: string;
+  timestamp: string;
+}
+
+export type AdSlotPlacement =
+  | 'header_banner'
+  | 'in_content'
+  | 'post_footer'
+  | 'bottom_banner';
+
+export interface SiteAdSlot {
+  id: string;
+  placement: AdSlotPlacement;
+  enabled: boolean;
+  label: string;
+  provider: 'external' | 'vz_ads_coming_soon';
+  codeHtml: string;
+  maxHeightPx: number;
+}
+
+export interface SiteAdsConfig {
+  enabled: boolean;
+  externalProviderName: string;
+  slots: SiteAdSlot[];
+  vzAdsWaitlistEnabled: boolean;
+}
+
 export interface BlogPost {
   id: string;
   slug: string;
@@ -165,6 +281,11 @@ export interface SiteProject {
   builderSettings?: BuilderTemplateSettings;
   businessSettings?: BusinessTemplateSettings;
   blogSettings?: BlogTemplateSettings;
+  advancedDesign?: AdvancedDesignConfig;
+  customCode?: CustomCodeConfig;
+  customDomains?: CustomDomainRecord[];
+  analyticsConfig?: SiteAnalyticsConfig;
+  adsConfig?: SiteAdsConfig;
   theme: SiteThemeConfig;
   blocks: SiteBlock[];
   posts: BlogPost[];
@@ -234,7 +355,9 @@ export interface WorkspaceStoreData {
   logs: AutoPostLog[];
   abuseReports: AbuseReportRecord[];
   media?: SiteMediaAsset[];
+  mediaFolders?: MediaFolder[];
   shortlinks?: ShortlinkEntry[];
+  analyticsEvents?: AnalyticsEventRecord[];
 }
 
 export interface AuthSessionUser {
@@ -249,6 +372,7 @@ export interface AuthSessionUser {
 
 export type ActiveWorkspaceView =
   | 'hub'
+  | 'assets'
   | 'editor'
   | 'autopost'
   | 'legal'

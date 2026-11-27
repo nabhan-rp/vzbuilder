@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { normalizeFolderPath } from '@/lib/mediaManager';
 import {
   deleteMediaBinary,
   readMediaBinary,
@@ -39,6 +40,66 @@ export async function GET(
       'Cache-Control': 'public, max-age=31536000, immutable',
     },
   });
+}
+
+export async function PATCH(
+  req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const { id } = await context.params;
+    const body = (await req.json()) as {
+      folderId?: string | null;
+      filename?: string;
+    };
+    const store = readWorkspaceStore();
+    const currentMedia = store.media ?? [];
+    const index = currentMedia.findIndex((m) => m.id === id);
+    if (index === -1) {
+      return NextResponse.json({ error: 'Media tidak ditemukan.' }, { status: 404 });
+    }
+
+    const existing = currentMedia[index];
+    let nextFolderId = existing.folderId ?? null;
+    let nextFolderPath = normalizeFolderPath(existing.folderPath);
+
+    if (body.folderId !== undefined) {
+      if (!body.folderId) {
+        nextFolderId = null;
+        nextFolderPath = '/';
+      } else {
+        const folder = (store.mediaFolders ?? []).find((f) => f.id === body.folderId);
+        if (!folder) {
+          return NextResponse.json({ error: 'Folder tujuan tidak ditemukan.' }, { status: 404 });
+        }
+        nextFolderId = folder.id;
+        nextFolderPath = normalizeFolderPath(folder.path);
+      }
+    }
+
+    const nextFilename =
+      typeof body.filename === 'string' && body.filename.trim().length > 0
+        ? body.filename
+            .trim()
+            .replace(/[^a-zA-Z0-9._-]+/g, '-')
+            .slice(0, 72)
+        : existing.filename;
+
+    const updated = {
+      ...existing,
+      filename: nextFilename,
+      folderId: nextFolderId,
+      folderPath: nextFolderPath,
+    };
+
+    currentMedia[index] = updated;
+    store.media = currentMedia;
+    writeWorkspaceStore(store);
+
+    return NextResponse.json({ asset: updated });
+  } catch {
+    return NextResponse.json({ error: 'Gagal memperbarui aset media.' }, { status: 400 });
+  }
 }
 
 export async function DELETE(

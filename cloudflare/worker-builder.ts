@@ -275,7 +275,29 @@ const worker = {
     const resolved = resolveIncomingHost(effectiveHost);
 
     // 2. Wildcard Tenant Subdomains (*.jajanan.online direct, plus *.kaca.blog / *.kopi.pw / *.orgz.top via vz-wildcard-proxy Service Binding)
-    if (resolved.kind === 'tenant') {
+    //    AND verified Custom Domains / Custom Subdomains mapped in TENANT_ROUTING_KV (`custom_domain:<host>`)
+    let customDomainMappedHostname: string | null = null;
+    if (
+      resolved.kind !== 'tenant' &&
+      effectiveHost !== 'builder.vz.gay' &&
+      effectiveHost !== 'business.vz.gay' &&
+      effectiveHost !== 'go-blog.vz.gay' &&
+      !effectiveHost.endsWith('.workers.dev') &&
+      env.TENANT_ROUTING_KV
+    ) {
+      const mapped = (await env.TENANT_ROUTING_KV.get(
+        `custom_domain:${effectiveHost}`,
+        'text'
+      )) as string | null;
+      if (mapped && mapped.trim().length > 0) {
+        customDomainMappedHostname = mapped.trim().toLowerCase();
+      }
+    }
+
+    const tenantHostname =
+      resolved.kind === 'tenant' ? resolved.hostname : customDomainMappedHostname;
+
+    if (tenantHostname) {
       // Allow Next.js static assets and API endpoints requested from tenant preview pages to pass directly to OpenNext
       if (
         url.pathname.startsWith('/_next/') ||
@@ -289,13 +311,13 @@ const worker = {
 
       if (url.pathname === '/robots.txt') {
         return new Response(
-          `User-agent: *\nAllow: /\nSitemap: https://${resolved.hostname}/sitemap.xml\n`,
+          `User-agent: *\nAllow: /\nSitemap: https://${effectiveHost}/sitemap.xml\n`,
           { headers: { 'Content-Type': 'text/plain; charset=utf-8' } }
         );
       }
 
       // Fast-path edge rendering when D1 or KV bindings are attached in production
-      const edgeSite = await resolveTenantFromEdge(resolved.hostname, env);
+      const edgeSite = await resolveTenantFromEdge(tenantHostname, env);
       if (edgeSite) {
         if (url.pathname === '/rss.xml') {
           return new Response(buildTenantRssXml(edgeSite), {
@@ -319,13 +341,13 @@ const worker = {
       // OpenNext Next.js fallback for seeded/in-memory tenant sites (full styled storefront/blog/site)
       const rewrittenUrl = new URL(request.url);
       if (url.pathname === '/rss.xml') {
-        rewrittenUrl.pathname = `/api/tenant/${encodeURIComponent(resolved.hostname)}`;
+        rewrittenUrl.pathname = `/api/tenant/${encodeURIComponent(tenantHostname)}`;
         rewrittenUrl.search = '?format=rss';
       } else if (url.pathname === '/sitemap.xml') {
-        rewrittenUrl.pathname = `/api/tenant/${encodeURIComponent(resolved.hostname)}`;
+        rewrittenUrl.pathname = `/api/tenant/${encodeURIComponent(tenantHostname)}`;
         rewrittenUrl.search = '?format=sitemap';
       } else {
-        rewrittenUrl.pathname = `/preview/${encodeURIComponent(resolved.hostname)}`;
+        rewrittenUrl.pathname = `/preview/${encodeURIComponent(tenantHostname)}`;
       }
 
       const rewrittenReq = new Request(rewrittenUrl.toString(), request);

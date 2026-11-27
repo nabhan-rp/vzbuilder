@@ -44,15 +44,27 @@ export function readWorkspaceStore(): WorkspaceStoreData {
       const raw = fs.readFileSync(STORE_FILE, 'utf8');
       const parsed = JSON.parse(raw) as Partial<WorkspaceStoreData>;
       if (Array.isArray(parsed.sites) && Array.isArray(parsed.jobs)) {
+        const needsPhase3Backfill =
+          !Array.isArray(parsed.mediaFolders) || !Array.isArray(parsed.analyticsEvents);
+        const seedFallback = needsPhase3Backfill ? createInitialWorkspaceStore() : null;
         const loaded: WorkspaceStoreData = {
           sites: parsed.sites,
           jobs: parsed.jobs,
           logs: Array.isArray(parsed.logs) ? parsed.logs : [],
           abuseReports: Array.isArray(parsed.abuseReports) ? parsed.abuseReports : [],
           media: Array.isArray(parsed.media) ? parsed.media : [],
+          mediaFolders: Array.isArray(parsed.mediaFolders)
+            ? parsed.mediaFolders
+            : seedFallback?.mediaFolders ?? [],
           shortlinks: Array.isArray(parsed.shortlinks) ? parsed.shortlinks : [],
+          analyticsEvents: Array.isArray(parsed.analyticsEvents)
+            ? parsed.analyticsEvents
+            : seedFallback?.analyticsEvents ?? [],
         };
         globalThis.__vzBuilderMemoryStore = cloneStore(loaded);
+        if (needsPhase3Backfill) {
+          writeWorkspaceStore(loaded);
+        }
         return loaded;
       }
     }
@@ -66,15 +78,24 @@ export function readWorkspaceStore(): WorkspaceStoreData {
     return {
       ...mem,
       media: Array.isArray(mem.media) ? mem.media : [],
+      mediaFolders: Array.isArray(mem.mediaFolders) ? mem.mediaFolders : [],
       shortlinks: Array.isArray(mem.shortlinks) ? mem.shortlinks : [],
+      analyticsEvents: Array.isArray(mem.analyticsEvents) ? mem.analyticsEvents : [],
     };
   }
 
   // 3. Initialize clean seed store
+  const initialSeed = createInitialWorkspaceStore();
   const initial: WorkspaceStoreData = {
-    ...createInitialWorkspaceStore(),
-    media: [],
-    shortlinks: [],
+    ...initialSeed,
+    media: Array.isArray(initialSeed.media) ? initialSeed.media : [],
+    mediaFolders: Array.isArray(initialSeed.mediaFolders)
+      ? initialSeed.mediaFolders
+      : [],
+    shortlinks: Array.isArray(initialSeed.shortlinks) ? initialSeed.shortlinks : [],
+    analyticsEvents: Array.isArray(initialSeed.analyticsEvents)
+      ? initialSeed.analyticsEvents
+      : [],
   };
   globalThis.__vzBuilderMemoryStore = cloneStore(initial);
   writeWorkspaceStore(initial);
@@ -85,7 +106,11 @@ export function writeWorkspaceStore(data: WorkspaceStoreData): void {
   const normalized: WorkspaceStoreData = {
     ...data,
     media: Array.isArray(data.media) ? data.media : [],
+    mediaFolders: Array.isArray(data.mediaFolders) ? data.mediaFolders : [],
     shortlinks: Array.isArray(data.shortlinks) ? data.shortlinks : [],
+    analyticsEvents: Array.isArray(data.analyticsEvents)
+      ? data.analyticsEvents.slice(-5000)
+      : [],
   };
   globalThis.__vzBuilderMemoryStore = cloneStore(normalized);
   try {

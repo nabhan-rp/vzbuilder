@@ -51,18 +51,18 @@ COMPANY_NAME = "PT Galeri Langkah Bahagia Yuwana"
 COMPANY_BRAND = "galbay"
 
 # Production Bindings (fill IDs after running `npx wrangler d1 create` / `kv namespace create` / `r2 bucket create`):
-# [[d1_databases]]
-# binding = "BUILDER_DB"
-# database_name = "vzbuilder_db"
-# database_id = "<YOUR_D1_DATABASE_ID>"
-#
-# [[kv_namespaces]]
-# binding = "TENANT_ROUTING_KV"
-# id = "<YOUR_KV_NAMESPACE_ID>"
-#
-# [[r2_buckets]]
-# binding = "BUILDER_MEDIA_R2"
-# bucket_name = "vzbuilder-media"
+ [[d1_databases]]
+ binding = "BUILDER_DB"
+ database_name = "vzbuilder_db"
+ database_id = "31edc659-3bc4-490b-ac77-13bb749e7fc8"
+
+ [[kv_namespaces]]
+ binding = "TENANT_ROUTING_KV"
+ id = "83b1b43be8ad4ad08f784514e75d0179"
+
+ [[r2_buckets]]
+ binding = "BUILDER_MEDIA_R2"
+ bucket_name = "vzbuilder-media"
 #
 # Secrets (set via `npx wrangler secret put`):
 # - AUTOPOST_WEBHOOK_SECRET

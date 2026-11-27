@@ -1,8 +1,12 @@
 import type {
+  AdvancedDesignConfig,
   BlogTemplateSettings,
   BuilderTemplateSettings,
   BusinessTemplateSettings,
+  CustomCodeConfig,
   ServiceType,
+  SiteAdSlot,
+  SiteAdsConfig,
   SiteBlock,
   SiteProject,
   SiteThemeConfig,
@@ -163,6 +167,202 @@ export function resolveBusinessSettings(site: SiteProject): BusinessTemplateSett
 
 export function resolveBlogSettings(site: SiteProject): BlogTemplateSettings {
   return sanitizeBlogSettings(site.blogSettings, DEFAULT_BLOG_SETTINGS);
+}
+
+export const DEFAULT_ADVANCED_DESIGN: AdvancedDesignConfig = {
+  customBgHex: '',
+  customSurfaceHex: '',
+  customTextHex: '',
+  secondaryAccentHex: '',
+  fontScale: 'normal',
+  sectionSpacing: 'comfortable',
+  customFooterText: '',
+  faviconUrl: '',
+  ogImageUrl: '',
+  customNavLinks: [],
+};
+
+function sanitizeHexColor(val: unknown): string {
+  if (typeof val !== 'string') return '';
+  const trimmed = val.trim();
+  return /^#[0-9a-fA-F]{6}$/.test(trimmed) ? trimmed : '';
+}
+
+function sanitizeSafeAssetOrHref(val: unknown, allowRelative = true): string {
+  if (typeof val !== 'string') return '';
+  const trimmed = val.trim().slice(0, 240);
+  if (!trimmed) return '';
+  if (allowRelative && (trimmed.startsWith('/') || trimmed.startsWith('#'))) {
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
+export function sanitizeAdvancedDesign(
+  input: Partial<AdvancedDesignConfig> | undefined,
+  fallback: AdvancedDesignConfig = DEFAULT_ADVANCED_DESIGN
+): AdvancedDesignConfig {
+  if (!input) return { ...fallback };
+  const rawLinks = Array.isArray(input.customNavLinks)
+    ? input.customNavLinks
+        .filter((l) => l && typeof l.label === 'string' && typeof l.href === 'string')
+        .slice(0, 6)
+        .map((l, idx) => ({
+          id:
+            typeof l.id === 'string' && l.id.trim()
+              ? l.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32)
+              : `nav_${idx + 1}`,
+          label: l.label.trim().slice(0, 32),
+          href: sanitizeSafeAssetOrHref(l.href, true) || '#',
+        }))
+        .filter((l) => l.label.length > 0)
+    : fallback.customNavLinks;
+
+  return {
+    customBgHex:
+      input.customBgHex !== undefined
+        ? sanitizeHexColor(input.customBgHex)
+        : fallback.customBgHex,
+    customSurfaceHex:
+      input.customSurfaceHex !== undefined
+        ? sanitizeHexColor(input.customSurfaceHex)
+        : fallback.customSurfaceHex,
+    customTextHex:
+      input.customTextHex !== undefined
+        ? sanitizeHexColor(input.customTextHex)
+        : fallback.customTextHex,
+    secondaryAccentHex:
+      input.secondaryAccentHex !== undefined
+        ? sanitizeHexColor(input.secondaryAccentHex)
+        : fallback.secondaryAccentHex,
+    fontScale:
+      input.fontScale === 'compact' ||
+      input.fontScale === 'normal' ||
+      input.fontScale === 'relaxed'
+        ? input.fontScale
+        : fallback.fontScale,
+    sectionSpacing:
+      input.sectionSpacing === 'compact' ||
+      input.sectionSpacing === 'comfortable' ||
+      input.sectionSpacing === 'airy'
+        ? input.sectionSpacing
+        : fallback.sectionSpacing,
+    customFooterText:
+      typeof input.customFooterText === 'string'
+        ? input.customFooterText.trim().slice(0, 180)
+        : fallback.customFooterText,
+    faviconUrl:
+      input.faviconUrl !== undefined
+        ? sanitizeSafeAssetOrHref(input.faviconUrl, true)
+        : fallback.faviconUrl,
+    ogImageUrl:
+      input.ogImageUrl !== undefined
+        ? sanitizeSafeAssetOrHref(input.ogImageUrl, true)
+        : fallback.ogImageUrl,
+    customNavLinks: rawLinks,
+  };
+}
+
+export const DEFAULT_CUSTOM_CODE: CustomCodeConfig = {
+  enabled: false,
+  html: '',
+  css: '',
+  js: '',
+  headMeta: '',
+  sandboxHeightPx: 320,
+};
+
+export function sanitizeCustomCode(
+  input: Partial<CustomCodeConfig> | undefined,
+  fallback: CustomCodeConfig = DEFAULT_CUSTOM_CODE
+): CustomCodeConfig {
+  if (!input) return { ...fallback };
+  return {
+    enabled: typeof input.enabled === 'boolean' ? input.enabled : fallback.enabled,
+    html: typeof input.html === 'string' ? input.html.slice(0, 30_000) : fallback.html,
+    css: typeof input.css === 'string' ? input.css.slice(0, 20_000) : fallback.css,
+    js: typeof input.js === 'string' ? input.js.slice(0, 20_000) : fallback.js,
+    headMeta:
+      typeof input.headMeta === 'string'
+        ? input.headMeta.slice(0, 10_000)
+        : fallback.headMeta,
+    sandboxHeightPx:
+      typeof input.sandboxHeightPx === 'number' && Number.isFinite(input.sandboxHeightPx)
+        ? Math.max(120, Math.min(900, Math.floor(input.sandboxHeightPx)))
+        : fallback.sandboxHeightPx,
+  };
+}
+
+export const DEFAULT_ADS_CONFIG: SiteAdsConfig = {
+  enabled: false,
+  externalProviderName: 'External Ad Tag',
+  vzAdsWaitlistEnabled: false,
+  slots: [],
+};
+
+const ALLOWED_AD_PLACEMENTS = new Set([
+  'header_banner',
+  'in_content',
+  'post_footer',
+  'bottom_banner',
+]);
+
+export function sanitizeAdsConfig(
+  input: Partial<SiteAdsConfig> | undefined,
+  fallback: SiteAdsConfig = DEFAULT_ADS_CONFIG
+): SiteAdsConfig {
+  if (!input) return { ...fallback };
+  const rawSlots = Array.isArray(input.slots)
+    ? input.slots
+        .slice(0, 8)
+        .map((slot, idx): SiteAdSlot => {
+          const placement = ALLOWED_AD_PLACEMENTS.has(slot.placement)
+            ? slot.placement
+            : 'in_content';
+          const provider =
+            slot.provider === 'vz_ads_coming_soon' ? 'vz_ads_coming_soon' : 'external';
+          return {
+            id:
+              typeof slot.id === 'string' && slot.id.trim()
+                ? slot.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48)
+                : `ad_${idx + 1}`,
+            label:
+              typeof slot.label === 'string' && slot.label.trim()
+                ? slot.label.trim().slice(0, 60)
+                : `Slot Iklan ${idx + 1}`,
+            placement,
+            provider,
+            enabled: Boolean(slot.enabled),
+            codeHtml:
+              typeof slot.codeHtml === 'string' ? slot.codeHtml.slice(0, 12_000) : '',
+            maxHeightPx:
+              typeof slot.maxHeightPx === 'number' && Number.isFinite(slot.maxHeightPx)
+                ? Math.max(60, Math.min(600, Math.floor(slot.maxHeightPx)))
+                : 120,
+          };
+        })
+    : fallback.slots;
+
+  return {
+    enabled: typeof input.enabled === 'boolean' ? input.enabled : fallback.enabled,
+    externalProviderName:
+      typeof input.externalProviderName === 'string' && input.externalProviderName.trim()
+        ? input.externalProviderName.trim().slice(0, 64)
+        : fallback.externalProviderName,
+    vzAdsWaitlistEnabled:
+      typeof input.vzAdsWaitlistEnabled === 'boolean'
+        ? input.vzAdsWaitlistEnabled
+        : fallback.vzAdsWaitlistEnabled,
+    slots: rawSlots,
+  };
 }
 
 // =============================================================================
@@ -1076,6 +1276,311 @@ export const BUILDER_TEMPLATES: readonly BuilderSiteTemplate[] = [
       },
     ],
   },
+  {
+    id: 'builder-video-podcast',
+    service: 'builder',
+    name: 'Kreator Video, Podcast & Media Hub',
+    category: 'Media & Kreator',
+    tagline: 'Halaman resmi saluran YouTube, podcast mingguan, jadwal siaran, dan paket sponsor.',
+    theme: {
+      accentHex: '#E11D48',
+      surfaceMode: 'dark',
+      fontStyle: 'modern',
+      borderRadius: 'medium',
+    },
+    defaultSettings: {
+      containerWidth: 'wide',
+      heroVariant: 'split',
+      showSectionIndex: false,
+      ctaStyle: 'solid',
+    },
+    buildBlocks: (siteName, hostname) => [
+      {
+        id: makeBlockId('hero', 1),
+        type: 'hero',
+        visible: true,
+        eyebrow: `${hostname} · Episode Baru Setiap Pekan`,
+        heading: `${siteName} — Obrolan Jujur, Dokumenter & Podcast`,
+        subheading:
+          'Dengarkan episode terbaru, jelajahi catatan tautan tiap episode, dan temukan paket kolaborasi sponsor untuk brand Anda.',
+        ctaLabel: 'Lihat Paket Sponsor',
+        ctaHref: '#pricing',
+        secondaryCtaLabel: 'Arsip Episode',
+        alignment: 'left',
+      },
+      {
+        id: makeBlockId('feat', 2),
+        type: 'features',
+        visible: true,
+        eyebrow: 'Episode Pilihan',
+        heading: 'Sorotan Tayangan Terpopuler',
+        items: [
+          {
+            id: 'vp_1',
+            title: 'EP 42 · Membangun Studio Mandiri dari Nol',
+            description: 'Bincang lengkap seputar perangkat audio, alur sunting, dan konsistensi rilis.',
+            meta: '48 Menit · Audio & Video',
+          },
+          {
+            id: 'vp_2',
+            title: 'EP 41 · Di Balik Produksi Dokumenter Kota',
+            description: 'Cerita lapangan, riset narasumber, dan manajemen tim produksi kecil.',
+            meta: '36 Menit · Dokumenter',
+          },
+          {
+            id: 'vp_3',
+            title: 'EP 40 · Monetisasi Kreator Tanpa Kehilangan Suara',
+            description: 'Strategi sponsor berulang, keanggotaan pembaca, dan produk pendamping.',
+            meta: '52 Menit · Bedah Kasus',
+          },
+        ],
+      },
+      {
+        id: makeBlockId('price', 3),
+        type: 'pricing',
+        visible: true,
+        eyebrow: 'Media Kit & Sponsor',
+        heading: 'Slot Kolaborasi Brand',
+        items: [
+          {
+            id: 'vpp_1',
+            title: 'Mid-Roll Mention',
+            description: 'Segmen pembacaan 60 detik di tengah episode + tautan di deskripsi.',
+            meta: 'Rp 2.500.000 / ep',
+          },
+          {
+            id: 'vpp_2',
+            title: 'Episode Khusus Sponsor',
+            description: 'Integrasi penuh pembukaan, segmen demo, dan penempatan banner situs.',
+            meta: 'Rp 6.000.000 / ep',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'builder-mobile-app',
+    service: 'builder',
+    name: 'Showcase Aplikasi Mobile & Utilitas',
+    category: 'Aplikasi & Mobile',
+    tagline: 'Landing page tajam untuk aplikasi iOS/Android dengan sorotan fitur, keamanan & rilis.',
+    theme: {
+      accentHex: '#0EA5E9',
+      surfaceMode: 'light',
+      fontStyle: 'modern',
+      borderRadius: 'soft',
+    },
+    defaultSettings: {
+      containerWidth: 'standard',
+      heroVariant: 'centered',
+      showSectionIndex: false,
+      ctaStyle: 'solid',
+    },
+    buildBlocks: (siteName, hostname) => [
+      {
+        id: makeBlockId('hero', 1),
+        type: 'hero',
+        visible: true,
+        eyebrow: `${hostname} · Tersedia di iOS & Android`,
+        heading: `${siteName} — Catat, Pantau & Selesaikan Lebih Cepat`,
+        subheading:
+          'Aplikasi ringan bebas iklan dengan sinkronisasi lintas perangkat, mode luring penuh, dan privasi terenkripsi.',
+        ctaLabel: 'Unduh Sekarang',
+        ctaHref: '#cta',
+        secondaryCtaLabel: 'Lihat Fitur',
+        alignment: 'center',
+      },
+      {
+        id: makeBlockId('feat', 2),
+        type: 'features',
+        visible: true,
+        eyebrow: 'Keunggulan Utama',
+        heading: 'Dirancang untuk Pemakaian Harian Tanpa Hambatan',
+        items: [
+          {
+            id: 'ma_1',
+            title: 'Mode Luring Otomatis',
+            description: 'Tetap lancar dibuka di kereta atau pesawat, tersinkronisasi saat daring.',
+            meta: 'Offline-First',
+          },
+          {
+            id: 'ma_2',
+            title: 'Widget Layar Beranda',
+            description: 'Pantau target harian dalam sekali pandang tanpa membuka aplikasi penuh.',
+            meta: 'iOS & Android',
+          },
+          {
+            id: 'ma_3',
+            title: 'Privasi Data Utama',
+            description: 'Tanpa pelacak pihak ketiga; seluruh cadangan terenkripsi ujung ke ujung.',
+            meta: 'Zero Tracker',
+          },
+        ],
+      },
+      {
+        id: makeBlockId('faq', 3),
+        type: 'faq',
+        visible: true,
+        eyebrow: 'Tanya Jawab',
+        heading: 'Informasi Unduhan & Sinkronisasi',
+        items: [
+          {
+            id: 'maf_1',
+            title: 'Apakah fitur dasar gratis selamanya?',
+            description: 'Ya, seluruh fitur pencatatan inti gratis tanpa batas waktu.',
+          },
+          {
+            id: 'maf_2',
+            title: 'Apakah bisa ekspor data ke CSV/JSON?',
+            description: 'Tentu, menu ekspor penuh tersedia di pengaturan akun kapan saja.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'builder-nonprofit-ngo',
+    service: 'builder',
+    name: 'Organisasi Sosial, Yayasan & Inisiatif',
+    category: 'Sosial & Yayasan',
+    tagline: 'Halaman transparan untuk laporan dampak, program lapangan, dan ajakan relawan.',
+    theme: {
+      accentHex: '#047857',
+      surfaceMode: 'light',
+      fontStyle: 'editorial',
+      borderRadius: 'medium',
+    },
+    defaultSettings: {
+      containerWidth: 'standard',
+      heroVariant: 'editorial',
+      showSectionIndex: true,
+      ctaStyle: 'solid',
+    },
+    buildBlocks: (siteName, hostname) => [
+      {
+        id: makeBlockId('hero', 1),
+        type: 'hero',
+        visible: true,
+        eyebrow: `${hostname} · Inisiatif Terbuka & Transparan`,
+        heading: `${siteName} — Bergerak Bersama untuk Dampak Nyata`,
+        subheading:
+          'Kami menyalurkan dukungan pendidikan, literasi digital, dan ketahanan pangan komunitas dengan laporan publik berkala.',
+        ctaLabel: 'Gabung Relawan',
+        ctaHref: '#cta',
+        secondaryCtaLabel: 'Lihat Program',
+        alignment: 'left',
+      },
+      {
+        id: makeBlockId('feat', 2),
+        type: 'features',
+        visible: true,
+        eyebrow: 'Pilar Program',
+        heading: 'Fokus Kegiatan Tahun Ini',
+        items: [
+          {
+            id: 'ng_1',
+            title: 'Ruang Baca & Literasi Anak',
+            description: 'Pengadaan 1.200 buku cerita dan sudut baca aktif di 14 desa binaan.',
+            meta: 'Pendidikan',
+          },
+          {
+            id: 'ng_2',
+            title: 'Pelatihan Keterampilan Digital',
+            description: 'Kelas praktis pemasaran daring dan pembukuan untuk pelaku usaha kecil.',
+            meta: 'Pemberdayaan',
+          },
+          {
+            id: 'ng_3',
+            title: 'Laporan Dana Terbuka',
+            description: 'Ringkasan penyaluran bulanan dapat diaudit dan diunduh oleh seluruh donatur.',
+            meta: 'Transparansi',
+          },
+        ],
+      },
+      {
+        id: makeBlockId('cta', 3),
+        type: 'cta',
+        visible: true,
+        eyebrow: 'Ambil Bagian',
+        heading: 'Jadilah Relawan atau Mitra Program',
+        subheading: 'Kontribusi waktu, keahlian, maupun dukungan logistik sangat berarti bagi komunitas.',
+        ctaLabel: 'Daftar Relawan',
+        ctaHref: '#features',
+        alignment: 'center',
+      },
+    ],
+  },
+  {
+    id: 'builder-wedding-rsvp',
+    service: 'builder',
+    name: 'Undangan Digital, Acara & RSVP',
+    category: 'Undangan & Acara',
+    tagline: 'Tata letak elegan bergaya editorial untuk undangan pernikahan, peluncuran, atau gala.',
+    theme: {
+      accentHex: '#9D174D',
+      surfaceMode: 'light',
+      fontStyle: 'editorial',
+      borderRadius: 'soft',
+    },
+    defaultSettings: {
+      containerWidth: 'compact',
+      heroVariant: 'centered',
+      showSectionIndex: false,
+      ctaStyle: 'outline',
+    },
+    buildBlocks: (siteName, hostname) => [
+      {
+        id: makeBlockId('hero', 1),
+        type: 'hero',
+        visible: true,
+        eyebrow: `${hostname} · Undangan Resmi`,
+        heading: `${siteName} — Merayakan Hari Bahagia Bersama`,
+        subheading:
+          'Dengan penuh rasa syukur, kami mengundang Bapak/Ibu/Sahabat untuk hadir dan berbagi kebahagiaan pada rangkaian acara kami.',
+        ctaLabel: 'Lihat Susunan Acara',
+        ctaHref: '#features',
+        alignment: 'center',
+      },
+      {
+        id: makeBlockId('feat', 2),
+        type: 'features',
+        visible: true,
+        eyebrow: 'Rangkaian Acara',
+        heading: 'Waktu & Lokasi Pelaksanaan',
+        items: [
+          {
+            id: 'wd_1',
+            title: 'Sesi Pembukaan & Akad',
+            description: 'Sabtu, 19 Desember 2026 · Pukul 09.00 – 10.30 WIB di Pendopo Taman.',
+            meta: '09.00 WIB',
+          },
+          {
+            id: 'wd_2',
+            title: 'Ramah Tamah & Jamuan',
+            description: 'Sabtu, 19 Desember 2026 · Pukul 11.30 – 14.30 WIB di Aula Utama.',
+            meta: '11.30 WIB',
+          },
+          {
+            id: 'wd_3',
+            title: 'Panduan Parkir & Akses',
+            description: 'Tersedia layanan valet dan penjemputan dari gerbang utara area taman.',
+            meta: 'Lokasi',
+          },
+        ],
+      },
+      {
+        id: makeBlockId('cta', 3),
+        type: 'cta',
+        visible: true,
+        eyebrow: 'Konfirmasi Kehadiran',
+        heading: 'Mohon Konfirmasi Kehadiran Anda',
+        subheading: 'Bantu kami menyiapkan tempat duduk dan jamuan terbaik bagi keluarga Anda.',
+        ctaLabel: 'Konfirmasi RSVP',
+        ctaHref: '#features',
+        alignment: 'center',
+      },
+    ],
+  },
 ];
 
 // =============================================================================
@@ -1589,6 +2094,197 @@ export const BUSINESS_TEMPLATES: readonly BusinessSiteTemplate[] = [
       },
     ],
   },
+  {
+    id: 'biz-bookstore-stationery',
+    service: 'business',
+    name: 'Toko Buku Independen & Alat Tulis',
+    category: 'Buku & Alat Tulis',
+    tagline: 'Etalase hangat untuk penerbit indie, buku kurasi, jurnal tulis, dan stationery.',
+    theme: {
+      accentHex: '#9A3412',
+      surfaceMode: 'light',
+      fontStyle: 'editorial',
+      borderRadius: 'medium',
+    },
+    defaultSettings: {
+      catalogColumns: 3,
+      showStockCount: true,
+      showSku: true,
+      buyButtonLabel: 'Tambah ke Keranjang',
+      promoBanner: 'Gratis pembatas buku edisi ilustrator lokal setiap pembelian 2 buku',
+    },
+    buildBlocks: (siteName, hostname) => [
+      {
+        id: makeBlockId('hero', 1),
+        type: 'hero',
+        visible: true,
+        eyebrow: `${hostname} · Toko Buku Independen`,
+        heading: `${siteName} — Kurasi Bacaan Pilihan & Alat Tulis Berkualitas`,
+        subheading:
+          'Temukan terbitan sastra, esai desain, buku catatan kertas bebas tembus, dan pena pilihan yang dikirim rapi berlapis pelindung.',
+        ctaLabel: 'Jelajahi Rak Buku',
+        ctaHref: '#catalog',
+        alignment: 'left',
+      },
+      {
+        id: makeBlockId('cat', 2),
+        type: 'catalog',
+        visible: true,
+        eyebrow: 'Rak Pilihan Minggu Ini',
+        heading: 'Judul & Alat Tulis Tersedia',
+        subheading: 'Stok buku edisi cetak terbatas diperbarui otomatis.',
+        alignment: 'left',
+      },
+      {
+        id: makeBlockId('faq', 3),
+        type: 'faq',
+        visible: true,
+        eyebrow: 'Pengemasan & Pre-Order',
+        heading: 'Standar Pengiriman Toko Buku',
+        items: [
+          {
+            id: 'bk_1',
+            title: 'Bagaimana keamanan sudut buku saat pengiriman?',
+            description: 'Setiap paket dilapisi karton pelindung sudut dan kertas kraft tahan lembap.',
+          },
+          {
+            id: 'bk_2',
+            title: 'Apakah tersedia layanan bungkus kado?',
+            description: 'Ya, tuliskan catatan kartu ucapan saat konfirmasi pesanan QRIS.',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'biz-auto-parts',
+    service: 'business',
+    name: 'Otomotif, Suku Cadang & Detailing',
+    category: 'Otomotif & Hobi',
+    tagline: 'Etalase presisi berfokus SKU untuk sparepart, pelumas, dan perawatan kendaraan.',
+    theme: {
+      accentHex: '#DC2626',
+      surfaceMode: 'dark',
+      fontStyle: 'mono',
+      borderRadius: 'sharp',
+    },
+    defaultSettings: {
+      catalogColumns: 3,
+      showStockCount: true,
+      showSku: true,
+      buyButtonLabel: 'Pesan Suku Cadang',
+      promoBanner: 'Jaminan produk original · Cocokkan kode SKU sebelum checkout QRIS',
+    },
+    buildBlocks: (siteName, hostname) => [
+      {
+        id: makeBlockId('hero', 1),
+        type: 'hero',
+        visible: true,
+        eyebrow: `${hostname} · Garage Supply`,
+        heading: `${siteName} — Suku Cadang Asli & Produk Perawatan Berkualitas`,
+        subheading:
+          'Filter, kampas, pelumas sintetis, dan cairan detailing dengan kode SKU terverifikasi dan pengiriman cepat dari gudang.',
+        ctaLabel: 'Buka Katalog Part',
+        ctaHref: '#catalog',
+        alignment: 'left',
+      },
+      {
+        id: makeBlockId('cat', 2),
+        type: 'catalog',
+        visible: true,
+        eyebrow: 'Stok Bengkel & Gudang',
+        heading: 'Daftar Suku Cadang & Care Kit',
+        subheading: 'Gunakan kode SKU untuk memastikan kecocokan tipe kendaraan.',
+        alignment: 'left',
+      },
+    ],
+  },
+  {
+    id: 'biz-outdoor-hobby',
+    service: 'business',
+    name: 'Perlengkapan Outdoor, Camping & Sepeda',
+    category: 'Outdoor & Olahraga',
+    tagline: 'Katalog tangguh untuk gear pendakian, tenda ultralight, dan aksesori sepeda.',
+    theme: {
+      accentHex: '#15803D',
+      surfaceMode: 'light',
+      fontStyle: 'modern',
+      borderRadius: 'medium',
+    },
+    defaultSettings: {
+      catalogColumns: 3,
+      showStockCount: true,
+      showSku: true,
+      buyButtonLabel: 'Tambah Gear ke Tas',
+      promoBanner: 'Garansi jahitan 1 tahun · Pengiriman kilat sebelum jadwal trip akhir pekan',
+    },
+    buildBlocks: (siteName, hostname) => [
+      {
+        id: makeBlockId('hero', 1),
+        type: 'hero',
+        visible: true,
+        eyebrow: `${hostname} · Trail & Camp Gear`,
+        heading: `${siteName} — Peralatan Ringan untuk Petualangan Terbuka`,
+        subheading:
+          'Tas carrier, jaket tahan angin, lampu kemah, dan aksesori sepeda yang diuji langsung di jalur Nusantara.',
+        ctaLabel: 'Lihat Katalog Gear',
+        ctaHref: '#catalog',
+        alignment: 'left',
+      },
+      {
+        id: makeBlockId('cat', 2),
+        type: 'catalog',
+        visible: true,
+        eyebrow: 'Koleksi Lapangan',
+        heading: 'Perlengkapan Siap Berangkat',
+        subheading: 'Semua item dilengkapi informasi berat, stok, dan pembayaran QRIS instan.',
+        alignment: 'left',
+      },
+    ],
+  },
+  {
+    id: 'biz-subscription-box',
+    service: 'business',
+    name: 'Paket Langganan, Hampers & Curated Box',
+    category: 'Hampers & Langganan',
+    tagline: 'Etalase kurasi untuk paket hadiah korporat, snack box bulanan, dan hampers musiman.',
+    theme: {
+      accentHex: '#7C3AED',
+      surfaceMode: 'light',
+      fontStyle: 'editorial',
+      borderRadius: 'soft',
+    },
+    defaultSettings: {
+      catalogColumns: 2,
+      showStockCount: true,
+      showSku: false,
+      buyButtonLabel: 'Pilih Paket Box',
+      promoBanner: 'Tersedia pemesanan hampers korporat & kartu ucapan kustom gratis',
+    },
+    buildBlocks: (siteName, hostname) => [
+      {
+        id: makeBlockId('hero', 1),
+        type: 'hero',
+        visible: true,
+        eyebrow: `${hostname} · Curated Gift & Box`,
+        heading: `${siteName} — Bingkisan Terkurasi yang Berkesan`,
+        subheading:
+          'Pilih paket hampers siap kirim atau paket langganan bulanan dengan isi produk artisan lokal pilihan.',
+        ctaLabel: 'Lihat Paket Tersedia',
+        ctaHref: '#catalog',
+        alignment: 'center',
+      },
+      {
+        id: makeBlockId('cat', 2),
+        type: 'catalog',
+        visible: true,
+        eyebrow: 'Edisi Kurasi',
+        heading: 'Pilihan Paket Box & Hampers',
+        subheading: 'Bisa kirim ke banyak alamat sekaligus dengan invoice terpisah.',
+        alignment: 'left',
+      },
+    ],
+  },
 ];
 
 // =============================================================================
@@ -1957,6 +2653,179 @@ export const BLOG_TEMPLATES: readonly BlogSiteTemplate[] = [
         eyebrow: 'Kisah Terbaru',
         heading: 'Rute, Kedai & Catatan Lapangan',
         subheading: 'Unggah foto terkompresi WebP/AVIF di tiap artikel agar tampil ringan & tajam.',
+        alignment: 'left',
+      },
+    ],
+  },
+  {
+    id: 'blog-community-news',
+    service: 'blog',
+    name: 'Portal Berita Komunitas & Kampus',
+    category: 'Berita & Media',
+    tagline: 'Format majalah multi-kolom berlabel tag untuk liputan komunitas, kampus, dan daerah.',
+    theme: {
+      accentHex: '#DC2626',
+      surfaceMode: 'light',
+      fontStyle: 'modern',
+      borderRadius: 'sharp',
+    },
+    defaultSettings: {
+      feedLayout: 'magazine',
+      showReadingTime: true,
+      showAuthorMeta: true,
+      showTags: true,
+      showRssButton: true,
+    },
+    buildBlocks: (siteName, hostname) => [
+      {
+        id: makeBlockId('hero', 1),
+        type: 'hero',
+        visible: true,
+        eyebrow: `${hostname} · Redaksi Komunitas`,
+        heading: `${siteName} — Kabar Terkini, Liputan & Agenda Warga`,
+        subheading:
+          'Warta independen terverifikasi yang diterbitkan berkala bersama tim kontributor dan umpan RSS 2.0 terbuka.',
+        ctaLabel: 'Baca Berita Utama',
+        ctaHref: '#blog-feed',
+        secondaryCtaLabel: 'Langganan RSS',
+        alignment: 'left',
+      },
+      {
+        id: makeBlockId('feed', 2),
+        type: 'blog_feed',
+        visible: true,
+        eyebrow: 'Berita Utama & Terbaru',
+        heading: 'Meja Redaksi Hari Ini',
+        subheading: 'Artikel utama tampil lebar diikuti ringkasan berita terbaru.',
+        alignment: 'left',
+      },
+    ],
+  },
+  {
+    id: 'blog-finance-business',
+    service: 'blog',
+    name: 'Analisis Ekonomi, Bisnis & Investasi',
+    category: 'Bisnis & Ekonomi',
+    tagline: 'Gaya editorial tegas dengan tipografi rapi untuk ulasan pasar, UMKM, dan laporan kuartal.',
+    theme: {
+      accentHex: '#0F766E',
+      surfaceMode: 'light',
+      fontStyle: 'editorial',
+      borderRadius: 'sharp',
+    },
+    defaultSettings: {
+      feedLayout: 'list',
+      showReadingTime: true,
+      showAuthorMeta: true,
+      showTags: true,
+      showRssButton: true,
+    },
+    buildBlocks: (siteName, hostname) => [
+      {
+        id: makeBlockId('hero', 1),
+        type: 'hero',
+        visible: true,
+        eyebrow: `${hostname} · Analisis & Ringkasan Pasar`,
+        heading: `${siteName} — Membaca Data Bisnis dengan Jernih`,
+        subheading:
+          'Bedah laporan keuangan, tren bisnis digital, dan strategi pengelolaan arus kas dalam bahasa yang ringkas.',
+        ctaLabel: 'Baca Analisis Terbaru',
+        ctaHref: '#blog-feed',
+        alignment: 'left',
+      },
+      {
+        id: makeBlockId('feed', 2),
+        type: 'blog_feed',
+        visible: true,
+        eyebrow: 'Publikasi Analisis',
+        heading: 'Laporan & Catatan Ekonomi',
+        subheading: 'Terbit rutin setiap Senin dan Kamis melalui penjadwal Go-Blog.',
+        alignment: 'left',
+      },
+    ],
+  },
+  {
+    id: 'blog-photo-story',
+    service: 'blog',
+    name: 'Galeri Cerita & Foto Jurnalistik',
+    category: 'Visual & Fotografi',
+    tagline: 'Mode gelap berbingkai tajam yang menonjolkan foto sampul dan narasi singkat.',
+    theme: {
+      accentHex: '#F59E0B',
+      surfaceMode: 'dark',
+      fontStyle: 'editorial',
+      borderRadius: 'sharp',
+    },
+    defaultSettings: {
+      feedLayout: 'grid',
+      showReadingTime: false,
+      showAuthorMeta: true,
+      showTags: true,
+      showRssButton: true,
+    },
+    buildBlocks: (siteName, hostname) => [
+      {
+        id: makeBlockId('hero', 1),
+        type: 'hero',
+        visible: true,
+        eyebrow: `${hostname} · Photo Essay Archive`,
+        heading: `${siteName} — Cerita dalam Bingkai & Cahaya`,
+        subheading:
+          'Seri foto dokumenter jalanan, potret manusia, dan catatan di balik lensa dalam format gambar ringan WebP/AVIF.',
+        ctaLabel: 'Lihat Seri Foto',
+        ctaHref: '#blog-feed',
+        alignment: 'left',
+      },
+      {
+        id: makeBlockId('feed', 2),
+        type: 'blog_feed',
+        visible: true,
+        eyebrow: 'Seri Terbaru',
+        heading: 'Arsip Foto Esai',
+        subheading: 'Setiap entri mendukung foto sampul beresolusi optimal dari pustaka aset reusable.',
+        alignment: 'left',
+      },
+    ],
+  },
+  {
+    id: 'blog-knowledge-wiki',
+    service: 'blog',
+    name: 'Basis Pengetahuan, Wiki & Panduan',
+    category: 'Dokumentasi & Wiki',
+    tagline: 'Indeks panduan bersih berlabel kategori untuk pusat bantuan, SOP, dan tutorial.',
+    theme: {
+      accentHex: '#4F46E5',
+      surfaceMode: 'light',
+      fontStyle: 'mono',
+      borderRadius: 'medium',
+    },
+    defaultSettings: {
+      feedLayout: 'list',
+      showReadingTime: true,
+      showAuthorMeta: false,
+      showTags: true,
+      showRssButton: false,
+    },
+    buildBlocks: (siteName, hostname) => [
+      {
+        id: makeBlockId('hero', 1),
+        type: 'hero',
+        visible: true,
+        eyebrow: `${hostname} · Pusat Pengetahuan`,
+        heading: `${siteName} — Panduan, Referensi & Dokumentasi`,
+        subheading:
+          'Kumpulan dokumentasi langkah demi langkah, jawaban teknis, dan standar kerja yang mudah ditelusuri.',
+        ctaLabel: 'Telusuri Panduan',
+        ctaHref: '#blog-feed',
+        alignment: 'left',
+      },
+      {
+        id: makeBlockId('feed', 2),
+        type: 'blog_feed',
+        visible: true,
+        eyebrow: 'Indeks Artikel Bantuan',
+        heading: 'Daftar Panduan & SOP',
+        subheading: 'Susun artikel menggunakan mode Markdown/HTML untuk tabel dan potongan kode.',
         alignment: 'left',
       },
     ],

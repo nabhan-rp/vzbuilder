@@ -59,7 +59,34 @@ import {
   extractBearerToken,
   isVerifiedOwnerProfile,
 } from './auth0ServerAuth';
-import type { SiteProject, WorkspaceStoreData } from './types';
+import {
+  buildSandboxedAdSrcDoc,
+  buildSandboxedCodeSrcDoc,
+  runSiteSelfAudit,
+  validateCssSyntax,
+  validateHeadMetaSyntax,
+  validateHtmlSyntax,
+  validateJsSyntax,
+} from './codeValidator';
+import {
+  createCustomDomainRecord,
+  isSubdomainHostname,
+  validateCustomDomainInput,
+  verifyCustomDomainViaDoH,
+} from './customDomains';
+import {
+  buildChildFolderPath,
+  computeSha256HexFromBytes,
+  findDuplicateMediaByHash,
+  normalizeFolderPath,
+} from './mediaManager';
+import {
+  aggregateSiteAnalytics,
+  buildAnalyticsCsv,
+  isValidCloudflareBeaconToken,
+  isValidGa4Id,
+} from './analyticsEngine';
+import type { SiteMediaAsset, SiteProject, WorkspaceStoreData } from './types';
 
 test('subdomain rules enforce strict 3-way exclusivity: blog -> .kaca.blog only, marketplace -> .jajanan.online only, personal builder -> .orgz.top & .kopi.pw only', () => {
   const blogRules = getAllowedDomainsForService('blog', 'personal');
@@ -693,19 +720,19 @@ test('Brevo abuse mailer sanitizes HTML/headers, builds escalation + reporter re
   assert.equal(unconfigured.reporterReceiptSent, false);
 });
 
-test('expanded template catalogs provide 8 templates + 5 theme presets per service with strict cross-service isolation', () => {
+test('expanded template catalogs provide 12 templates + 5 theme presets per service (36 total) with strict cross-service isolation', () => {
   const builderTemplates = getTemplatesForService('builder');
   const businessTemplates = getTemplatesForService('business');
   const blogTemplates = getTemplatesForService('blog');
 
-  assert.equal(builderTemplates.length, 8);
-  assert.equal(businessTemplates.length, 8);
-  assert.equal(blogTemplates.length, 8);
-  assert.equal(SITE_TEMPLATES.length, 24);
+  assert.equal(builderTemplates.length, 12);
+  assert.equal(businessTemplates.length, 12);
+  assert.equal(blogTemplates.length, 12);
+  assert.equal(SITE_TEMPLATES.length, 36);
 
   // Unique IDs across entire catalog and strict service ownership
   const allIds = new Set(SITE_TEMPLATES.map((t) => t.id));
-  assert.equal(allIds.size, 24);
+  assert.equal(allIds.size, 36);
   assert.ok(builderTemplates.every((t) => t.service === 'builder'));
   assert.ok(businessTemplates.every((t) => t.service === 'business'));
   assert.ok(blogTemplates.every((t) => t.service === 'blog'));
@@ -808,6 +835,233 @@ test('expanded template catalogs provide 8 templates + 5 theme presets per servi
   assert.equal(appliedBuilder.businessSettings, undefined);
   assert.equal(appliedBuilder.blogSettings, undefined);
 });
+
+test('codeValidator catches HTML/CSS/JS/HeadMeta syntax errors, runs self-audit, and produces sandboxed srcDoc', () => {
+  const htmlErrs = validateHtmlSyntax('<section><div><p>Unclosed</section>');
+  assert.ok(htmlErrs.some((d) => d.severity === 'error'));
+
+  const htmlClean = validateHtmlSyntax('<section class="hero"><h2>Halo</h2><img src="/a.webp" alt="A" /></section>');
+  assert.equal(htmlClean.filter((d) => d.severity === 'error').length, 0);
+
+  const cssErrs = validateCssSyntax('.card { color: #2563EB; background: white');
+  assert.ok(cssErrs.some((d) => d.severity === 'error'));
+
+  const jsErrs = validateJsSyntax('function broken( { return 1; }');
+  assert.ok(jsErrs.some((d) => d.severity === 'error'));
+
+  const jsValid = validateJsSyntax('const total = [1, 2, 3].reduce((a, b) => a + b, 0); console.log(total);');
+  assert.equal(jsValid.filter((d) => d.severity === 'error').length, 0);
+
+  const headErrs = validateHeadMetaSyntax('<script type="application/ld+json">{ invalid json }</script>');
+  assert.ok(headErrs.some((d) => d.severity === 'error'));
+
+  const sandboxDoc = buildSandboxedCodeSrcDoc({
+    html: '<div id="x">Hi</div>',
+    css: '#x { color: blue; }',
+    js: 'console.log("ok")',
+    channelId: 'ch_test_1',
+    surfaceMode: 'light',
+    accentHex: '#2563EB',
+  });
+  assert.ok(sandboxDoc.includes('vz_sandbox_console'));
+  assert.ok(sandboxDoc.includes('#x { color: blue; }'));
+
+  const adDoc = buildSandboxedAdSrcDoc('<a href="https://example.com">Promo</a>', 120);
+  assert.ok(adDoc.includes('Promo'));
+
+  const auditItems = runSiteSelfAudit(
+    {
+      id: 'site_audit_1',
+      name: 'Audit Demo',
+      service: 'builder',
+      accountMode: 'personal',
+      slug: 'audit',
+      rootDomain: 'orgz.top',
+      hostname: 'audit.orgz.top',
+      status: 'draft',
+      ownerEmail: 'dev@vz.gay',
+      seoTitle: 'Ok',
+      seoDescription: 'Short',
+      theme: { accentHex: '#2563EB', surfaceMode: 'light', fontStyle: 'modern', borderRadius: 'medium' },
+      blocks: [],
+      posts: [],
+      products: [],
+      webhookEnabled: false,
+      webhookTokenPreview: 'vzb_***1',
+      rssEnabled: false,
+      monthlyViews: 0,
+      createdAt: '2026-11-26T00:00:00.000Z',
+      updatedAt: '2026-11-26T00:00:00.000Z',
+      publishedAt: null,
+    },
+    []
+  );
+  assert.ok(auditItems.length >= 2);
+  assert.ok(auditItems.some((item) => item.severity === 'error' || item.severity === 'warning'));
+});
+
+test('customDomains supports both root/apex and multi-level custom subdomains, blocks system domains/IPs, and verifies CNAME+TXT via DoH', async () => {
+  assert.equal(isSubdomainHostname('brandkamu.id'), false);
+  assert.equal(isSubdomainHostname('brandkamu.co.id'), false);
+  assert.equal(isSubdomainHostname('toko.brandkamu.id'), true);
+  assert.equal(isSubdomainHostname('blog.toko.brandkamu.co.id'), true);
+
+  const okApex = validateCustomDomainInput('https://BrandKamu.id/');
+  assert.equal(okApex.valid, true);
+  assert.equal(okApex.hostname, 'brandkamu.id');
+  assert.equal(okApex.isSubdomain, false);
+
+  const okSub = validateCustomDomainInput('toko.brandkamu.id');
+  assert.equal(okSub.valid, true);
+  assert.equal(okSub.hostname, 'toko.brandkamu.id');
+  assert.equal(okSub.isSubdomain, true);
+
+  assert.equal(validateCustomDomainInput('shop.vz.gay').valid, false);
+  assert.equal(validateCustomDomainInput('test.kaca.blog').valid, false);
+  assert.equal(validateCustomDomainInput('192.168.1.10').valid, false);
+  assert.equal(validateCustomDomainInput('localhost').valid, false);
+
+  const rec = createCustomDomainRecord('toko.brandkamu.id', 'deadbeef123456', true);
+  assert.equal(rec.isSubdomain, true);
+  assert.equal(rec.txtHost, '_vz-verify.toko.brandkamu.id');
+  assert.ok(rec.verificationToken.startsWith('vz-site-verify='));
+
+  const mockFetchVerified = (async (input: string | URL) => {
+    const url = String(input);
+    if (url.includes('type=TXT')) {
+      return new Response(
+        JSON.stringify({
+          Status: 0,
+          Answer: [{ type: 16, data: `"${rec.verificationToken}"` }],
+        }),
+        { status: 200 }
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        Status: 0,
+        Answer: [{ type: 5, data: `${rec.cnameTarget}.` }],
+      }),
+      { status: 200 }
+    );
+  }) as unknown as typeof fetch;
+
+  const verified = await verifyCustomDomainViaDoH(rec, mockFetchVerified);
+  assert.equal(verified.verified, true);
+  assert.equal(verified.txtVerified, true);
+  assert.equal(verified.cnameVerified, true);
+});
+
+test('mediaManager normalizes folders, strips traversal, computes SHA-256, and reports exact same-name vs different-name duplicates with folder path', async () => {
+  assert.equal(normalizeFolderPath('/Brand/Logo/'), '/Brand/Logo');
+  assert.equal(normalizeFolderPath('../../../etc/passwd'), '/etc/passwd');
+  assert.equal(buildChildFolderPath('/Produk', 'Promo 2026'), '/Produk/Promo 2026');
+
+  const bytes = new TextEncoder().encode('vz-reusable-asset-sample-bytes');
+  const hash = await computeSha256HexFromBytes(bytes);
+  assert.equal(hash.length, 64);
+
+  const existing: SiteMediaAsset[] = [
+    {
+      id: 'med_1',
+      siteId: 'site_1',
+      filename: 'hero-kopi.webp',
+      mimeType: 'image/webp',
+      compressedBytes: 12000,
+      originalBytes: 50000,
+      width: 1200,
+      height: 800,
+      qualityPreset: 'standard',
+      storageBackend: 'local_file',
+      url: '/api/media/med_1',
+      originalSha256: hash,
+      folderPath: '/Produk',
+      createdAt: '2026-11-26T00:00:00.000Z',
+    },
+  ];
+
+  const sameName = findDuplicateMediaByHash(existing, hash, 'hero-kopi.webp');
+  assert.ok(sameName);
+  assert.equal(sameName.kind, 'same_name');
+  assert.ok(sameName.messageId.includes('sudah ada'));
+  assert.ok(sameName.messageId.includes('/Produk'));
+
+  const diffName = findDuplicateMediaByHash(existing, hash, 'salinan-baru.webp');
+  assert.ok(diffName);
+  assert.equal(diffName.kind, 'different_name');
+  assert.ok(diffName.messageId.includes('hero-kopi.webp'));
+  assert.ok(diffName.messageId.includes('/Produk'));
+});
+
+test('analyticsEngine validates GA4/CF tokens, aggregates cookie-free events, and generates CSV', () => {
+  assert.equal(isValidGa4Id('G-ABC1234567'), true);
+  assert.equal(isValidGa4Id('UA-12345-1'), false);
+  assert.equal(isValidCloudflareBeaconToken('a1b2c3d4e5f60718293a4b5c6d7e8f90'), true);
+  assert.equal(isValidCloudflareBeaconToken('invalid-token'), false);
+
+  const demoSite: SiteProject = {
+    id: 's1',
+    name: 'Demo',
+    service: 'builder',
+    accountMode: 'personal',
+    slug: 'demo',
+    rootDomain: 'orgz.top',
+    hostname: 'demo.orgz.top',
+    status: 'published',
+    ownerEmail: 'dev@vz.gay',
+    seoTitle: 'Demo',
+    seoDescription: 'Demo desc',
+    theme: { accentHex: '#2563EB', surfaceMode: 'light', fontStyle: 'modern', borderRadius: 'medium' },
+    blocks: [],
+    posts: [],
+    products: [],
+    webhookEnabled: false,
+    webhookTokenPreview: 'vzb_***1',
+    rssEnabled: false,
+    monthlyViews: 10,
+    createdAt: '2026-11-20T00:00:00.000Z',
+    updatedAt: '2026-11-26T00:00:00.000Z',
+    publishedAt: '2026-11-20T00:00:00.000Z',
+  };
+
+  const nowMs = Date.parse('2026-11-26T12:00:00.000Z');
+  const summary = aggregateSiteAnalytics(
+    demoSite,
+    [
+      {
+        id: 'ev_1',
+        siteId: 's1',
+        hostname: 'demo.orgz.top',
+        eventType: 'pageview',
+        path: '/',
+        referrer: 'google.com',
+        device: 'desktop',
+        timestamp: '2026-11-26T10:00:00.000Z',
+      },
+      {
+        id: 'ev_2',
+        siteId: 's1',
+        hostname: 'demo.orgz.top',
+        eventType: 'cta_click',
+        path: '/pricing',
+        referrer: 'direct',
+        device: 'mobile',
+        timestamp: '2026-11-26T11:00:00.000Z',
+      },
+    ],
+    7,
+    nowMs
+  );
+
+  assert.equal(summary.totalPageviews, 1);
+  assert.equal(summary.totalInteractions, 1);
+  assert.equal(summary.dailySeries.length, 7);
+
+  const csv = buildAnalyticsCsv(demoSite.hostname, summary);
+  assert.ok(csv.includes('date,hostname,pageviews,interactions'));
+  assert.ok(csv.includes('2026-11-26,"demo.orgz.top",1,1'));
+});
+
 
 
 

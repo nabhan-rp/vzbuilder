@@ -4,6 +4,7 @@ import {
   Clock,
   ExternalLink,
   FileCode2,
+  FolderOpen,
   Globe,
   Layers,
   PenLine,
@@ -32,6 +33,7 @@ interface SidebarProps {
     business: number;
     blog: number;
     scheduledJobs: number;
+    mediaAssets: number;
     abuseReports: number;
   };
   isOwner: boolean;
@@ -198,6 +200,23 @@ export function Sidebar({
             {t.automation}
           </p>
           <div className="space-y-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                onSelectView('assets');
+                onCloseMobile();
+              }}
+              className={navItemClass(activeView === 'assets')}
+            >
+              <span className="inline-flex items-center gap-2 truncate">
+                <FolderOpen className="w-4 h-4 shrink-0" />
+                <span className="truncate">{t.assets}</span>
+              </span>
+              <span className="font-mono text-[11px] tabular-nums opacity-75">
+                {counts.mediaAssets}
+              </span>
+            </button>
+
             <button
               type="button"
               onClick={() => {

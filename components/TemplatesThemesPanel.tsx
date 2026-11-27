@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import {
   applyTemplateToSite,
+  DEFAULT_ADVANCED_DESIGN,
   DEFAULT_BLOG_SETTINGS,
   DEFAULT_BUILDER_SETTINGS,
   DEFAULT_BUSINESS_SETTINGS,
@@ -24,6 +25,7 @@ import {
   type SiteTemplateDefinition,
 } from '@/lib/templates';
 import type {
+  AdvancedDesignConfig,
   BlogTemplateSettings,
   BuilderTemplateSettings,
   BusinessTemplateSettings,
@@ -246,6 +248,23 @@ export function TemplatesThemesPanel({
   const builderSettings = resolveBuilderSettings(site);
   const businessSettings = resolveBusinessSettings(site);
   const blogSettings = resolveBlogSettings(site);
+  const advDesign: AdvancedDesignConfig = {
+    ...DEFAULT_ADVANCED_DESIGN,
+    ...(site.advancedDesign ?? {}),
+  };
+
+  const updateAdvancedDesign = (
+    patch: Partial<AdvancedDesignConfig>,
+    toastMsg: string
+  ) => {
+    onApplySiteUpdate(
+      {
+        ...site,
+        advancedDesign: { ...advDesign, ...patch },
+      },
+      toastMsg
+    );
+  };
 
   const updateBuilderSettings = (
     patch: Partial<BuilderTemplateSettings>,
@@ -1038,6 +1057,282 @@ export function TemplatesThemesPanel({
                 </button>
               ))}
             </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Section 4: Advanced User Customization (Colors, Spacing, Typography Scale, Nav & Footer) */}
+      <section className="pt-6 border-t border-slate-200 dark:border-[#232732] space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
+              {lang === 'id'
+                ? 'Kustomisasi Desain & Branding Lanjutan'
+                : 'Advanced Design & Branding Customization'}
+            </h3>
+            <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+              {lang === 'id'
+                ? 'Atur token warna kustom, skala huruf, jarak antar seksi, tautan navigasi header, teks footer, serta ikon Favicon & OG Image khusus situs ini.'
+                : 'Override custom color tokens, font scale, section spacing rhythm, header links, footer text, favicon, and OG image for this site.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              updateAdvancedDesign(
+                DEFAULT_ADVANCED_DESIGN,
+                lang === 'id'
+                  ? 'Kustomisasi desain lanjutan dikembalikan ke bawaan.'
+                  : 'Advanced design customization reset.'
+              )
+            }
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1E2330] whitespace-nowrap shrink-0 self-start cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>{lang === 'id' ? 'Reset Token Kustom' : 'Reset Custom Tokens'}</span>
+          </button>
+        </div>
+
+        <div className="p-5 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] space-y-5">
+          {/* Custom Color Token Overrides */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {(
+              [
+                ['customBgHex', lang === 'id' ? 'Warna Latar Halaman' : 'Page Background', '#FAFAFA'],
+                ['customSurfaceHex', lang === 'id' ? 'Warna Kartu / Surface' : 'Card Surface', '#FFFFFF'],
+                ['customTextHex', lang === 'id' ? 'Warna Teks Utama' : 'Primary Text', '#0F172A'],
+                ['secondaryAccentHex', lang === 'id' ? 'Aksen Sekunder' : 'Secondary Accent', '#0EA5E9'],
+              ] as const
+            ).map(([field, label, placeholder]) => {
+              const currentHex = advDesign[field] ?? '';
+              return (
+                <div key={field}>
+                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    {label}
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="color"
+                      aria-label={label}
+                      value={/^#[0-9a-fA-F]{6}$/.test(currentHex) ? currentHex : placeholder}
+                      onChange={(e) =>
+                        updateAdvancedDesign(
+                          { [field]: e.target.value },
+                          `${label} diperbarui.`
+                        )
+                      }
+                      className="w-8 h-8 rounded border border-slate-200 dark:border-[#2A303E] bg-transparent cursor-pointer shrink-0"
+                    />
+                    <input
+                      type="text"
+                      value={currentHex}
+                      placeholder={placeholder}
+                      onChange={(e) =>
+                        updateAdvancedDesign(
+                          { [field]: e.target.value },
+                          `${label} diperbarui.`
+                        )
+                      }
+                      className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-xs text-slate-900 dark:text-white"
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Font Scale & Section Spacing */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
+                {lang === 'id' ? 'Skala Ukuran Huruf' : 'Typography Scale'}
+              </span>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    ['compact', lang === 'id' ? 'Ringkas (SM)' : 'Compact (SM)'],
+                    ['normal', lang === 'id' ? 'Standar (MD)' : 'Default (MD)'],
+                    ['relaxed', lang === 'id' ? 'Besar (LG)' : 'Large (LG)'],
+                  ] as const
+                ).map(([val, label]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() =>
+                      updateAdvancedDesign({ fontScale: val }, `Skala huruf diubah ke ${label}.`)
+                    }
+                    className={`py-1.5 px-2.5 rounded-lg border text-xs font-medium cursor-pointer ${
+                      advDesign.fontScale === val
+                        ? 'border-blue-600 bg-blue-600/10 text-blue-700 dark:text-blue-300'
+                        : 'border-slate-200 dark:border-[#2A303E] text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
+                {lang === 'id' ? 'Jarak Antar Seksi' : 'Section Spacing Rhythm'}
+              </span>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    ['compact', lang === 'id' ? 'Rapat' : 'Compact'],
+                    ['comfortable', lang === 'id' ? 'Seimbang' : 'Comfortable'],
+                    ['airy', lang === 'id' ? 'Lega' : 'Airy'],
+                  ] as const
+                ).map(([val, label]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() =>
+                      updateAdvancedDesign(
+                        { sectionSpacing: val },
+                        `Jarak seksi diubah ke ${label}.`
+                      )
+                    }
+                    className={`py-1.5 px-2.5 rounded-lg border text-xs font-medium cursor-pointer ${
+                      advDesign.sectionSpacing === val
+                        ? 'border-blue-600 bg-blue-600/10 text-blue-700 dark:text-blue-300'
+                        : 'border-slate-200 dark:border-[#2A303E] text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Custom Footer Text, Favicon & OG Image */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                {lang === 'id' ? 'Teks Footer Kustom' : 'Custom Footer Text'}
+              </label>
+              <input
+                type="text"
+                maxLength={180}
+                value={advDesign.customFooterText}
+                placeholder="© 2026 Nama Brand Anda"
+                onChange={(e) =>
+                  updateAdvancedDesign(
+                    { customFooterText: e.target.value },
+                    'Teks footer kustom diperbarui.'
+                  )
+                }
+                className="w-full px-3 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                Favicon URL (dari Aset / HTTPS)
+              </label>
+              <input
+                type="text"
+                value={advDesign.faviconUrl}
+                placeholder="/api/media/... atau https://..."
+                onChange={(e) =>
+                  updateAdvancedDesign({ faviconUrl: e.target.value }, 'Favicon diperbarui.')
+                }
+                className="w-full px-3 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-xs text-slate-900 dark:text-white"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                OpenGraph Social Image URL
+              </label>
+              <input
+                type="text"
+                value={advDesign.ogImageUrl}
+                placeholder="/api/media/... atau https://..."
+                onChange={(e) =>
+                  updateAdvancedDesign({ ogImageUrl: e.target.value }, 'OG Image diperbarui.')
+                }
+                className="w-full px-3 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-xs text-slate-900 dark:text-white"
+              />
+            </div>
+          </div>
+
+          {/* Custom Header Navigation Links */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                {lang === 'id'
+                  ? `Tautan Menu Header Kustom (${advDesign.customNavLinks.length}/6)`
+                  : `Custom Header Nav Links (${advDesign.customNavLinks.length}/6)`}
+              </span>
+              {advDesign.customNavLinks.length < 6 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateAdvancedDesign(
+                      {
+                        customNavLinks: [
+                          ...advDesign.customNavLinks,
+                          {
+                            id: `nav_${advDesign.customNavLinks.length + 1}`,
+                            label: 'Kontak',
+                            href: '#cta',
+                          },
+                        ],
+                      },
+                      'Tautan menu header ditambahkan.'
+                    )
+                  }
+                  className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                >
+                  + {lang === 'id' ? 'Tambah Tautan' : 'Add Link'}
+                </button>
+              )}
+            </div>
+            {advDesign.customNavLinks.length > 0 && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                {advDesign.customNavLinks.map((lnk, idx) => (
+                  <div key={lnk.id || idx} className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={lnk.label}
+                      placeholder="Label"
+                      onChange={(e) => {
+                        const next = advDesign.customNavLinks.map((item, i) =>
+                          i === idx ? { ...item, label: e.target.value } : item
+                        );
+                        updateAdvancedDesign({ customNavLinks: next }, 'Menu header diperbarui.');
+                      }}
+                      className="w-28 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
+                    />
+                    <input
+                      type="text"
+                      value={lnk.href}
+                      placeholder="#features atau https://..."
+                      onChange={(e) => {
+                        const next = advDesign.customNavLinks.map((item, i) =>
+                          i === idx ? { ...item, href: e.target.value } : item
+                        );
+                        updateAdvancedDesign({ customNavLinks: next }, 'Menu header diperbarui.');
+                      }}
+                      className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-xs text-slate-900 dark:text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = advDesign.customNavLinks.filter((_, i) => i !== idx);
+                        updateAdvancedDesign({ customNavLinks: next }, 'Tautan menu dihapus.');
+                      }}
+                      className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] text-xs text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </section>
