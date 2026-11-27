@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { sanitizeAnalyticsConfig } from '@/lib/analyticsEngine';
+import { getEffectiveCollabShareConfig } from '@/lib/collabEngine';
+import { broadcastSiteMutationToRoom } from '@/lib/collabRoomHub';
 import {
   evaluateBlogPostQuota,
   validateSiteSubdomain,
@@ -201,6 +203,26 @@ export async function PATCH(
           : current.webhookEnabled,
       rssEnabled:
         typeof patch.rssEnabled === 'boolean' ? patch.rssEnabled : current.rssEnabled,
+      collabShare: (() => {
+        const base = getEffectiveCollabShareConfig(current, nowIso);
+        const incoming = patch.collabShare;
+        return {
+          ...base,
+          shareEnabled:
+            typeof incoming?.shareEnabled === 'boolean'
+              ? incoming.shareEnabled
+              : base.shareEnabled,
+          publicAccessMode:
+            incoming?.publicAccessMode === 'edit' || incoming?.publicAccessMode === 'view'
+              ? incoming.publicAccessMode
+              : base.publicAccessMode,
+          collaborators: Array.isArray(incoming?.collaborators)
+            ? incoming.collaborators
+            : base.collaborators,
+          collabVersion: base.collabVersion + 1,
+          updatedAt: nowIso,
+        };
+      })(),
       updatedAt: nowIso,
       publishedAt:
         nextStatus === 'published' ? current.publishedAt ?? nowIso : current.publishedAt,
@@ -215,6 +237,14 @@ export async function PATCH(
     }
 
     writeWorkspaceStore(store);
+    const clientIdHeader = req.headers.get('x-vz-collab-client') ?? 'studio-save';
+    const clientNameHeader = req.headers.get('x-vz-collab-name') ?? 'Studio Editor';
+    broadcastSiteMutationToRoom({
+      siteId: id,
+      site: updated,
+      actorClientId: clientIdHeader,
+      actorName: clientNameHeader,
+    });
     return NextResponse.json({ site: updated });
   } catch {
     return NextResponse.json({ error: 'Gagal memperbarui situs.' }, { status: 400 });

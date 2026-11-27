@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -16,6 +16,7 @@ import {
   Layers,
   LayoutTemplate,
   Link2,
+  Lock,
   Megaphone,
   Monitor,
   Plus,
@@ -24,6 +25,7 @@ import {
   Smartphone,
   Tablet,
   Trash2,
+  Users,
 } from 'lucide-react';
 import {
   evaluateBlogPostQuota,
@@ -35,6 +37,7 @@ import { duplicateBlockAt, reorderBlocks } from '@/lib/templates';
 import type {
   BlockType,
   BlogPost,
+  CollabParticipantPresence,
   Language,
   MarketplaceProduct,
   MediaFolder,
@@ -44,6 +47,7 @@ import type {
   WildcardRootDomain,
 } from '@/lib/types';
 import { CodeStudioPanel, type SandboxConsoleEntry } from './CodeStudioPanel';
+import { CollabShareModal } from './CollabShareModal';
 import { CustomDomainsPanel } from './CustomDomainsPanel';
 import { DevToolsDrawer } from './DevToolsDrawer';
 import { MediaLibraryPanel } from './MediaLibraryPanel';
@@ -68,6 +72,10 @@ interface VisualBuilderProps {
   onSchedulePost: (site: SiteProject, title: string, content: string, isProduct: boolean) => void;
   onOpenShortlink: (target: ShortlinkModalTarget) => void;
   onNotify: (message: string) => void;
+  readOnly?: boolean;
+  shareToken?: string;
+  collaboratorDisplayName?: string;
+  collaboratorEmail?: string;
 }
 
 const BLOCK_TEMPLATES: Array<{ type: BlockType; label: string }> = [
@@ -185,6 +193,10 @@ export function VisualBuilder({
   onSchedulePost,
   onOpenShortlink,
   onNotify,
+  readOnly = false,
+  shareToken,
+  collaboratorDisplayName,
+  collaboratorEmail,
 }: VisualBuilderProps) {
   const [studioTab, setStudioTab] = useState<StudioTab>(
     site.service === 'blog' ? 'posts' : site.service === 'business' ? 'products' : 'canvas'
@@ -192,6 +204,115 @@ export function VisualBuilder({
   const [selectedBlockId, setSelectedBlockId] = useState<string>(site.blocks[0]?.id ?? '');
   const [viewport, setViewport] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
   const [consoleLogs, setConsoleLogs] = useState<SandboxConsoleEntry[]>([]);
+
+  // Real-time Collaborative Room state (Durable Object / SSE Hub)
+  const [showCollabModal, setShowCollabModal] = useState(false);
+  const [participants, setParticipants] = useState<CollabParticipantPresence[]>([]);
+  const [collabConnected, setCollabConnected] = useState(false);
+  const clientIdRef = useRef<string>('');
+  const isRemoteUpdateRef = useRef<boolean>(false);
+  const onChangeSiteRef = useRef(onChangeSite);
+
+  useEffect(() => {
+    onChangeSiteRef.current = onChangeSite;
+  }, [onChangeSite]);
+
+  useEffect(() => {
+    if (!clientIdRef.current) {
+      clientIdRef.current = `vzc_${Math.random().toString(36).slice(2, 10)}`;
+    }
+    const clientId = clientIdRef.current;
+    const displayName =
+      collaboratorDisplayName ||
+      (collaboratorEmail ? collaboratorEmail.split('@')[0] : 'Studio Owner');
+    const email = collaboratorEmail || site.ownerEmail || 'nabhanraflipratama.id@gmail.com';
+    const role = readOnly ? 'viewer' : shareToken ? 'editor' : 'owner';
+
+    const sendHeartbeat = () => {
+      void fetch(`/api/sites/${encodeURIComponent(site.id)}/collab`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'presence_heartbeat',
+          clientId,
+          displayName,
+          email,
+          role,
+          activeTab: studioTab,
+          selectedBlockId,
+        }),
+      })
+        .then((res) => res.json())
+        .then((data: { participants?: CollabParticipantPresence[] }) => {
+          if (Array.isArray(data.participants)) {
+            setParticipants(data.participants);
+          }
+        })
+        .catch(() => {
+          // ignore transient offline
+        });
+    };
+
+    sendHeartbeat();
+    const hbTimer = setInterval(sendHeartbeat, 12_000);
+
+    let es: EventSource | null = null;
+    if (typeof window !== 'undefined' && 'EventSource' in window) {
+      es = new EventSource(
+        `/api/collab/stream?siteId=${encodeURIComponent(site.id)}&clientId=${encodeURIComponent(clientId)}`
+      );
+      es.onopen = () => setCollabConnected(true);
+      es.onerror = () => setCollabConnected(false);
+      es.onmessage = (evt) => {
+        try {
+          const payload = JSON.parse(evt.data) as {
+            type?: string;
+            participants?: CollabParticipantPresence[];
+            site?: SiteProject;
+            actorClientId?: string;
+          };
+          if (Array.isArray(payload.participants)) {
+            setParticipants(payload.participants);
+          }
+          if (
+            payload.type === 'site_updated' &&
+            payload.site &&
+            payload.actorClientId !== clientId
+          ) {
+            isRemoteUpdateRef.current = true;
+            onChangeSiteRef.current(payload.site);
+            setTimeout(() => {
+              isRemoteUpdateRef.current = false;
+            }, 50);
+          }
+        } catch {
+          // ignore malformed SSE event
+        }
+      };
+    }
+
+    return () => {
+      clearInterval(hbTimer);
+      if (es) es.close();
+      void fetch(`/api/sites/${encodeURIComponent(site.id)}/collab`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'presence_leave',
+          clientId,
+        }),
+      }).catch(() => {});
+    };
+  }, [
+    site.id,
+    site.ownerEmail,
+    studioTab,
+    selectedBlockId,
+    readOnly,
+    shareToken,
+    collaboratorDisplayName,
+    collaboratorEmail,
+  ]);
 
   // Drag-and-drop state for block ordering & palette drop
   const [draggedBlockIndex, setDraggedBlockIndex] = useState<number | null>(null);
@@ -221,11 +342,27 @@ export function VisualBuilder({
   const blogLimitCfg = getEffectiveBlogLimitConfig(site);
   const currentQuota = evaluateBlogPostQuota({ site, nextPosts: site.posts });
 
+  const applyGuardedSiteChange = (nextSite: SiteProject) => {
+    if (readOnly) {
+      onNotify(
+        lang === 'id'
+          ? 'Mode Baca-Saja (View-Only): Anda hanya dapat melihat tampilan editor.'
+          : 'View-Only Mode: Editing is disabled on this shared link.'
+      );
+      return;
+    }
+    onChangeSite(nextSite);
+  };
+
   const updateBlocks = (nextBlocks: SiteBlock[]) => {
-    onChangeSite({ ...site, blocks: nextBlocks });
+    applyGuardedSiteChange({ ...site, blocks: nextBlocks });
   };
 
   const addBlock = (type: BlockType, insertAt?: number) => {
+    if (readOnly) {
+      applyGuardedSiteChange(site);
+      return;
+    }
     const newBlock = createNewSiteBlock(type, site.hostname);
     const nextBlocks = [...site.blocks];
     if (typeof insertAt === 'number' && insertAt >= 0 && insertAt <= nextBlocks.length) {
@@ -260,6 +397,10 @@ export function VisualBuilder({
 
   const handleAddBlogPost = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (readOnly) {
+      applyGuardedSiteChange(site);
+      return;
+    }
     setPostError(null);
     if (postTitle.trim().length < 3 || postContent.trim().length < 5) return;
 
@@ -301,6 +442,10 @@ export function VisualBuilder({
 
   const handleAddProduct = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (readOnly) {
+      applyGuardedSiteChange(site);
+      return;
+    }
     if (prodName.trim().length < 2) return;
     const nowIso = new Date().toISOString();
     const newProduct: MarketplaceProduct = {
@@ -336,6 +481,19 @@ export function VisualBuilder({
 
   return (
     <div className="flex flex-col h-[calc(100vh-3.5rem)] overflow-hidden">
+      {/* View-Only Banner when opened via a View-Only shared editor link */}
+      {readOnly && (
+        <div className="px-4 py-1.5 bg-amber-500/15 border-b border-amber-500/30 text-amber-800 dark:text-amber-300 text-xs flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 font-semibold">
+            <Lock className="w-3.5 h-3.5" />
+            <span>
+              Mode Baca-Saja (View-Only Editor) — Tautan berbagi ini disetel hanya untuk melihat struktur & kanvas secara real-time.
+            </span>
+          </span>
+          <span className="font-mono text-[11px]">noindex · nofollow</span>
+        </div>
+      )}
+
       {/* Secondary Studio Mode Strip */}
       <div className="border-b border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] px-4 py-2 flex items-center justify-between gap-2.5 overflow-x-auto">
         <div className="inline-flex items-center gap-0.5 p-1 rounded-lg bg-slate-100 dark:bg-[#181C26] overflow-x-auto min-w-0">
@@ -369,6 +527,39 @@ export function VisualBuilder({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          {/* Live Collaborator Presence Indicator + Share & Collaborate Modal Trigger */}
+          <div className="inline-flex items-center gap-1.5">
+            <div className="hidden sm:flex items-center -space-x-1.5">
+              {participants.slice(0, 4).map((p) => (
+                <span
+                  key={p.clientId}
+                  title={`${p.displayName} (${p.role})`}
+                  style={{ backgroundColor: p.colorHex }}
+                  className="w-6 h-6 rounded-full border-2 border-white dark:border-[#13161C] text-[10px] font-bold text-white inline-flex items-center justify-center uppercase"
+                >
+                  {p.displayName.slice(0, 2)}
+                </span>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowCollabModal(true)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  collabConnected ? 'bg-emerald-300 animate-pulse' : 'bg-white/70'
+                }`}
+              />
+              <Users className="w-3.5 h-3.5" />
+              <span>
+                {lang === 'id'
+                  ? `Bagikan & Kolaborasi (${Math.max(1, participants.length)})`
+                  : `Share & Collab (${Math.max(1, participants.length)})`}
+              </span>
+            </button>
+          </div>
+
           <button
             type="button"
             onClick={() =>
@@ -1687,6 +1878,20 @@ export function VisualBuilder({
         onClearConsole={() => setConsoleLogs([])}
         onJumpToTab={(tab) => setStudioTab(tab)}
       />
+
+      {/* REAL-TIME COLLABORATION & SHARE MODAL */}
+      {showCollabModal && (
+        <CollabShareModal
+          site={site}
+          lang={lang}
+          participants={participants}
+          currentUserEmail={collaboratorEmail || site.ownerEmail}
+          onClose={() => setShowCollabModal(false)}
+          onCollabUpdated={(nextCollab) => {
+            onChangeSite({ ...site, collabShare: nextCollab });
+          }}
+        />
+      )}
     </div>
   );
 }

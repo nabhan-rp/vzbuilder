@@ -5,6 +5,9 @@ import {
   AlertTriangle,
   Check,
   Copy,
+  ExternalLink,
+  FileCode2,
+  FileText,
   Folder,
   FolderOpen,
   FolderPlus,
@@ -17,8 +20,11 @@ import {
 } from 'lucide-react';
 import {
   COMPRESSION_PRESETS,
+  VZ_FILES_TRANSFER_URL,
   compressImageInBrowser,
+  evaluateMediaUploadGate,
   formatBytesCompact,
+  sanitizeSvgContent,
 } from '@/lib/imageCompressor';
 import {
   computeSha256HexFromBytes,
@@ -38,6 +44,13 @@ interface DuplicateNotice {
   message: string;
 }
 
+interface VzFilesHandoffNotice {
+  filename: string;
+  sizeBytes: number;
+  reason: string;
+  vzFilesUrl: string;
+}
+
 interface MediaLibraryPanelProps {
   lang: Language;
   siteId?: string;
@@ -53,7 +66,7 @@ interface MediaLibraryPanelProps {
   mode?: 'workspace' | 'site-picker';
 }
 
-const PRESET_ORDER: MediaQualityPreset[] = ['high', 'standard', 'saver'];
+const PRESET_ORDER: MediaQualityPreset[] = ['high', 'standard', 'saver', 'jxl'];
 
 export function MediaLibraryPanel({
   lang,
@@ -80,6 +93,7 @@ export function MediaLibraryPanel({
   const [uploading, setUploading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [duplicateNotice, setDuplicateNotice] = useState<DuplicateNotice | null>(null);
+  const [vzFilesNotice, setVzFilesNotice] = useState<VzFilesHandoffNotice | null>(null);
   const [lastSummary, setLastSummary] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -184,17 +198,30 @@ export function MediaLibraryPanel({
     uploadingRef.current = true;
     setErrorMsg(null);
     setDuplicateNotice(null);
+    setVzFilesNotice(null);
     setLastSummary(null);
     setUploading(true);
 
     try {
       const file = fileList[0];
-      if (!file.type.toLowerCase().startsWith('image/')) {
-        setErrorMsg(
-          lang === 'id'
-            ? `File "${file.name}" ditolak. Hanya format gambar (image/*) yang diizinkan.`
-            : `File "${file.name}" rejected. Only image/* files are permitted.`
-        );
+
+      // 0. Strict Type & 10 MB Size Gatekeeper with VZ Files (files.vz.gay) Handoff
+      const gate = evaluateMediaUploadGate({
+        filename: file.name,
+        mimeType: file.type,
+        sizeBytes: file.size,
+      });
+
+      if (!gate.allowed || !gate.assetKind) {
+        setVzFilesNotice({
+          filename: file.name,
+          sizeBytes: file.size,
+          reason:
+            lang === 'id'
+              ? gate.errorId ?? 'File dialihkan ke VZ Files (files.vz.gay).'
+              : gate.errorEn ?? 'File routed to VZ Files (files.vz.gay).',
+          vzFilesUrl: gate.vzFilesUrl || VZ_FILES_TRANSFER_URL,
+        });
         return;
       }
 
@@ -234,25 +261,65 @@ export function MediaLibraryPanel({
         }
       }
 
-      // 3. Compress to WebP/AVIF & upload with originalSha256 + target folderId
-      const compressed = await compressImageInBrowser(file, preset);
-
       const formData = new FormData();
-      formData.append(
-        'file',
-        new File([compressed.blob], compressed.filename, { type: compressed.mimeType })
-      );
-      if (siteId) formData.append('siteId', siteId);
-      formData.append('preset', preset);
-      formData.append('originalMimeType', compressed.originalMimeType);
-      formData.append('originalBytes', String(compressed.originalBytes));
-      formData.append('originalFilename', file.name);
-      formData.append('originalSha256', originalSha256);
-      if (activeFolder) {
-        formData.append('folderId', activeFolder.id);
+      let originalBytes = file.size;
+      let finalCompressedBytes = file.size;
+
+      // 3A. PDF or SVG (<= 10 MB): Sanitize SVG in browser + server, or upload PDF directly
+      if (gate.assetKind === 'pdf' || gate.assetKind === 'svg') {
+        let uploadFileObj = file;
+        if (gate.assetKind === 'svg') {
+          const rawSvgText = new TextDecoder('utf-8').decode(new Uint8Array(rawBuffer));
+          const cleanedSvg = sanitizeSvgContent(rawSvgText);
+          if (!cleanedSvg) {
+            setErrorMsg(
+              lang === 'id'
+                ? 'File SVG tidak valid atau mengandung elemen tidak aman.'
+                : 'SVG file is invalid or contains unsafe elements.'
+            );
+            return;
+          }
+          const svgBlob = new Blob([cleanedSvg], { type: 'image/svg+xml' });
+          uploadFileObj = new File([svgBlob], file.name, { type: 'image/svg+xml' });
+          finalCompressedBytes = svgBlob.size;
+        }
+        formData.append('file', uploadFileObj);
+        if (siteId) formData.append('siteId', siteId);
+        formData.append('preset', preset);
+        formData.append(
+          'originalMimeType',
+          file.type || (gate.assetKind === 'pdf' ? 'application/pdf' : 'image/svg+xml')
+        );
+        formData.append('originalBytes', String(originalBytes));
+        formData.append('originalFilename', file.name);
+        formData.append('originalSha256', originalSha256);
+        if (activeFolder) {
+          formData.append('folderId', activeFolder.id);
+        }
+        formData.append('width', '0');
+        formData.append('height', '0');
+      } else {
+        // 3B. Raster Image: Compress in browser to JPEG XL / AVIF / WebP HQ / WebP Standard
+        const compressed = await compressImageInBrowser(file, preset);
+        originalBytes = compressed.originalBytes;
+        finalCompressedBytes = compressed.compressedBytes;
+
+        formData.append(
+          'file',
+          new File([compressed.blob], compressed.filename, { type: compressed.mimeType })
+        );
+        if (siteId) formData.append('siteId', siteId);
+        formData.append('preset', preset);
+        formData.append('originalMimeType', compressed.originalMimeType);
+        formData.append('originalBytes', String(compressed.originalBytes));
+        formData.append('originalFilename', file.name);
+        formData.append('originalSha256', originalSha256);
+        if (activeFolder) {
+          formData.append('folderId', activeFolder.id);
+        }
+        formData.append('width', String(compressed.width));
+        formData.append('height', String(compressed.height));
       }
-      formData.append('width', String(compressed.width));
-      formData.append('height', String(compressed.height));
 
       const res = await fetch('/api/media/upload', {
         method: 'POST',
@@ -267,7 +334,21 @@ export function MediaLibraryPanel({
         asset?: SiteMediaAsset;
         error?: string;
         messageEn?: string;
+        requiresVzFilesHandoff?: boolean;
+        vzFilesUrl?: string;
       };
+
+      if (data.requiresVzFilesHandoff) {
+        setVzFilesNotice({
+          filename: file.name,
+          sizeBytes: file.size,
+          reason:
+            data.error ??
+            'Ukuran atau jenis file melebihi batas media web (10 MB). Gunakan VZ Files (files.vz.gay).',
+          vzFilesUrl: data.vzFilesUrl || VZ_FILES_TRANSFER_URL,
+        });
+        return;
+      }
 
       if (res.status === 409 && data.duplicate && data.existingAsset) {
         setDuplicateNotice({
@@ -285,36 +366,32 @@ export function MediaLibraryPanel({
       if (!res.ok || !data.asset) {
         setErrorMsg(
           data.error ??
-            (lang === 'id' ? 'Gagal mengunggah gambar.' : 'Failed to upload image.')
+            (lang === 'id' ? 'Gagal mengunggah aset.' : 'Failed to upload asset.')
         );
         return;
       }
 
       onMediaUploaded(data.asset);
       const savedPct =
-        compressed.originalBytes > 0
+        originalBytes > 0
           ? Math.max(
               0,
-              Math.round(
-                ((compressed.originalBytes - compressed.compressedBytes) /
-                  compressed.originalBytes) *
-                  100
-              )
+              Math.round(((originalBytes - finalCompressedBytes) / originalBytes) * 100)
             )
           : 0;
 
       setLastSummary(
         lang === 'id'
-          ? `Disimpan di ${data.asset.folderPath || '/'} · ${formatBytesCompact(compressed.originalBytes)} → ${formatBytesCompact(compressed.compressedBytes)} (hemat ${savedPct}% · SHA-256 ${originalSha256.slice(0, 10)}…)`
-          : `Saved in ${data.asset.folderPath || '/'} · ${formatBytesCompact(compressed.originalBytes)} → ${formatBytesCompact(compressed.compressedBytes)} (${savedPct}% smaller · SHA-256 ${originalSha256.slice(0, 10)}…)`
+          ? `Disimpan di ${data.asset.folderPath || '/'} · ${formatBytesCompact(originalBytes)} → ${formatBytesCompact(finalCompressedBytes)} (${savedPct > 0 ? `hemat ${savedPct}% · ` : ''}${data.asset.mimeType} · SHA-256 ${originalSha256.slice(0, 10)}…)`
+          : `Saved in ${data.asset.folderPath || '/'} · ${formatBytesCompact(originalBytes)} → ${formatBytesCompact(finalCompressedBytes)} (${savedPct > 0 ? `${savedPct}% smaller · ` : ''}${data.asset.mimeType} · SHA-256 ${originalSha256.slice(0, 10)}…)`
       );
     } catch (err) {
       setErrorMsg(
         err instanceof Error
           ? err.message
           : lang === 'id'
-            ? 'Gagal mengompresi gambar.'
-            : 'Image compression failed.'
+            ? 'Gagal memproses aset media.'
+            : 'Asset processing failed.'
       );
     } finally {
       uploadingRef.current = false;
@@ -562,9 +639,9 @@ export function MediaLibraryPanel({
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/*"
+              accept="image/*,application/pdf,.pdf,.svg,image/svg+xml,.jxl"
               disabled={uploading}
-              aria-label={lang === 'id' ? 'Pilih file gambar' : 'Select image file'}
+              aria-label={lang === 'id' ? 'Pilih file gambar atau PDF/SVG' : 'Select image or PDF/SVG file'}
               onChange={(e) => void handleFiles(e.target.files)}
               className="sr-only"
             />
@@ -580,30 +657,75 @@ export function MediaLibraryPanel({
                 <p className="text-xs font-semibold text-slate-900 dark:text-white">
                   {uploading
                     ? lang === 'id'
-                      ? 'Memeriksa SHA-256 & mengompresi gambar...'
-                      : 'Checking SHA-256 & compressing image...'
+                      ? 'Memeriksa SHA-256 & mengompresi aset...'
+                      : 'Checking SHA-256 & compressing asset...'
                     : lang === 'id'
-                      ? `Unggah ke folder ${activeUploadFolderPath}`
-                      : `Upload into folder ${activeUploadFolderPath}`}
+                      ? `Unggah ke folder ${activeUploadFolderPath} (Gambar + PDF/SVG maks 10 MB)`
+                      : `Upload into folder ${activeUploadFolderPath} (Images + PDF/SVG max 10 MB)`}
                 </p>
                 <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
                   {lang === 'id'
-                    ? 'Otomatis cek duplikat SHA-256 lintas folder & situs sebelum unggah ke R2.'
-                    : 'Automatic account-wide SHA-256 duplicate check before saving to R2.'}
+                    ? 'Auto-kompresi browser (JPEG XL, WebP HQ/Standar, AVIF) + cek duplikat SHA-256. File >10 MB atau non-web dialihkan ke VZ Files (files.vz.gay).'
+                    : 'Browser auto-compression (JPEG XL, WebP, AVIF) + SHA-256 dedup. Files >10 MB or non-web types route to VZ Files (files.vz.gay).'}
                 </p>
               </div>
             </div>
 
-            <button
-              type="button"
-              disabled={uploading}
-              onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <ImagePlus className="w-3.5 h-3.5" />
-              <span>{lang === 'id' ? 'Pilih Gambar' : 'Choose Image'}</span>
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={uploading}
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <ImagePlus className="w-3.5 h-3.5" />
+                <span>{lang === 'id' ? 'Pilih Gambar / PDF / SVG' : 'Choose Image / PDF / SVG'}</span>
+              </button>
+            </div>
           </div>
+
+          {/* VZ Files (files.vz.gay) Handoff Banner for >10MB or Non-Web Media */}
+          {vzFilesNotice && (
+            <div
+              role="alert"
+              className="p-4 rounded-xl border border-blue-300 dark:border-blue-800/70 bg-blue-50/90 dark:bg-blue-950/35 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4"
+            >
+              <div className="space-y-1 min-w-0">
+                <div className="text-xs font-bold text-blue-950 dark:text-blue-200 flex items-center gap-1.5">
+                  <ExternalLink className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                  <span>
+                    {lang === 'id'
+                      ? 'Dialihkan ke VZ Files (files.vz.gay) — Batas Media Web 10 MB'
+                      : 'Routed to VZ Files (files.vz.gay) — 10 MB Web Asset Limit'}
+                  </span>
+                </div>
+                <p className="text-xs text-blue-900 dark:text-blue-300 leading-relaxed">
+                  {vzFilesNotice.reason}
+                </p>
+                <div className="font-mono text-[10px] text-blue-800/80 dark:text-blue-400">
+                  File: {vzFilesNotice.filename} · Ukuran: {formatBytesCompact(vzFilesNotice.sizeBytes)} · Layanan Transfer: {vzFilesNotice.vzFilesUrl}
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={vzFilesNotice.vzFilesUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold"
+                >
+                  <span>Buka VZ Files (files.vz.gay)</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setVzFilesNotice(null)}
+                  className="px-2.5 py-2 rounded-lg border border-blue-300 dark:border-blue-800 text-xs text-blue-900 dark:text-blue-200 cursor-pointer"
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* SHA-256 Duplicate File Notice (Same Name vs Different Name) */}
           {duplicateNotice && (
@@ -611,13 +733,19 @@ export function MediaLibraryPanel({
               role="alert"
               className="p-4 rounded-xl border border-amber-300 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/30 flex flex-col sm:flex-row items-start sm:items-center gap-4"
             >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={duplicateNotice.existingAsset.url}
-                alt={duplicateNotice.existingAsset.filename}
-                referrerPolicy="no-referrer"
-                className="w-16 h-16 rounded-lg object-cover border border-amber-300/60 shrink-0"
-              />
+              {duplicateNotice.existingAsset.mimeType === 'application/pdf' ? (
+                <div className="w-16 h-16 rounded-lg bg-amber-100 dark:bg-amber-900/40 border border-amber-300/60 flex items-center justify-center shrink-0">
+                  <FileText className="w-7 h-7 text-amber-800 dark:text-amber-300" />
+                </div>
+              ) : (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img
+                  src={duplicateNotice.existingAsset.url}
+                  alt={duplicateNotice.existingAsset.filename}
+                  referrerPolicy="no-referrer"
+                  className="w-16 h-16 rounded-lg object-cover border border-amber-300/60 shrink-0"
+                />
+              )}
               <div className="flex-1 min-w-0 space-y-1">
                 <div className="flex items-center gap-1.5 text-xs font-bold text-amber-900 dark:text-amber-200">
                   <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -701,8 +829,8 @@ export function MediaLibraryPanel({
           {visibleMedia.length === 0 ? (
             <div className="p-8 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] text-center text-xs text-slate-500 dark:text-slate-400">
               {lang === 'id'
-                ? 'Belum ada aset di folder ini. Unggah gambar di atas atau pilih "Semua Aset" di panel kiri.'
-                : 'No assets in this folder yet. Upload an image above or select "All Assets".'}
+                ? 'Belum ada aset di folder ini. Unggah gambar/PDF/SVG di atas atau pilih "Semua Aset" di panel kiri.'
+                : 'No assets in this folder yet. Upload an image/PDF/SVG above or select "All Assets".'}
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -718,20 +846,35 @@ export function MediaLibraryPanel({
                       )
                     : 0;
                 const folderPath = normalizeFolderPath(asset.folderPath);
+                const isPdf = asset.mimeType === 'application/pdf';
+                const isSvg = asset.mimeType === 'image/svg+xml';
 
                 return (
                   <div
                     key={asset.id}
                     className="rounded-xl border border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] overflow-hidden flex flex-col"
                   >
-                    <div className="aspect-[16/10] bg-slate-100 dark:bg-[#0B0D11] overflow-hidden">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={asset.url}
-                        alt={asset.filename}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover"
-                      />
+                    <div className="aspect-[16/10] bg-slate-100 dark:bg-[#0B0D11] overflow-hidden flex items-center justify-center relative">
+                      {isPdf ? (
+                        <div className="flex flex-col items-center gap-1.5 text-slate-600 dark:text-slate-300">
+                          <FileText className="w-9 h-9 text-red-600 dark:text-red-400" />
+                          <span className="font-mono text-[11px] font-bold">DOKUMEN PDF</span>
+                        </div>
+                      ) : (
+                        /* eslint-disable-next-line @next/next/no-img-element */
+                        <img
+                          src={asset.url}
+                          alt={asset.filename}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      )}
+                      {isSvg && (
+                        <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded bg-slate-900/80 text-white font-mono text-[10px] inline-flex items-center gap-1">
+                          <FileCode2 className="w-3 h-3" />
+                          SVG
+                        </span>
+                      )}
                     </div>
                     <div className="p-3.5 space-y-2.5 flex-1 flex flex-col justify-between">
                       <div>
@@ -743,8 +886,11 @@ export function MediaLibraryPanel({
                           {asset.originalSha256 ? ` · #${asset.originalSha256.slice(0, 8)}` : ''}
                         </div>
                         <div className="mt-1 font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                          {asset.mimeType.replace('image/', '').toUpperCase()} ·{' '}
-                          {formatBytesCompact(asset.compressedBytes)}
+                          {asset.mimeType
+                            .replace('image/', '')
+                            .replace('application/', '')
+                            .toUpperCase()}{' '}
+                          · {formatBytesCompact(asset.compressedBytes)}
                           {savedPct > 0 ? ` (-${savedPct}%)` : ''}
                         </div>
                       </div>

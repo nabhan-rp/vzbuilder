@@ -342,3 +342,23 @@ export async function sendAbuseReportEmails(
     reporterReceiptSent: false,
   };
 }
+
+export async function sendCollaboratorInviteEmail(
+  payload: BrevoSmtpEmailPayload,
+  envOverrides?: Partial<Record<string, string | undefined>>
+): Promise<'sent' | 'skipped_unconfigured' | 'failed'> {
+  const config = await resolveBrevoConfig(envOverrides);
+  if (!config.apiKey) {
+    return 'skipped_unconfigured';
+  }
+  const normalizedPayload: BrevoSmtpEmailPayload = {
+    ...payload,
+    sender: {
+      email: config.senderEmail || payload.sender.email,
+      name: config.senderName || payload.sender.name,
+    },
+  };
+  const ok = await postBrevoEmail(config.apiKey, normalizedPayload);
+  return ok ? 'sent' : 'failed';
+}
+

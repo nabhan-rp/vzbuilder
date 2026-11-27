@@ -1,14 +1,19 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Check,
   LayoutTemplate,
+  Loader2,
   Lock,
   Palette,
   RotateCcw,
+  Send,
+  ShieldCheck,
   SlidersHorizontal,
+  Users,
 } from 'lucide-react';
+import { applyCommunityTemplateToSite } from '@/lib/collabEngine';
 import {
   applyTemplateToSite,
   DEFAULT_ADVANCED_DESIGN,
@@ -29,6 +34,7 @@ import type {
   BlogTemplateSettings,
   BuilderTemplateSettings,
   BusinessTemplateSettings,
+  CommunityTemplateRecord,
   Language,
   ServiceType,
   SiteProject,
@@ -227,6 +233,76 @@ export function TemplatesThemesPanel({
   onApplySiteUpdate,
 }: TemplatesThemesPanelProps) {
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
+  const [communityTemplates, setCommunityTemplates] = useState<CommunityTemplateRecord[]>([]);
+  const [showSubmitForm, setShowSubmitForm] = useState(false);
+  const [submitName, setSubmitName] = useState('');
+  const [submitCategory, setSubmitCategory] = useState('Komunitas');
+  const [submitDesc, setSubmitDesc] = useState('');
+  const [submitEmail, setSubmitEmail] = useState('');
+  const [submitAuthorName, setSubmitAuthorName] = useState('');
+  const [submittingTpl, setSubmittingTpl] = useState(false);
+  const [submitFeedback, setSubmitFeedback] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetch(`/api/templates/community?service=${encodeURIComponent(site.service)}`)
+      .then((res) => res.json())
+      .then((data: { templates?: CommunityTemplateRecord[] }) => {
+        if (active && Array.isArray(data.templates)) {
+          setCommunityTemplates(
+            data.templates.filter(
+              (t) => t.service === site.service && t.status === 'approved'
+            )
+          );
+        }
+      })
+      .catch(() => {
+        // ignore network error
+      });
+    return () => {
+      active = false;
+    };
+  }, [site.service]);
+
+  const handleSubmitCommunityTemplate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmittingTpl(true);
+    setSubmitError(null);
+    setSubmitFeedback(null);
+    try {
+      const res = await fetch('/api/templates/community', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          siteId: site.id,
+          name: submitName.trim(),
+          category: submitCategory.trim() || 'Komunitas',
+          description: submitDesc.trim(),
+          submittedByEmail: submitEmail.trim(),
+          submittedByName: submitAuthorName.trim(),
+        }),
+      });
+      const data = (await res.json()) as {
+        template?: CommunityTemplateRecord;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.template) {
+        setSubmitError(data.error ?? 'Gagal mengajukan template ke antrean moderasi.');
+        return;
+      }
+      setSubmitFeedback(
+        data.message ??
+          'Template berhasil diajukan dan menunggu persetujuan Admin/Owner di /moderation.'
+      );
+      setSubmitName('');
+      setSubmitDesc('');
+      setShowSubmitForm(false);
+    } finally {
+      setSubmittingTpl(false);
+    }
+  };
 
   const meta = SERVICE_META[site.service];
   const serviceTemplates = getTemplatesForService(site.service);
@@ -473,6 +549,219 @@ export function TemplatesThemesPanel({
             );
           })}
         </div>
+      </section>
+
+      {/* Section 1B: Community Templates & Submit Your Template for Admin Approval */}
+      <section className="pt-6 border-t border-slate-200 dark:border-[#232732] space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 className="font-display text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Users className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+              <span>
+                {lang === 'id'
+                  ? `Template Komunitas Terverifikasi — Khusus ${meta.name} (${communityTemplates.length})`
+                  : `Approved Community Templates — ${meta.name} (${communityTemplates.length})`}
+              </span>
+            </h3>
+            <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+              {lang === 'id'
+                ? 'Template karya pengguna yang telah melewati sanitasi kode & disetujui Admin/Owner. Anda juga dapat mengajukan desain situs ini ke katalog publik.'
+                : 'User-submitted templates sanitized and approved by the Admin/Owner. You can also submit this site design to the public catalog.'}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setShowSubmitForm((prev) => !prev);
+              setSubmitError(null);
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Send className="w-3.5 h-3.5" />
+            <span>
+              {showSubmitForm
+                ? 'Tutup Form Pengajuan'
+                : 'Ajukan Situs Ini sebagai Template Publik'}
+            </span>
+          </button>
+        </div>
+
+        {submitFeedback && (
+          <div
+            role="status"
+            className="p-3.5 rounded-xl border border-emerald-300 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/30 text-xs text-emerald-800 dark:text-emerald-300"
+          >
+            {submitFeedback}
+          </div>
+        )}
+
+        {showSubmitForm && (
+          <form
+            onSubmit={handleSubmitCommunityTemplate}
+            className="p-4 rounded-xl border border-blue-200 dark:border-blue-900/50 bg-blue-50/40 dark:bg-[#131823] space-y-3 text-xs"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                <span>
+                  Pengajuan Template Komunitas ({meta.name}) — Moderasi Admin
+                </span>
+              </div>
+              <span className="font-mono text-[11px] text-slate-500">
+                Sumber: {site.hostname}
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-600 dark:text-slate-400">
+              Demi keamanan semua pengguna, sistem otomatis menghapus skrip kustom (HTML/CSS/JS), slot iklan eksternal, ID Analytics, token webhook, dan custom domain sebelum dikirim ke antrean persetujuan Admin.
+            </p>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Nama Template Publik
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={submitName}
+                  onChange={(e) => setSubmitName(e.target.value)}
+                  placeholder="Contoh: Portofolio Arsitek Modern"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#0B0D11] text-slate-900 dark:text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Kategori Template
+                </label>
+                <input
+                  type="text"
+                  value={submitCategory}
+                  onChange={(e) => setSubmitCategory(e.target.value)}
+                  placeholder="Komunitas / Kreatif / UMKM"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#0B0D11] text-slate-900 dark:text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Email Login SSO Pembuat (Bukan @imy.li / mail.vz.gay)
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={submitEmail}
+                  onChange={(e) => setSubmitEmail(e.target.value)}
+                  placeholder="kreator@gmail.com"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#0B0D11] text-slate-900 dark:text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Nama Kreator Ditampilkan
+                </label>
+                <input
+                  type="text"
+                  value={submitAuthorName}
+                  onChange={(e) => setSubmitAuthorName(e.target.value)}
+                  placeholder="Nama atau Studio Anda"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#0B0D11] text-slate-900 dark:text-white"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Deskripsi Singkat Template
+              </label>
+              <input
+                type="text"
+                required
+                value={submitDesc}
+                onChange={(e) => setSubmitDesc(e.target.value)}
+                placeholder="Jelaskan keunggulan tata letak dan kegunaan template ini..."
+                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#0B0D11] text-slate-900 dark:text-white"
+              />
+            </div>
+
+            {submitError && (
+              <div
+                role="alert"
+                className="p-2.5 rounded-lg border border-red-300 dark:border-red-900/60 bg-red-50 dark:bg-red-950/30 text-red-700 dark:text-red-300"
+              >
+                {submitError}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="submit"
+                disabled={submittingTpl}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-700 disabled:opacity-50 text-white font-semibold cursor-pointer"
+              >
+                {submittingTpl ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Send className="w-3.5 h-3.5" />
+                )}
+                <span>Kirim Pengajuan ke Admin</span>
+              </button>
+            </div>
+          </form>
+        )}
+
+        {communityTemplates.length === 0 ? (
+          <div className="p-6 rounded-xl border border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] text-xs text-slate-500 text-center">
+            Belum ada template komunitas yang disetujui untuk layanan {meta.name}. Jadilah yang pertama mengajukan!
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {communityTemplates.map((ct) => {
+              const isApplied = site.templateId === ct.id;
+              return (
+                <div
+                  key={ct.id}
+                  className={`rounded-xl border p-4 flex flex-col justify-between transition-colors ${
+                    isApplied
+                      ? 'border-blue-600 bg-blue-600/5 dark:bg-blue-500/10'
+                      : 'border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C]'
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-slate-500">
+                      <span>{ct.category}</span>
+                      <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
+                        <ShieldCheck className="w-3 h-3" />
+                        Approved
+                      </span>
+                    </div>
+                    <h4 className="mt-1.5 font-display text-sm font-semibold text-slate-900 dark:text-white">
+                      {ct.name}
+                    </h4>
+                    <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                      {ct.description}
+                    </p>
+                    <p className="mt-2 font-mono text-[10px] text-slate-500">
+                      Oleh {ct.submittedByName} · {ct.blocks.length} blok · {ct.theme.surfaceMode}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const updated = applyCommunityTemplateToSite(site, ct);
+                      onApplySiteUpdate(
+                        updated,
+                        `Template komunitas "${ct.name}" diterapkan ke ${site.hostname}.`
+                      );
+                    }}
+                    className="mt-4 w-full py-2 px-3 rounded-lg bg-slate-900 dark:bg-[#232938] hover:bg-blue-600 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    Terapkan Template Komunitas
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       {/* Section 2: Isolated Per-Service Template Settings */}

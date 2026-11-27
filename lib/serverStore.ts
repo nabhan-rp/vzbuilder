@@ -44,11 +44,26 @@ export function readWorkspaceStore(): WorkspaceStoreData {
       const raw = fs.readFileSync(STORE_FILE, 'utf8');
       const parsed = JSON.parse(raw) as Partial<WorkspaceStoreData>;
       if (Array.isArray(parsed.sites) && Array.isArray(parsed.jobs)) {
-        const needsPhase3Backfill =
-          !Array.isArray(parsed.mediaFolders) || !Array.isArray(parsed.analyticsEvents);
-        const seedFallback = needsPhase3Backfill ? createInitialWorkspaceStore() : null;
+        const missingCatatanCollab = parsed.sites.some(
+          (s) => s.id === 'site_blog_catatan' && !s.collabShare
+        );
+        const needsBackfill =
+          !Array.isArray(parsed.mediaFolders) ||
+          !Array.isArray(parsed.analyticsEvents) ||
+          !Array.isArray(parsed.communityTemplates) ||
+          missingCatatanCollab;
+        const seedFallback = needsBackfill ? createInitialWorkspaceStore() : null;
+        const backfilledSites = missingCatatanCollab && seedFallback
+          ? parsed.sites.map((s) => {
+              if (s.id === 'site_blog_catatan' && !s.collabShare) {
+                const seedCatatan = seedFallback.sites.find((st) => st.id === 'site_blog_catatan');
+                return { ...s, collabShare: seedCatatan?.collabShare };
+              }
+              return s;
+            })
+          : parsed.sites;
         const loaded: WorkspaceStoreData = {
-          sites: parsed.sites,
+          sites: backfilledSites,
           jobs: parsed.jobs,
           logs: Array.isArray(parsed.logs) ? parsed.logs : [],
           abuseReports: Array.isArray(parsed.abuseReports) ? parsed.abuseReports : [],
@@ -60,9 +75,12 @@ export function readWorkspaceStore(): WorkspaceStoreData {
           analyticsEvents: Array.isArray(parsed.analyticsEvents)
             ? parsed.analyticsEvents
             : seedFallback?.analyticsEvents ?? [],
+          communityTemplates: Array.isArray(parsed.communityTemplates)
+            ? parsed.communityTemplates
+            : seedFallback?.communityTemplates ?? [],
         };
         globalThis.__vzBuilderMemoryStore = cloneStore(loaded);
-        if (needsPhase3Backfill) {
+        if (needsBackfill) {
           writeWorkspaceStore(loaded);
         }
         return loaded;
@@ -81,6 +99,9 @@ export function readWorkspaceStore(): WorkspaceStoreData {
       mediaFolders: Array.isArray(mem.mediaFolders) ? mem.mediaFolders : [],
       shortlinks: Array.isArray(mem.shortlinks) ? mem.shortlinks : [],
       analyticsEvents: Array.isArray(mem.analyticsEvents) ? mem.analyticsEvents : [],
+      communityTemplates: Array.isArray(mem.communityTemplates)
+        ? mem.communityTemplates
+        : [],
     };
   }
 
@@ -96,6 +117,9 @@ export function readWorkspaceStore(): WorkspaceStoreData {
     analyticsEvents: Array.isArray(initialSeed.analyticsEvents)
       ? initialSeed.analyticsEvents
       : [],
+    communityTemplates: Array.isArray(initialSeed.communityTemplates)
+      ? initialSeed.communityTemplates
+      : [],
   };
   globalThis.__vzBuilderMemoryStore = cloneStore(initial);
   writeWorkspaceStore(initial);
@@ -110,6 +134,9 @@ export function writeWorkspaceStore(data: WorkspaceStoreData): void {
     shortlinks: Array.isArray(data.shortlinks) ? data.shortlinks : [],
     analyticsEvents: Array.isArray(data.analyticsEvents)
       ? data.analyticsEvents.slice(-5000)
+      : [],
+    communityTemplates: Array.isArray(data.communityTemplates)
+      ? data.communityTemplates
       : [],
   };
   globalThis.__vzBuilderMemoryStore = cloneStore(normalized);
@@ -129,9 +156,31 @@ export function writeWorkspaceStore(data: WorkspaceStoreData): void {
 
 /**
  * Inspects leading magic bytes of an uploaded binary buffer to verify it is truly
- * a safe raster image format (WebP, AVIF, PNG, JPEG, or GIF).
+ * a safe raster image format (WebP, AVIF, JPEG XL, PNG, JPEG, or GIF).
  */
 export function detectSafeImageMagicMime(bytes: Uint8Array): string | null {
+  if (bytes.length < 4) return null;
+
+  // JPEG XL bare codestream: FF 0A
+  if (bytes[0] === 0xff && bytes[1] === 0x0a) {
+    return 'image/jxl';
+  }
+
+  // JPEG XL ISO-BMFF container: 00 00 00 0C 4A 58 4C 20 0D 0A 87 0A
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x00 &&
+    bytes[1] === 0x00 &&
+    bytes[2] === 0x00 &&
+    bytes[3] === 0x0c &&
+    bytes[4] === 0x4a &&
+    bytes[5] === 0x58 &&
+    bytes[6] === 0x4c &&
+    bytes[7] === 0x20
+  ) {
+    return 'image/jxl';
+  }
+
   if (bytes.length < 12) return null;
 
   // WebP: "RIFF" .... "WEBP"
@@ -158,6 +207,9 @@ export function detectSafeImageMagicMime(bytes: Uint8Array): string | null {
     const brand = String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11]);
     if (brand === 'avif' || brand === 'avis' || brand === 'mif1') {
       return 'image/avif';
+    }
+    if (brand === 'jxl ') {
+      return 'image/jxl';
     }
   }
 
@@ -186,6 +238,23 @@ export function detectSafeImageMagicMime(bytes: Uint8Array): string | null {
     return 'image/gif';
   }
 
+  return null;
+}
+
+/**
+ * Inspects binary magic header for PDF (%PDF-) or raster images.
+ */
+export function detectSafePdfMagicMime(bytes: Uint8Array): string | null {
+  if (
+    bytes.length >= 5 &&
+    bytes[0] === 0x25 && // %
+    bytes[1] === 0x50 && // P
+    bytes[2] === 0x44 && // D
+    bytes[3] === 0x46 && // F
+    bytes[4] === 0x2d // -
+  ) {
+    return 'application/pdf';
+  }
   return null;
 }
 

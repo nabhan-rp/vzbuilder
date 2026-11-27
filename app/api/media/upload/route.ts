@@ -1,17 +1,24 @@
 import { createHash } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { MAX_COMPRESSED_UPLOAD_BYTES } from '@/lib/imageCompressor';
+import {
+  evaluateMediaUploadGate,
+  MAX_COMPRESSED_UPLOAD_BYTES,
+  MAX_DOCUMENT_ASSET_BYTES,
+  sanitizeSvgContent,
+  VZ_FILES_TRANSFER_URL,
+} from '@/lib/imageCompressor';
 import {
   findDuplicateMediaByHash,
   normalizeFolderPath,
 } from '@/lib/mediaManager';
 import {
   detectSafeImageMagicMime,
+  detectSafePdfMagicMime,
   readWorkspaceStore,
   saveMediaBinary,
   writeWorkspaceStore,
 } from '@/lib/serverStore';
-import type { MediaQualityPreset, SiteMediaAsset } from '@/lib/types';
+import type { MediaAssetKind, MediaQualityPreset, SiteMediaAsset } from '@/lib/types';
 
 export async function GET(req: NextRequest) {
   const siteId = req.nextUrl.searchParams.get('siteId');
@@ -44,7 +51,9 @@ export async function POST(req: NextRequest) {
     const siteId = String(formData.get('siteId') ?? '').trim();
     const rawPreset = String(formData.get('preset') ?? 'standard');
     const preset: MediaQualityPreset =
-      rawPreset === 'high' || rawPreset === 'saver' ? rawPreset : 'standard';
+      rawPreset === 'high' || rawPreset === 'saver' || rawPreset === 'jxl'
+        ? rawPreset
+        : 'standard';
     const originalMimeType = String(formData.get('originalMimeType') ?? '').slice(0, 80);
     const originalBytes = Math.max(0, Number(formData.get('originalBytes')) || 0);
     const width = Math.max(0, Math.min(8000, Math.floor(Number(formData.get('width')) || 0)));
@@ -58,59 +67,122 @@ export async function POST(req: NextRequest) {
       : undefined;
     const ownerEmail = String(formData.get('ownerEmail') ?? '').trim().slice(0, 120) || undefined;
     const originalFilenameInput = String(formData.get('originalFilename') ?? '').trim();
+    const codecLabelInput = String(formData.get('codecLabel') ?? '').trim().slice(0, 48) || undefined;
+    const usedFallbackCodec = formData.get('usedFallbackCodec') === 'true';
 
     const store = readWorkspaceStore();
-    const resolvedSiteId = siteId && store.sites.some((s) => s.id === siteId)
-      ? siteId
-      : store.sites[0]?.id ?? 'account_shared';
+    const resolvedSiteId =
+      siteId && store.sites.some((s) => s.id === siteId)
+        ? siteId
+        : store.sites[0]?.id ?? 'account_shared';
 
     if (!(file instanceof File)) {
       return NextResponse.json(
-        { error: 'File gambar tidak ditemukan dalam permintaan.' },
+        { error: 'File aset tidak ditemukan dalam permintaan.' },
         { status: 400 }
       );
     }
 
-    if (!file.type.toLowerCase().startsWith('image/')) {
-      return NextResponse.json(
-        { error: 'Hanya file bertipe image/* yang diizinkan.' },
-        { status: 415 }
-      );
-    }
+    // 1. Evaluate 10MB + Image/PDF/SVG upload gate
+    const gate = evaluateMediaUploadGate({
+      filename: originalFilenameInput || file.name,
+      mimeType: originalMimeType || file.type,
+      sizeBytes: Math.max(originalBytes, file.size),
+    });
 
-    if (file.size <= 0 || file.size > MAX_COMPRESSED_UPLOAD_BYTES) {
+    if (!gate.allowed || !gate.assetKind) {
       return NextResponse.json(
-        { error: 'Ukuran file terkompresi harus antara 1 byte hingga 2 MB.' },
-        { status: 413 }
+        {
+          error: gate.reasonId ?? 'File tidak memenuhi kriteria aset media.',
+          messageEn: gate.reasonEn ?? 'File does not meet media asset criteria.',
+          requiresVzFilesHandoff: gate.requiresVzFilesHandoff,
+          vzFilesUrl: gate.vzFilesUrl || VZ_FILES_TRANSFER_URL,
+        },
+        { status: gate.sizeBytes && gate.sizeBytes > MAX_DOCUMENT_ASSET_BYTES ? 413 : 415 }
       );
     }
 
     const arrayBuffer = await file.arrayBuffer();
-    const bytes = new Uint8Array(arrayBuffer);
+    let bytes = new Uint8Array(arrayBuffer);
+    let verifiedMime: string | null = null;
+    const assetKind: MediaAssetKind = gate.assetKind;
 
-    // Verify actual binary magic header to prevent MIME spoofing / SVG script uploads
-    const verifiedMime = detectSafeImageMagicMime(bytes);
-    if (!verifiedMime) {
-      return NextResponse.json(
-        {
-          error:
-            'Format biner gambar tidak dikenali atau tidak diizinkan. Unggah gambar valid agar dikompresi ke WebP/AVIF.',
-        },
-        { status: 415 }
-      );
+    // 2. Strict format-specific server verification
+    if (assetKind === 'pdf') {
+      if (bytes.byteLength <= 0 || bytes.byteLength > MAX_DOCUMENT_ASSET_BYTES) {
+        return NextResponse.json(
+          {
+            error: 'Ukuran dokumen PDF melebihi batas 10 MB. Gunakan VZ Files (files.vz.gay).',
+            requiresVzFilesHandoff: true,
+            vzFilesUrl: VZ_FILES_TRANSFER_URL,
+          },
+          { status: 413 }
+        );
+      }
+      verifiedMime = detectSafePdfMagicMime(bytes);
+      if (!verifiedMime) {
+        return NextResponse.json(
+          { error: 'Header biner PDF (%PDF-) tidak valid.' },
+          { status: 415 }
+        );
+      }
+    } else if (assetKind === 'svg') {
+      if (bytes.byteLength <= 0 || bytes.byteLength > MAX_DOCUMENT_ASSET_BYTES) {
+        return NextResponse.json(
+          {
+            error: 'Ukuran file SVG melebihi batas 10 MB. Gunakan VZ Files (files.vz.gay).',
+            requiresVzFilesHandoff: true,
+            vzFilesUrl: VZ_FILES_TRANSFER_URL,
+          },
+          { status: 413 }
+        );
+      }
+      const rawText = new TextDecoder('utf-8').decode(bytes);
+      const sanitizedSvg = sanitizeSvgContent(rawText);
+      if (!sanitizedSvg) {
+        return NextResponse.json(
+          { error: 'File SVG tidak valid atau mengandung elemen skrip yang ditolak.' },
+          { status: 415 }
+        );
+      }
+      bytes = new TextEncoder().encode(sanitizedSvg);
+      verifiedMime = 'image/svg+xml';
+    } else {
+      // Raster image (WebP, AVIF, JPEG XL, PNG, JPEG, GIF) must be compressed <= 2 MB
+      if (bytes.byteLength <= 0 || bytes.byteLength > MAX_COMPRESSED_UPLOAD_BYTES) {
+        return NextResponse.json(
+          {
+            error:
+              'Ukuran gambar terkompresi harus maksimal 2 MB agar halaman klien cepat dibuka. Untuk file mentah besar, gunakan VZ Files (files.vz.gay).',
+            requiresVzFilesHandoff: true,
+            vzFilesUrl: VZ_FILES_TRANSFER_URL,
+          },
+          { status: 413 }
+        );
+      }
+      verifiedMime = detectSafeImageMagicMime(bytes);
+      if (!verifiedMime) {
+        return NextResponse.json(
+          {
+            error:
+              'Format biner gambar tidak dikenali. Unggah gambar valid (JPEG XL, WebP, AVIF, PNG, atau JPEG).',
+          },
+          { status: 415 }
+        );
+      }
     }
 
-    // Compute server-side SHA-256 of uploaded bytes for authoritative deduplication
+    // 3. Compute server-side SHA-256 of uploaded bytes for authoritative deduplication
     const compressedSha256 = createHash('sha256').update(bytes).digest('hex');
 
-    const safeFilename = (originalFilenameInput || file.name || 'image.webp')
+    const safeFilename = (originalFilenameInput || file.name || 'asset.webp')
       .replace(/[^a-zA-Z0-9._-]+/g, '-')
       .slice(0, 72);
 
     const existingMedia = store.media ?? [];
     const existingFolders = store.mediaFolders ?? [];
 
-    // Check account-wide SHA-256 duplicates BEFORE saving binary to R2/disk
+    // 4. Check account-wide SHA-256 duplicates BEFORE saving binary to R2/disk
     const dupMatch =
       (originalSha256
         ? findDuplicateMediaByHash(existingMedia, originalSha256, safeFilename)
@@ -132,7 +204,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Resolve target folder safely
+    // 5. Resolve target folder safely
     const matchedFolder = rawFolderId
       ? existingFolders.find((f) => f.id === rawFolderId) ?? null
       : null;
@@ -147,12 +219,21 @@ export async function POST(req: NextRequest) {
       filename: safeFilename,
       url: `/api/media/${id}`,
       mimeType: verifiedMime,
-      originalMimeType: originalMimeType || file.type,
+      originalMimeType: originalMimeType || file.type || verifiedMime,
       originalBytes: originalBytes || bytes.byteLength,
       compressedBytes: bytes.byteLength,
-      width,
-      height,
+      width: assetKind === 'image' ? width : 0,
+      height: assetKind === 'image' ? height : 0,
       preset,
+      assetKind,
+      codecLabel:
+        codecLabelInput ||
+        (assetKind === 'pdf'
+          ? 'PDF Document'
+          : assetKind === 'svg'
+            ? 'SVG Clean Vector'
+            : verifiedMime.replace('image/', '').toUpperCase()),
+      usedFallbackCodec,
       folderId,
       folderPath,
       originalSha256: originalSha256 ?? compressedSha256,
@@ -172,7 +253,7 @@ export async function POST(req: NextRequest) {
     );
   } catch {
     return NextResponse.json(
-      { error: 'Gagal memproses unggahan gambar.' },
+      { error: 'Gagal memproses unggahan aset media.' },
       { status: 400 }
     );
   }

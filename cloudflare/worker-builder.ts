@@ -43,12 +43,18 @@ interface FetcherLike {
   fetch(input: Request | string, init?: RequestInit): Promise<Response>;
 }
 
+interface DurableObjectNamespaceLike {
+  idFromName(name: string): unknown;
+  get(id: unknown): FetcherLike;
+}
+
 interface WorkerEnv {
   ASSETS?: FetcherLike;
   WORKER_SELF_REFERENCE?: FetcherLike;
   BUILDER_DB?: D1Database;
   TENANT_ROUTING_KV?: KVNamespace;
   BUILDER_MEDIA_R2?: R2Bucket;
+  COLLAB_ROOM_DO?: DurableObjectNamespaceLike;
   AUTH0_DOMAIN?: string;
   AUTH0_CLIENT_ID?: string;
   AUTOPOST_WEBHOOK_SECRET?: string;
@@ -354,12 +360,33 @@ const worker = {
       return openNextWorker.fetch(rewrittenReq, env, ctx);
     }
 
-    // 3. Canonical Portal Hosts (builder.vz.gay, business.vz.gay, go-blog.vz.gay) & workers.dev previews
+    // 3. Real-Time Collaborative WebSocket Room via Durable Objects (`/api/collab/ws?siteId=...`)
+    if (url.pathname === '/api/collab/ws' && env.COLLAB_ROOM_DO) {
+      const siteId = url.searchParams.get('siteId')?.trim() || 'default';
+      const roomId = env.COLLAB_ROOM_DO.idFromName(`site:${siteId}`);
+      const roomStub = env.COLLAB_ROOM_DO.get(roomId);
+      return roomStub.fetch(request);
+    }
+
+    // 4. Canonical Portal Hosts (builder.vz.gay, business.vz.gay, go-blog.vz.gay) & workers.dev previews
     // Served directly by the full Next.js 15 OpenNext bundle
     const portalHeaders = new Headers(request.headers);
     portalHeaders.set('X-VZ-Portal-Host', resolved.host);
     const portalRequest = new Request(request, { headers: portalHeaders });
-    return openNextWorker.fetch(portalRequest, env, ctx);
+    const response = await openNextWorker.fetch(portalRequest, env, ctx);
+
+    // Strictly enforce anti-SEO indexing on shared editor routes (`/edit/*`)
+    if (url.pathname.startsWith('/edit/')) {
+      const noIndexHeaders = new Headers(response.headers);
+      noIndexHeaders.set('X-Robots-Tag', 'noindex, nofollow, noarchive');
+      return new Response(response.body, {
+        status: response.status,
+        statusText: response.statusText,
+        headers: noIndexHeaders,
+      });
+    }
+
+    return response;
   },
 
   async scheduled(
@@ -446,5 +473,81 @@ const worker = {
     }
   },
 };
+
+interface DurableObjectStateLike {
+  acceptWebSocket(ws: WebSocket, tags?: string[]): void;
+  getWebSockets(tag?: string): WebSocket[];
+}
+
+interface WebSocketPairLike {
+  0: WebSocket;
+  1: WebSocket;
+}
+
+/**
+ * Cloudflare Durable Object for Real-Time Collaborative Web Editing (`SiteCollabRoom`).
+ * Implements the WebSocket Hibernation API pattern (matching `desk.vz.gay`) so multiple
+ * collaborators editing the same site receive instant presence & block mutation deltas.
+ */
+export class SiteCollabRoom {
+  private state: DurableObjectStateLike;
+
+  constructor(state: DurableObjectStateLike) {
+    this.state = state;
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    const upgradeHeader = request.headers.get('Upgrade');
+    if (!upgradeHeader || upgradeHeader.toLowerCase() !== 'websocket') {
+      return new Response('Expected Upgrade: websocket', {
+        status: 426,
+        headers: { 'X-Robots-Tag': 'noindex, nofollow, noarchive' },
+      });
+    }
+
+    const WebSocketPairCtor = (
+      globalThis as unknown as { WebSocketPair?: new () => WebSocketPairLike }
+    ).WebSocketPair;
+    if (!WebSocketPairCtor) {
+      return new Response('WebSocketPair runtime unavailable', { status: 500 });
+    }
+
+    const pair = new WebSocketPairCtor();
+    const client = pair[0];
+    const server = pair[1];
+
+    const url = new URL(request.url);
+    const clientId = url.searchParams.get('clientId') || `ws_${Date.now()}`;
+    this.state.acceptWebSocket(server, [clientId]);
+
+    return new Response(null, {
+      status: 101,
+      webSocket: client,
+      headers: { 'X-Robots-Tag': 'noindex, nofollow, noarchive' },
+    } as ResponseInit);
+  }
+
+  async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    const text =
+      typeof message === 'string' ? message : new TextDecoder().decode(message);
+    for (const peer of this.state.getWebSockets()) {
+      if (peer !== ws) {
+        try {
+          peer.send(text);
+        } catch {
+          // Peer closed
+        }
+      }
+    }
+  }
+
+  async webSocketClose(ws: WebSocket, code: number, reason: string): Promise<void> {
+    try {
+      ws.close(code, reason);
+    } catch {
+      // Already closed
+    }
+  }
+}
 
 export default worker;

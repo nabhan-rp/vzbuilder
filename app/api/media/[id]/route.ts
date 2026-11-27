@@ -7,12 +7,15 @@ import {
   writeWorkspaceStore,
 } from '@/lib/serverStore';
 
-const SAFE_IMAGE_MIMES = new Set([
+const SAFE_MEDIA_MIMES = new Set([
   'image/webp',
   'image/avif',
+  'image/jxl',
   'image/png',
   'image/jpeg',
   'image/gif',
+  'image/svg+xml',
+  'application/pdf',
 ]);
 
 export async function GET(
@@ -25,20 +28,24 @@ export async function GET(
     return NextResponse.json({ error: 'Media tidak ditemukan.' }, { status: 404 });
   }
 
-  const contentType = SAFE_IMAGE_MIMES.has(media.mimeType)
+  const contentType = SAFE_MEDIA_MIMES.has(media.mimeType)
     ? media.mimeType
     : 'application/octet-stream';
 
   const body = new Uint8Array(media.bytes.byteLength);
   body.set(media.bytes);
 
+  const headers: Record<string, string> = {
+    'Content-Type': contentType,
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': 'public, max-age=31536000, immutable',
+    'Content-Security-Policy':
+      "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox",
+  };
+
   return new Response(body, {
     status: 200,
-    headers: {
-      'Content-Type': contentType,
-      'X-Content-Type-Options': 'nosniff',
-      'Cache-Control': 'public, max-age=31536000, immutable',
-    },
+    headers,
   });
 }
 

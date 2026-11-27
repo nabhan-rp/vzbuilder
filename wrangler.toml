@@ -63,6 +63,16 @@ COMPANY_BRAND = "galbay"
  [[r2_buckets]]
  binding = "BUILDER_MEDIA_R2"
  bucket_name = "vzbuilder-media"
+
+# Real-Time Collaborative Web Editor Durable Object (WebSocket Hibernation room per siteId, pattern matching desk.vz.gay)
+[durable_objects]
+bindings = [
+  { name = "COLLAB_ROOM_DO", class_name = "SiteCollabRoom" }
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SiteCollabRoom"]
 #
 # Secrets (set via `npx wrangler secret put`):
 # - AUTOPOST_WEBHOOK_SECRET

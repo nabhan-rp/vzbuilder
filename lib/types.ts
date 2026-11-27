@@ -28,7 +28,8 @@ export type BlockType =
   | 'cta'
   | 'richtext';
 
-export type MediaQualityPreset = 'high' | 'standard' | 'saver';
+export type MediaQualityPreset = 'high' | 'standard' | 'saver' | 'jxl';
+export type MediaAssetKind = 'image' | 'pdf' | 'svg';
 
 export interface MediaFolder {
   id: string;
@@ -50,6 +51,9 @@ export interface SiteMediaAsset {
   width: number;
   height: number;
   preset: MediaQualityPreset;
+  assetKind?: MediaAssetKind;
+  codecLabel?: string;
+  usedFallbackCodec?: boolean;
   folderId?: string | null;
   folderPath?: string; // e.g. "/" or "/Brand/Logo"
   originalSha256?: string;
@@ -263,6 +267,71 @@ export interface MarketplaceProduct {
   publishedAt: string;
 }
 
+export type PublicShareAccessMode = 'view' | 'edit';
+export type CollaboratorRole = 'editor' | 'viewer' | 'owner';
+
+export interface SiteCollaborator {
+  id: string;
+  email: string;
+  role: CollaboratorRole;
+  invitedByEmail: string;
+  invitedAt: string;
+  addedAt?: string;
+  invitedBy?: string;
+  emailDeliveryStatus?: 'sent_brevo' | 'sent' | 'skipped_unconfigured' | 'failed';
+}
+
+export interface SiteCollabShareConfig {
+  shareEnabled: boolean;
+  shareToken: string;
+  publicAccessMode: PublicShareAccessMode;
+  collaborators: SiteCollaborator[];
+  collabVersion: number;
+  updatedAt: string;
+}
+
+export interface CollabParticipantPresence {
+  clientId: string;
+  displayName: string;
+  email?: string;
+  color: string;
+  colorHex: string;
+  role: CollaboratorRole;
+  activeTab: string;
+  selectedBlockId?: string | null;
+  lastSeenAt: string;
+}
+
+export type CommunityTemplateStatus = 'pending' | 'approved' | 'rejected';
+
+export interface CommunityTemplateRecord {
+  id: string;
+  service: ServiceType;
+  name: string;
+  category: string;
+  description: string;
+  tagline?: string;
+  submittedByName: string;
+  submittedByEmail: string;
+  authorName?: string;
+  authorEmail?: string;
+  sourceSiteId: string;
+  sourceSiteHostname: string;
+  sourceHostname?: string;
+  status: CommunityTemplateStatus;
+  reviewNote?: string | null;
+  reviewedByEmail?: string | null;
+  reviewedBy?: string | null;
+  reviewedAt?: string | null;
+  submittedAt: string;
+  theme: SiteThemeConfig;
+  advancedDesign?: AdvancedDesignConfig;
+  builderSettings?: BuilderTemplateSettings;
+  businessSettings?: BusinessTemplateSettings;
+  blogSettings?: BlogTemplateSettings;
+  blocks: SiteBlock[];
+}
+
 export interface SiteProject {
   id: string;
   name: string;
@@ -286,6 +355,7 @@ export interface SiteProject {
   customDomains?: CustomDomainRecord[];
   analyticsConfig?: SiteAnalyticsConfig;
   adsConfig?: SiteAdsConfig;
+  collabShare?: SiteCollabShareConfig;
   theme: SiteThemeConfig;
   blocks: SiteBlock[];
   posts: BlogPost[];
@@ -358,6 +428,7 @@ export interface WorkspaceStoreData {
   mediaFolders?: MediaFolder[];
   shortlinks?: ShortlinkEntry[];
   analyticsEvents?: AnalyticsEventRecord[];
+  communityTemplates?: CommunityTemplateRecord[];
 }
 
 export interface AuthSessionUser {
