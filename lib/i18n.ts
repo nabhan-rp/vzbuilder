@@ -13,6 +13,7 @@ export const UI_COPY: Record<
       automation: string;
       assets: string;
       autopost: string;
+      trash: string;
       health: string;
       legal: string;
       changelog: string;
@@ -27,6 +28,8 @@ export const UI_COPY: Record<
       themeLight: string;
       themeDark: string;
       signIn: string;
+      saveDraft: string;
+      savingDraft: string;
       publish: string;
       publishing: string;
       previewSite: string;
@@ -134,6 +137,7 @@ export const UI_COPY: Record<
       automation: 'Otomasi & Aset',
       assets: 'Manajer Aset & Media',
       autopost: 'Auto-Posting Terjadwal',
+      trash: 'Recycle Bin (14 Hari)',
       health: 'Service Health',
       legal: 'Legal & Kepatuhan',
       changelog: 'Pembaruan (Changelog)',
@@ -148,8 +152,10 @@ export const UI_COPY: Record<
       themeLight: 'Terang',
       themeDark: 'Gelap',
       signIn: 'Akun SSO',
+      saveDraft: 'Simpan Draf',
+      savingDraft: 'Menyimpan...',
       publish: 'Publikasikan',
-      publishing: 'Menyimpan...',
+      publishing: 'Menerbitkan...',
       previewSite: 'Pratinjau Subdomain',
       backToHub: 'Kembali ke Hub',
     },
@@ -259,6 +265,7 @@ export const UI_COPY: Record<
       automation: 'Automation & Assets',
       assets: 'Asset & Media Manager',
       autopost: 'Scheduled Auto-Posting',
+      trash: 'Recycle Bin (14 Days)',
       health: 'Service Health',
       legal: 'Legal & Compliance',
       changelog: 'Updates (Changelog)',
@@ -273,6 +280,8 @@ export const UI_COPY: Record<
       themeLight: 'Light',
       themeDark: 'Dark',
       signIn: 'SSO Account',
+      saveDraft: 'Save Draft',
+      savingDraft: 'Saving...',
       publish: 'Publish',
       publishing: 'Publishing...',
       previewSite: 'Preview Subdomain',

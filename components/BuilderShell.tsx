@@ -20,6 +20,7 @@ import {
   upsertLegalConsentRecord,
   writeCachedLegalConsent,
 } from '@/lib/legalConsent';
+import { computeAccountStorageUsage } from '@/lib/recycleBin';
 import { getPortalBrandMeta } from '@/lib/serviceBrand';
 import type {
   ActiveWorkspaceView,
@@ -35,6 +36,8 @@ import type {
   ShortlinkEntry,
   SiteMediaAsset,
   SiteProject,
+  SiteStatus,
+  StorageUsageSummary,
   ThemeMode,
   WildcardRootDomain,
   WorkspaceStoreData,
@@ -43,10 +46,12 @@ import { AbuseInboxView } from './AbuseInboxView';
 import { Auth0Modal } from './Auth0Modal';
 import { AutoPostView } from './AutoPostView';
 import { BrandFooter } from './BrandFooter';
+import { ConfirmDialog } from './ConfirmDialog';
 import { CreateSiteModal } from './CreateSiteModal';
 import { FirstLoginConsentModal } from './FirstLoginConsentModal';
 import { ChangelogView, LegalCenterView } from './LegalCenterView';
 import { MediaLibraryPanel } from './MediaLibraryPanel';
+import { RecycleBinView } from './RecycleBinView';
 import { ServiceHealthView } from './ServiceHealthView';
 import { ShortlinkModal, type ShortlinkModalTarget } from './ShortlinkModal';
 import { Sidebar } from './Sidebar';
@@ -115,6 +120,11 @@ export function BuilderShell({
   const [jobs, setJobs] = useState<AutoPostJob[]>(initialData.jobs);
   const [logs, setLogs] = useState<AutoPostLog[]>(initialData.logs);
   const [media, setMedia] = useState<SiteMediaAsset[]>(initialData.media ?? []);
+  const [sharedWithMeMedia, setSharedWithMeMedia] = useState<SiteMediaAsset[]>([]);
+  const [storageSummary, setStorageSummary] = useState<StorageUsageSummary>(() =>
+    computeAccountStorageUsage(initialData.media ?? [])
+  );
+  const [trashedCount, setTrashedCount] = useState<number>(0);
   const [mediaFolders, setMediaFolders] = useState<MediaFolder[]>(
     initialData.mediaFolders ?? []
   );
@@ -129,6 +139,9 @@ export function BuilderShell({
     initialTenantMatch ? initialTenantMatch.id : null
   );
   const [savingSite, setSavingSite] = useState(false);
+  const [savingDraft, setSavingDraft] = useState(false);
+  const [deletingSiteBusy, setDeletingSiteBusy] = useState(false);
+  const [deleteSiteCandidate, setDeleteSiteCandidate] = useState<SiteProject | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -171,6 +184,65 @@ export function BuilderShell({
     !user.isAuthenticated ||
     (ownerProbe !== null && ownerProbe.sub === user.sub);
   const abuseReportCount = isOwner && ownerProbe ? ownerProbe.count : 0;
+
+  const getAuthHeaders = useCallback(async (): Promise<Record<string, string>> => {
+    const headers: Record<string, string> = {};
+    if (user.isAuthenticated) {
+      try {
+        const token = await getAuth0AccessToken({
+          domain: auth0Domain,
+          clientId: auth0ClientId,
+        });
+        if (token) {
+          headers.Authorization = `Bearer ${token}`;
+        }
+      } catch {
+        // ignore token refresh errors
+      }
+      if (user.email) {
+        headers['x-vz-actor-email'] = user.email;
+      }
+    }
+    return headers;
+  }, [user.isAuthenticated, user.email, auth0Domain, auth0ClientId]);
+
+  const refreshAccountMediaAndTrash = useCallback(async () => {
+    try {
+      const headers = await getAuthHeaders();
+      const [mediaRes, trashRes] = await Promise.all([
+        fetch('/api/media/upload?scope=account', { headers, cache: 'no-store' }),
+        fetch('/api/trash', { headers, cache: 'no-store' }),
+      ]);
+      if (mediaRes.ok) {
+        const mediaData = (await mediaRes.json()) as {
+          media?: SiteMediaAsset[];
+          sharedWithMe?: SiteMediaAsset[];
+          folders?: MediaFolder[];
+          storageSummary?: StorageUsageSummary;
+        };
+        if (Array.isArray(mediaData.media)) setMedia(mediaData.media);
+        if (Array.isArray(mediaData.sharedWithMe)) setSharedWithMeMedia(mediaData.sharedWithMe);
+        if (Array.isArray(mediaData.folders)) setMediaFolders(mediaData.folders);
+        if (mediaData.storageSummary) setStorageSummary(mediaData.storageSummary);
+      }
+      if (trashRes.ok) {
+        const trashData = (await trashRes.json()) as { totalItems?: number };
+        if (typeof trashData.totalItems === 'number') {
+          setTrashedCount(trashData.totalItems);
+        }
+      }
+    } catch {
+      // ignore transient offline errors
+    }
+  }, [getAuthHeaders]);
+
+  useEffect(() => {
+    if (authLoading) return;
+    const timer = window.setTimeout(() => {
+      void refreshAccountMediaAndTrash();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [authLoading, user.isAuthenticated, user.email, refreshAccountMediaAndTrash]);
 
   useEffect(() => {
     let active = true;
@@ -313,7 +385,9 @@ export function BuilderShell({
         ? `Kotak Masuk Abuse — ${getPortalBrandMeta(activeHost).brandName}`
         : activeView === 'health'
           ? `Service Health — ${getPortalBrandMeta(activeHost).brandName}`
-          : getPortalBrandMeta(activeHost).pageTitle;
+          : activeView === 'trash'
+            ? `Recycle Bin — ${getPortalBrandMeta(activeHost).brandName}`
+            : getPortalBrandMeta(activeHost).pageTitle;
   }, [activeHost, activeView]);
 
   const navigateView = (nextView: ActiveWorkspaceView) => {
@@ -371,15 +445,33 @@ export function BuilderShell({
     }
   };
 
-  const handleSaveSite = async (updated: SiteProject) => {
-    setSavingSite(true);
+  const handleSaveSite = async (
+    updated: SiteProject,
+    targetStatus: SiteStatus = 'published',
+    collabClientId?: string
+  ) => {
+    const isDraft = targetStatus === 'draft';
+    if (isDraft) {
+      setSavingDraft(true);
+    } else {
+      setSavingSite(true);
+    }
     try {
+      const authHeaders = await getAuthHeaders();
+      const reqHeaders: Record<string, string> = {
+        ...authHeaders,
+        'Content-Type': 'application/json',
+      };
+      if (collabClientId) {
+        reqHeaders['x-vz-collab-client'] = collabClientId;
+      }
+
       const res = await fetch(`/api/sites/${encodeURIComponent(updated.id)}`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: reqHeaders,
         body: JSON.stringify({
           ...updated,
-          status: 'published',
+          status: targetStatus,
         }),
       });
       const data = (await res.json()) as {
@@ -392,28 +484,66 @@ export function BuilderShell({
         return;
       }
       setSites((prev) => prev.map((s) => (s.id === data.site!.id ? data.site! : s)));
-      showToast(
-        data.availabilityWarning
-          ? `Dipublikasikan ke https://${data.site.hostname} (Peringatan probe DNS/HTTP timeout)`
-          : `Dipublikasikan ke https://${data.site.hostname}`
-      );
+      if (isDraft) {
+        showToast(
+          lang === 'id'
+            ? `Draf "${data.site.name}" berhasil disimpan (belum dipublikasikan ke publik).`
+            : `Draft "${data.site.name}" saved (not publicly live).`
+        );
+      } else {
+        showToast(
+          data.availabilityWarning
+            ? `Dipublikasikan ke https://${data.site.hostname} (Peringatan probe DNS/HTTP timeout)`
+            : `Dipublikasikan ke https://${data.site.hostname}`
+        );
+      }
     } finally {
-      setSavingSite(false);
+      if (isDraft) {
+        setSavingDraft(false);
+      } else {
+        setSavingSite(false);
+      }
     }
   };
 
-  const handleDeleteSite = async (siteId: string) => {
-    const res = await fetch(`/api/sites/${encodeURIComponent(siteId)}`, {
-      method: 'DELETE',
-    });
-    if (res.ok) {
-      setSites((prev) => prev.filter((s) => s.id !== siteId));
-      setJobs((prev) => prev.filter((j) => j.siteId !== siteId));
-      if (activeSiteId === siteId) {
+  const requestDeleteSite = (siteId: string) => {
+    const target = sites.find((s) => s.id === siteId) ?? null;
+    if (target) {
+      setDeleteSiteCandidate(target);
+    }
+  };
+
+  const confirmSoftDeleteSite = async () => {
+    if (!deleteSiteCandidate) return;
+    setDeletingSiteBusy(true);
+    try {
+      const authHeaders = await getAuthHeaders();
+      const res = await fetch(`/api/sites/${encodeURIComponent(deleteSiteCandidate.id)}`, {
+        method: 'DELETE',
+        headers: authHeaders,
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        showToast(data.error ?? 'Gagal memindahkan situs ke Recycle Bin.');
+        return;
+      }
+      const removedId = deleteSiteCandidate.id;
+      const removedName = deleteSiteCandidate.name;
+      setSites((prev) => prev.filter((s) => s.id !== removedId));
+      setJobs((prev) => prev.filter((j) => j.siteId !== removedId));
+      setTrashedCount((prev) => prev + 1);
+      if (activeSiteId === removedId) {
         setActiveSiteId(null);
         setActiveView('hub');
       }
-      showToast('Situs berhasil dihapus.');
+      setDeleteSiteCandidate(null);
+      showToast(
+        lang === 'id'
+          ? `"${removedName}" dipindahkan ke Recycle Bin (otomatis terhapus permanen dalam 14 hari).`
+          : `"${removedName}" moved to Recycle Bin (auto-purges in 14 days).`
+      );
+    } finally {
+      setDeletingSiteBusy(false);
     }
   };
 
@@ -454,7 +584,7 @@ export function BuilderShell({
   }
 
   return (
-    <div className="min-h-screen flex bg-[#FAFAFA] dark:bg-[#0B0D11] text-slate-900 dark:text-slate-100">
+    <div className="min-h-screen w-full max-w-full overflow-x-hidden flex bg-[#FAFAFA] dark:bg-[#0B0D11] text-slate-900 dark:text-slate-100">
       <Sidebar
         lang={lang}
         activeHost={activeHost}
@@ -467,6 +597,7 @@ export function BuilderShell({
           blog: sites.filter((s) => s.service === 'blog').length,
           scheduledJobs: jobs.filter((j) => j.status === 'scheduled').length,
           mediaAssets: media.length,
+          trashedItems: trashedCount,
           abuseReports: abuseReportCount,
         }}
         isOwner={isOwner}
@@ -486,7 +617,7 @@ export function BuilderShell({
         onOpenAuth={() => setAuthOpen(true)}
       />
 
-      <div className="flex-1 min-w-0 flex flex-col min-h-screen">
+      <div className="flex-1 min-w-0 max-w-full flex flex-col min-h-screen overflow-x-hidden">
         <TopBar
           lang={lang}
           theme={theme}
@@ -494,6 +625,7 @@ export function BuilderShell({
           activeView={activeView}
           activeSite={activeSite}
           savingSite={savingSite}
+          savingDraft={savingDraft}
           user={user}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
           onChangeHost={handleChangeHost}
@@ -501,9 +633,14 @@ export function BuilderShell({
           onToggleTheme={toggleTheme}
           onOpenAuth={() => setAuthOpen(true)}
           onBackToHub={() => setActiveView('hub')}
+          onSaveDraftActiveSite={() => {
+            if (activeSite) {
+              void handleSaveSite(activeSite, 'draft');
+            }
+          }}
           onPublishActiveSite={() => {
             if (activeSite) {
-              void handleSaveSite(activeSite);
+              void handleSaveSite(activeSite, 'published');
             }
           }}
           onPreviewActiveSite={() => {
@@ -516,13 +653,13 @@ export function BuilderShell({
         {toastMessage && (
           <div
             role="status"
-            className="fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-lg bg-slate-900 dark:bg-blue-600 text-white text-xs font-medium shadow-lg"
+            className="fixed bottom-5 right-4 left-4 sm:left-auto sm:right-5 z-50 px-4 py-2.5 rounded-lg bg-slate-900 dark:bg-blue-600 text-white text-xs font-medium shadow-lg max-w-md"
           >
             {toastMessage}
           </div>
         )}
 
-        <main className="flex-1 flex flex-col">
+        <main className="flex-1 flex flex-col min-w-0 overflow-x-hidden">
           {activeView === 'hub' && (
             <WorkspaceHub
               lang={lang}
@@ -554,7 +691,7 @@ export function BuilderShell({
                   existingShortUrl: site.shortUrl,
                 })
               }
-              onDeleteSite={handleDeleteSite}
+              onDeleteSite={requestDeleteSite}
             />
           )}
 
@@ -563,20 +700,36 @@ export function BuilderShell({
               lang={lang}
               mode="workspace"
               media={media}
+              sharedWithMe={sharedWithMeMedia}
+              storageSummary={storageSummary}
               folders={mediaFolders}
+              actorEmail={user.email || 'nabhan@vz.gay'}
+              getAuthHeaders={getAuthHeaders}
+              onOpenRecycleBin={() => navigateView('trash')}
               onMediaUploaded={(asset) => {
-                setMedia((prev) => [asset, ...prev]);
+                setMedia((prev) => {
+                  const next = [asset, ...prev];
+                  setStorageSummary(computeAccountStorageUsage(next));
+                  return next;
+                });
+                void refreshAccountMediaAndTrash();
                 showToast(`Aset ${asset.filename} tersimpan di ${asset.folderPath || '/'}.`);
               }}
               onMediaUpdated={(updatedAsset) => {
                 setMedia((prev) =>
                   prev.map((m) => (m.id === updatedAsset.id ? updatedAsset : m))
                 );
-                showToast(`Aset dipindahkan ke ${updatedAsset.folderPath || '/'}.`);
+                showToast(`Pengaturan aset "${updatedAsset.filename}" diperbarui.`);
               }}
-              onMediaDeleted={(mediaId) =>
-                setMedia((prev) => prev.filter((m) => m.id !== mediaId))
-              }
+              onMediaDeleted={(mediaId) => {
+                setMedia((prev) => {
+                  const next = prev.filter((m) => m.id !== mediaId);
+                  setStorageSummary(computeAccountStorageUsage(next));
+                  return next;
+                });
+                setTrashedCount((prev) => prev + 1);
+                showToast('Aset dipindahkan ke Recycle Bin (14 hari).');
+              }}
               onFoldersChanged={(nextFolders) => setMediaFolders(nextFolders)}
             />
           )}
@@ -587,16 +740,34 @@ export function BuilderShell({
               lang={lang}
               site={activeSite}
               media={media}
+              sharedWithMe={sharedWithMeMedia}
+              storageSummary={storageSummary}
               folders={mediaFolders}
-              onMediaUploaded={(asset) => setMedia((prev) => [asset, ...prev])}
+              actorEmail={user.email || 'nabhan@vz.gay'}
+              getAuthHeaders={getAuthHeaders}
+              onOpenRecycleBin={() => navigateView('trash')}
+              onMediaUploaded={(asset) => {
+                setMedia((prev) => {
+                  const next = [asset, ...prev];
+                  setStorageSummary(computeAccountStorageUsage(next));
+                  return next;
+                });
+                void refreshAccountMediaAndTrash();
+              }}
               onMediaUpdated={(updatedAsset) =>
                 setMedia((prev) =>
                   prev.map((m) => (m.id === updatedAsset.id ? updatedAsset : m))
                 )
               }
-              onMediaDeleted={(mediaId) =>
-                setMedia((prev) => prev.filter((m) => m.id !== mediaId))
-              }
+              onMediaDeleted={(mediaId) => {
+                setMedia((prev) => {
+                  const next = prev.filter((m) => m.id !== mediaId);
+                  setStorageSummary(computeAccountStorageUsage(next));
+                  return next;
+                });
+                setTrashedCount((prev) => prev + 1);
+                showToast('Aset dipindahkan ke Recycle Bin (14 hari).');
+              }}
               onFoldersChanged={(nextFolders) => setMediaFolders(nextFolders)}
               onChangeSite={(updated) =>
                 setSites((prev) => prev.map((s) => (s.id === updated.id ? updated : s)))
@@ -619,6 +790,33 @@ export function BuilderShell({
                 setJobs(payload.jobs);
                 setLogs(payload.logs);
               }}
+            />
+          )}
+
+          {activeView === 'trash' && (
+            <RecycleBinView
+              lang={lang}
+              actorEmail={user.email || 'nabhan@vz.gay'}
+              getAuthHeaders={getAuthHeaders}
+              onSiteRestored={(restoredSite) => {
+                setSites((prev) => [
+                  restoredSite,
+                  ...prev.filter((s) => s.id !== restoredSite.id),
+                ]);
+              }}
+              onMediaRestored={(restoredAsset) => {
+                setMedia((prev) => {
+                  const next = [
+                    restoredAsset,
+                    ...prev.filter((m) => m.id !== restoredAsset.id),
+                  ];
+                  setStorageSummary(computeAccountStorageUsage(next));
+                  return next;
+                });
+                void refreshAccountMediaAndTrash();
+              }}
+              onTrashCountChanged={setTrashedCount}
+              onNotify={showToast}
             />
           )}
 
@@ -679,6 +877,7 @@ export function BuilderShell({
         presetRootDomain={createPresetRootDomain}
         existingHostnames={sites.map((s) => s.hostname)}
         ownerEmail={user.email || 'nabhan@vz.gay'}
+        getAuthHeaders={getAuthHeaders}
         existingConsent={findValidLegalConsentRecord(
           legalConsents,
           user.email || 'nabhan@vz.gay',
@@ -693,12 +892,37 @@ export function BuilderShell({
           setCreateOpen(false);
           setActiveView('editor');
           showToast(
-            availabilityWarning
-              ? `Subdomain https://${newSite.hostname} aktif! (Catatan: probe DNS/HTTP sempat timeout)`
-              : `Subdomain https://${newSite.hostname} aktif!`
+            newSite.status === 'draft'
+              ? `Draf situs "${newSite.name}" tersimpan (${newSite.hostname}).`
+              : availabilityWarning
+                ? `Subdomain https://${newSite.hostname} aktif! (Catatan: probe DNS/HTTP sempat timeout)`
+                : `Subdomain https://${newSite.hostname} aktif!`
           );
         }}
         onClose={() => setCreateOpen(false)}
+      />
+
+      <ConfirmDialog
+        key={deleteSiteCandidate ? `del-site-${deleteSiteCandidate.id}` : 'del-site-closed'}
+        isOpen={Boolean(deleteSiteCandidate)}
+        tone="warning"
+        title={
+          lang === 'id'
+            ? 'Pindahkan Situs ke Recycle Bin?'
+            : 'Move Site to Recycle Bin?'
+        }
+        description={
+          lang === 'id'
+            ? `Situs "${deleteSiteCandidate?.name ?? ''}" (${deleteSiteCandidate?.hostname ?? ''}) akan dinonaktifkan dari publik dan disimpan di Recycle Bin selama 14 hari sebelum dihapus permanen. Anda dapat memulihkannya kapan saja selama masa 14 hari.`
+            : `Site "${deleteSiteCandidate?.name ?? ''}" (${deleteSiteCandidate?.hostname ?? ''}) will be unpublished and held in the Recycle Bin for 14 days before permanent deletion.`
+        }
+        confirmLabel={
+          lang === 'id' ? 'Ya, Pindahkan ke Recycle Bin' : 'Yes, Move to Recycle Bin'
+        }
+        cancelLabel={lang === 'id' ? 'Batal' : 'Cancel'}
+        busy={deletingSiteBusy}
+        onCancel={() => setDeleteSiteCandidate(null)}
+        onConfirm={() => void confirmSoftDeleteSite()}
       />
 
       <FirstLoginConsentModal

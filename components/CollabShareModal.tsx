@@ -30,6 +30,7 @@ interface CollabShareModalProps {
   lang: Language;
   participants: CollabParticipantPresence[];
   currentUserEmail?: string;
+  getAuthHeaders?: () => Promise<Record<string, string>>;
   onClose: () => void;
   onCollabUpdated: (nextCollab: SiteCollabShareConfig) => void;
 }
@@ -39,6 +40,7 @@ export function CollabShareModal({
   lang,
   participants,
   currentUserEmail,
+  getAuthHeaders,
   onClose,
   onCollabUpdated,
 }: CollabShareModalProps) {
@@ -59,7 +61,11 @@ export function CollabShareModal({
     let active = true;
     const loadCollab = async () => {
       try {
-        const res = await fetch(`/api/sites/${encodeURIComponent(site.id)}/collab`);
+        const authHeaders = getAuthHeaders ? await getAuthHeaders() : {};
+        const res = await fetch(`/api/sites/${encodeURIComponent(site.id)}/collab`, {
+          headers: authHeaders,
+          cache: 'no-store',
+        });
         const data = (await res.json()) as {
           collabShare?: SiteCollabShareConfig;
         };
@@ -95,9 +101,10 @@ export function CollabShareModal({
     setErrorMsg(null);
     setFeedbackMsg(null);
     try {
+      const authHeaders = getAuthHeaders ? await getAuthHeaders() : {};
       const res = await fetch(`/api/sites/${encodeURIComponent(site.id)}/collab`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'update_share_settings',
           shareEnabled: patch.shareEnabled ?? collabShare.shareEnabled,
@@ -145,9 +152,10 @@ export function CollabShareModal({
     try {
       const origin =
         typeof window !== 'undefined' ? window.location.origin : 'https://builder.vz.gay';
+      const authHeaders = getAuthHeaders ? await getAuthHeaders() : {};
       const res = await fetch(`/api/sites/${encodeURIComponent(site.id)}/collab`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'add_collaborator',
           email: inviteEmail.trim(),
@@ -180,9 +188,10 @@ export function CollabShareModal({
   const handleRemoveCollaborator = async (email: string) => {
     setErrorMsg(null);
     setFeedbackMsg(null);
+    const authHeaders = getAuthHeaders ? await getAuthHeaders() : {};
     const res = await fetch(`/api/sites/${encodeURIComponent(site.id)}/collab`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { ...authHeaders, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         action: 'remove_collaborator',
         email,
@@ -201,9 +210,9 @@ export function CollabShareModal({
       role="dialog"
       aria-modal="true"
       aria-label="Bagikan Tampilan Editor & Kolaborasi Real-Time"
-      className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
     >
-      <div className="w-full max-w-2xl rounded-2xl border border-slate-200 dark:border-[#242936] bg-white dark:bg-[#11141B] shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+      <div className="w-[min(672px,calc(100vw-1.5rem))] rounded-2xl border border-slate-200 dark:border-[#242936] bg-white dark:bg-[#11141B] shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
         {/* Header */}
         <div className="px-5 py-4 border-b border-slate-200 dark:border-[#1E222D] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">

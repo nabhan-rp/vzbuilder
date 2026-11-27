@@ -32,15 +32,33 @@ import {
 } from './legalConsent';
 import { computeNextRunIso, runDueAutoPostJobs } from './autopostEngine';
 import {
+  classifyAllowedMediaAsset,
   computeScaledDimensions,
   evaluateMediaUploadGate,
   getCompressionPresetSpec,
   isAcceptedImageFileMime,
+  MAX_RAW_AUDIO_BYTES,
   MAX_RAW_IMAGE_BYTES,
   sanitizeSvgContent,
+  VZ_FILES_EMBED_POLICY,
   VZ_FILES_TRANSFER_URL,
 } from './imageCompressor';
 import {
+  computePreservedCaretPosition,
+  mergeRemoteSiteSnapshot,
+} from './collabSync';
+import {
+  buildSoftDeleteMetadata,
+  canUserAccessMediaAsset,
+  computeAccountStorageUsage,
+  computeDaysRemainingBeforePurge,
+  EMPTY_TRASH_CONFIRMATION_PHRASE,
+  isEligibleForAutoPurge,
+  RECYCLE_BIN_RETENTION_DAYS,
+  validateEmptyTrashConfirmation,
+} from './recycleBin';
+import {
+  detectSafeAudioMagicMime,
   detectSafeImageMagicMime,
   detectSafePdfMagicMime,
 } from './serverStore';
@@ -1687,6 +1705,178 @@ test('Service Health summarizer computes overall status and average latency accu
   );
   assert.equal(majorOutage.overallStatus, 'outage');
   assert.equal(majorOutage.summary.outage, 3);
+});
+
+test('QA Audit Fix: collaborative cursor preservation and field-guarded remote merge prevent cursor jumping', () => {
+  assert.deepEqual(
+    computePreservedCaretPosition('Dunia cepat', 'Halo Dunia cepat', 6),
+    { start: 11, end: 11 }
+  );
+  assert.deepEqual(
+    computePreservedCaretPosition('Dunia', 'Dunia baru!', 5),
+    { start: 5, end: 5 }
+  );
+
+  const localSite: SiteProject = {
+    id: 'site_collab_1',
+    name: 'Lokal Sedang Diketik',
+    service: 'builder',
+    accountMode: 'personal',
+    slug: 'lokal',
+    rootDomain: 'orgz.top',
+    hostname: 'lokal.orgz.top',
+    status: 'draft',
+    ownerEmail: 'owner@vz.gay',
+    seoTitle: 'Judul Lokal',
+    seoDescription: 'Deskripsi lokal',
+    theme: { accentHex: '#2563EB', surfaceMode: 'light', fontStyle: 'modern', borderRadius: 'medium' },
+    blocks: [
+      { id: 'b1', type: 'hero', visible: true, heading: 'Teks lokal tengah diketik', subheading: 'Sub lokal' },
+      { id: 'b2', type: 'cta', visible: true, heading: 'CTA Lama', subheading: 'Sub CTA' },
+    ],
+    posts: [],
+    products: [],
+    webhookEnabled: false,
+    webhookTokenPreview: 'vzb_***1',
+    rssEnabled: false,
+    monthlyViews: 0,
+    createdAt: '2026-11-26T00:00:00.000Z',
+    updatedAt: '2026-11-26T00:00:00.000Z',
+    publishedAt: null,
+  };
+
+  const remoteSite: SiteProject = {
+    ...localSite,
+    name: 'Remote Nama Baru',
+    blocks: [
+      { id: 'b1', type: 'hero', visible: true, heading: 'Remote Hero Stale', subheading: 'Remote Sub Baru' },
+      { id: 'b2', type: 'cta', visible: true, heading: 'CTA Diperbarui Rekan', subheading: 'Sub CTA' },
+    ],
+  };
+
+  const merged = mergeRemoteSiteSnapshot(localSite, remoteSite, {
+    focusedFieldKey: 'block:b1:heading',
+    isActivelyTyping: true,
+  });
+  assert.equal(merged.blocks[0].heading, 'Teks lokal tengah diketik');
+  assert.equal(merged.blocks[0].subheading, 'Remote Sub Baru');
+  assert.equal(merged.blocks[1].heading, 'CTA Diperbarui Rekan');
+  assert.equal(merged.name, 'Remote Nama Baru');
+});
+
+test('QA Audit Fix: Recycle Bin 14-day retention, GitHub-style confirmation, media isolation, and account storage meter', () => {
+  assert.equal(RECYCLE_BIN_RETENTION_DAYS, 14);
+  const now = Date.parse('2026-11-27T00:00:00.000Z');
+  const meta = buildSoftDeleteMetadata('owner@vz.gay', now);
+  assert.equal(meta.deletedBy, 'owner@vz.gay');
+  assert.equal(computeDaysRemainingBeforePurge(meta, now), 14);
+  assert.equal(isEligibleForAutoPurge(meta, now + 13 * 86_400_000), false);
+  assert.equal(isEligibleForAutoPurge(meta, now + 14 * 86_400_000 + 1000), true);
+
+  assert.equal(validateEmptyTrashConfirmation(EMPTY_TRASH_CONFIRMATION_PHRASE), true);
+  assert.equal(validateEmptyTrashConfirmation('salah frasa'), false);
+  assert.equal(validateEmptyTrashConfirmation(''), false);
+
+  const privateAsset: SiteMediaAsset = {
+    id: 'med_priv',
+    siteId: 's1',
+    ownerEmail: 'alice@vz.gay',
+    visibility: 'private',
+    sharedWith: [
+      {
+        email: 'bob@vz.gay',
+        role: 'use',
+        sharedAt: '2026-11-27T00:00:00.000Z',
+        sharedBy: 'alice@vz.gay',
+      },
+    ],
+    assetKind: 'image',
+    filename: 'secret.webp',
+    mimeType: 'image/webp',
+    originalMimeType: 'image/png',
+    compressedBytes: 400_000,
+    originalBytes: 1_000_000,
+    width: 1200,
+    height: 800,
+    preset: 'standard',
+    url: '/api/media/med_priv',
+    createdAt: '2026-11-27T00:00:00.000Z',
+  };
+  assert.equal(canUserAccessMediaAsset(privateAsset, 'alice@vz.gay').allowed, true);
+  assert.equal(canUserAccessMediaAsset(privateAsset, 'bob@vz.gay').allowed, true);
+  assert.equal(canUserAccessMediaAsset(privateAsset, 'bob@vz.gay').accessRole, 'shared_use');
+  assert.equal(canUserAccessMediaAsset(privateAsset, 'eve@vz.gay').allowed, false);
+  assert.equal(canUserAccessMediaAsset(privateAsset, null).allowed, false);
+
+  const publicAsset: SiteMediaAsset = {
+    ...privateAsset,
+    id: 'med_pub',
+    visibility: 'public_site',
+    assetKind: 'audio',
+    mimeType: 'audio/mpeg',
+    compressedBytes: 1_200_000,
+    originalBytes: 3_000_000,
+  };
+  assert.equal(canUserAccessMediaAsset(publicAsset, null).allowed, true);
+  assert.equal(
+    canUserAccessMediaAsset({ ...publicAsset, deletedAt: '2026-11-27T00:00:00.000Z' }, 'eve@vz.gay')
+      .allowed,
+    false
+  );
+
+  const summary = computeAccountStorageUsage([
+    privateAsset,
+    publicAsset,
+    { ...privateAsset, id: 'med_trash', deletedAt: '2026-11-27T00:00:00.000Z', compressedBytes: 300_000 },
+  ]);
+  assert.equal(summary.breakdownBytes.images, 400_000);
+  assert.equal(summary.breakdownBytes.audio, 1_200_000);
+  assert.equal(summary.trashBytes, 300_000);
+  assert.equal(summary.usedBytes, 1_900_000);
+  assert.equal(summary.counts.totalActive, 2);
+});
+
+test('QA Audit Fix: Audio upload gatekeeper, magic-byte validation, VZ Files non-embed policy, and Recycle Bin subdomain hold', async () => {
+  assert.equal(MAX_RAW_AUDIO_BYTES, 15 * 1024 * 1024);
+  assert.equal(VZ_FILES_EMBED_POLICY.allowsDirectAssetEmbed, false);
+  assert.deepEqual([...VZ_FILES_EMBED_POLICY.allowedModes], ['download_link', 'iframe_embed']);
+
+  assert.equal(classifyAllowedMediaAsset('audio/mpeg', 'podcast.mp3'), 'audio');
+  assert.equal(classifyAllowedMediaAsset('audio/wav', 'jingle.wav'), 'audio');
+
+  const okAudio = evaluateMediaUploadGate({
+    filename: 'episode1.mp3',
+    mimeType: 'audio/mpeg',
+    sizeBytes: 12 * 1024 * 1024,
+  });
+  assert.equal(okAudio.allowed, true);
+  assert.equal(okAudio.assetKind, 'audio');
+
+  const hugeAudio = evaluateMediaUploadGate({
+    filename: 'concert.wav',
+    mimeType: 'audio/wav',
+    sizeBytes: 25 * 1024 * 1024,
+  });
+  assert.equal(hugeAudio.allowed, false);
+  assert.equal(hugeAudio.requiresVzFilesHandoff, true);
+  assert.equal(hugeAudio.vzFilesUrl, VZ_FILES_TRANSFER_URL);
+
+  const mp3Id3 = new Uint8Array([0x49, 0x44, 0x33, 0x03, 0, 0, 0, 0, 0, 0, 0, 0]);
+  assert.equal(detectSafeAudioMagicMime(mp3Id3), 'audio/mpeg');
+  const wavHeader = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x41, 0x56, 0x45]);
+  assert.equal(detectSafeAudioMagicMime(wavHeader), 'audio/wav');
+  const oggHeader = new Uint8Array([0x4f, 0x67, 0x67, 0x53, 0, 0, 0, 0, 0, 0, 0, 0]);
+  assert.equal(detectSafeAudioMagicMime(oggHeader), 'audio/ogg');
+
+  const recycledHold = await checkSubdomainAvailability({
+    slug: 'catatan',
+    rootDomain: 'kaca.blog',
+    existingHostnames: [],
+    recycledHostnames: ['catatan.kaca.blog'],
+  });
+  assert.equal(recycledHold.status, 'taken');
+  assert.equal(recycledHold.reasonCode, 'HELD_IN_RECYCLE_BIN');
+  assert.equal(recycledHold.canProceed, false);
 });
 
 

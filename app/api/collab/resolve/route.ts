@@ -1,22 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
-import {
-  evaluateSharedEditorAccess,
-  getEffectiveCollabShareConfig,
-} from '@/lib/collabEngine';
+import { resolveRequestActor } from '@/lib/auth0ServerAuth';
+import { evaluateSharedEditorAccess } from '@/lib/collabEngine';
 import { listActiveRoomParticipants } from '@/lib/collabRoomHub';
-import { readWorkspaceStore, writeWorkspaceStore } from '@/lib/serverStore';
+import { canUserAccessMediaAsset } from '@/lib/recycleBin';
+import { readWorkspaceStore } from '@/lib/serverStore';
 
 export async function GET(req: NextRequest) {
   const token = req.nextUrl.searchParams.get('token')?.trim() ?? '';
-  const visitorEmail =
-    req.nextUrl.searchParams.get('email')?.trim().toLowerCase() ?? undefined;
 
   const noIndexHeaders = {
     'Cache-Control': 'no-store',
     'X-Robots-Tag': 'noindex, nofollow, noarchive',
   };
 
-  if (!token) {
+  if (!token || token.length < 12) {
     return NextResponse.json(
       { allowed: false, error: 'Token tautan berbagi tidak valid.' },
       { status: 400, headers: noIndexHeaders }
@@ -24,23 +21,9 @@ export async function GET(req: NextRequest) {
   }
 
   const store = readWorkspaceStore();
-  let matchedSite = store.sites.find((s) => s.collabShare?.shareToken === token);
-
-  // Backfill deterministic demo share token on site_blog_catatan if needed
-  if (!matchedSite && token === 'vze_catatan_sharedemo') {
-    const idx = store.sites.findIndex((s) => s.id === 'site_blog_catatan');
-    if (idx >= 0) {
-      const seededCollab = {
-        ...getEffectiveCollabShareConfig(store.sites[idx]),
-        shareToken: 'vze_catatan_sharedemo',
-        shareEnabled: true,
-        publicAccessMode: 'edit' as const,
-      };
-      store.sites[idx] = { ...store.sites[idx], collabShare: seededCollab };
-      writeWorkspaceStore(store);
-      matchedSite = store.sites[idx];
-    }
-  }
+  const matchedSite = store.sites.find(
+    (s) => !s.deletedAt && s.collabShare?.shareToken === token
+  );
 
   if (!matchedSite) {
     return NextResponse.json(
@@ -52,10 +35,14 @@ export async function GET(req: NextRequest) {
     );
   }
 
+  // Strictly verify identity via Auth0 Bearer token (never trust raw unverified ?email= query param!)
+  const actor = await resolveRequestActor(req, { allowLocalhostFallback: false });
+  const verifiedVisitorEmail = actor.verifiedByAuth0 ? actor.email ?? undefined : undefined;
+
   const access = evaluateSharedEditorAccess({
     site: matchedSite,
     providedToken: token,
-    visitorSsoEmail: visitorEmail,
+    visitorSsoEmail: verifiedVisitorEmail,
   });
 
   if (!access.allowed) {
@@ -64,21 +51,51 @@ export async function GET(req: NextRequest) {
         allowed: false,
         canEdit: false,
         roleLabel: access.roleLabel,
-        error: access.reason ?? 'Akses tautan berbagi ditolak.',
+        requiresSsoLogin: true,
+        error:
+          access.reason ??
+          'Akses tautan berbagi ditolak. Masuk dengan akun SSO vz.gay yang diundang atau minta pemilik mengaktifkan tautan publik.',
       },
       { status: 403, headers: noIndexHeaders }
     );
   }
+
+  // Strip sensitive owner-only collaborator directory before returning site snapshot to non-owners
+  const isOwner =
+    Boolean(verifiedVisitorEmail) &&
+    matchedSite.ownerEmail.trim().toLowerCase() === verifiedVisitorEmail!.trim().toLowerCase();
+
+  const sanitizedSite = isOwner
+    ? matchedSite
+    : {
+        ...matchedSite,
+        collabShare: matchedSite.collabShare
+          ? {
+              ...matchedSite.collabShare,
+              collaborators: [],
+            }
+          : undefined,
+      };
+
+  // Isolate media assets: only include assets belonging to this site that are public_site or explicitly accessible by caller
+  const accessibleMedia = (store.media ?? []).filter((asset) => {
+    if (asset.deletedAt) return false;
+    if (asset.siteId !== matchedSite.id) return false;
+    return canUserAccessMediaAsset(asset, verifiedVisitorEmail, {
+      isPublicSiteEmbed: asset.visibility === 'public_site',
+    }).allowed;
+  });
 
   return NextResponse.json(
     {
       allowed: true,
       canEdit: access.canEdit,
       roleLabel: access.roleLabel,
-      site: matchedSite,
+      verifiedEmail: verifiedVisitorEmail ?? null,
+      site: sanitizedSite,
       participants: listActiveRoomParticipants(matchedSite.id),
-      media: Array.isArray(store.media) ? store.media : [],
-      mediaFolders: Array.isArray(store.mediaFolders) ? store.mediaFolders : [],
+      media: accessibleMedia,
+      mediaFolders: [],
     },
     { headers: noIndexHeaders }
   );

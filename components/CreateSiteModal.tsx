@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Globe, Lock, PenLine, Store, X } from 'lucide-react';
 import {
   getAllowedDomainsForService,
@@ -17,6 +17,7 @@ import type {
   LegalConsentRecord,
   ServiceType,
   SiteProject,
+  SiteStatus,
   SubdomainAvailabilityResult,
   WildcardRootDomain,
 } from '@/lib/types';
@@ -31,6 +32,7 @@ interface CreateSiteModalProps {
   presetRootDomain?: WildcardRootDomain;
   existingHostnames: string[];
   ownerEmail: string;
+  getAuthHeaders?: () => Promise<Record<string, string>>;
   existingConsent?: LegalConsentRecord | null;
   onConsentSaved?: (record: LegalConsentRecord) => void;
   onCreated: (site: SiteProject, availabilityWarning?: string | null) => void;
@@ -45,6 +47,7 @@ export function CreateSiteModal({
   presetRootDomain,
   existingHostnames,
   ownerEmail,
+  getAuthHeaders,
   existingConsent,
   onConsentSaved,
   onCreated,
@@ -71,6 +74,7 @@ export function CreateSiteModal({
   const [slugTouched, setSlugTouched] = useState(Boolean(presetSlug));
   const [rootDomain, setRootDomain] = useState<WildcardRootDomain>(initialRootDomain);
   const [seoDescription, setSeoDescription] = useState('');
+  const [initialStatus, setInitialStatus] = useState<SiteStatus>('published');
   const [consentScrolledToBottom, setConsentScrolledToBottom] = useState(false);
   const [consentChecked, setConsentChecked] = useState(false);
   const [liveChecking, setLiveChecking] = useState(false);
@@ -78,6 +82,17 @@ export function CreateSiteModal({
     useState<SubdomainAvailabilityResult | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !submitting) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, submitting, onClose]);
 
   const effectiveService: ServiceType =
     service === 'builder' && accountMode === 'business' ? 'business' : service;
@@ -146,9 +161,10 @@ export function CreateSiteModal({
 
     setSubmitting(true);
     try {
+      const authHeaders = getAuthHeaders ? await getAuthHeaders() : {};
       const res = await fetch('/api/sites', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: name.trim(),
           service,
@@ -158,6 +174,7 @@ export function CreateSiteModal({
           templateId: effectiveTemplateId,
           seoDescription: seoDescription.trim(),
           ownerEmail,
+          initialStatus,
           legalConsentAccepted: consentChecked,
           legalScrolledToBottom: consentScrolledToBottom,
         }),
@@ -186,15 +203,15 @@ export function CreateSiteModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-label={t.title}
     >
-      <div className="w-full max-w-xl rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] p-6 space-y-5 my-8 max-h-[90vh] overflow-y-auto">
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
+      <div className="w-[min(576px,calc(100vw-1.5rem))] rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] p-4 sm:p-6 space-y-4 sm:space-y-5 my-4 sm:my-8 max-h-[90vh] overflow-y-auto overflow-x-hidden">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="font-display text-base sm:text-lg font-bold text-slate-900 dark:text-white">
               {t.title}
             </h2>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
@@ -205,19 +222,19 @@ export function CreateSiteModal({
             type="button"
             onClick={onClose}
             aria-label="Tutup modal buat situs"
-            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-[#1E2330] cursor-pointer"
+            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-[#1E2330] cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} className="space-y-4 min-w-0">
           {/* Step 1: Service Picker */}
           <div className="space-y-2">
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
               {t.stepService}
             </label>
-            <div className="grid grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               {(
                 [
                   { id: 'blog', label: 'Go-Blog', host: 'go-blog.vz.gay', Icon: PenLine },
@@ -232,7 +249,7 @@ export function CreateSiteModal({
                     key={id}
                     type="button"
                     onClick={() => handleSelectService(id)}
-                    className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                    className={`p-3 rounded-xl border text-left transition-colors cursor-pointer min-w-0 ${
                       active
                         ? 'border-blue-600 bg-blue-600/5 dark:bg-blue-500/10'
                         : 'border-slate-200 dark:border-[#2A303E] hover:border-slate-300 dark:hover:border-[#394154]'
@@ -264,7 +281,7 @@ export function CreateSiteModal({
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
                 {t.builderModeLabel}
               </label>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <button
                   type="button"
                   onClick={() => handleSelectBuilderMode('personal')}
@@ -445,6 +462,41 @@ export function CreateSiteModal({
             />
           </div>
 
+          {/* Initial Status: Published vs Draft */}
+          <div className="space-y-1.5">
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+              {lang === 'id' ? 'Status Awal Situs' : 'Initial Site Status'}
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setInitialStatus('published')}
+                className={`px-3 py-2 rounded-lg border text-xs font-medium text-left transition-colors cursor-pointer ${
+                  initialStatus === 'published'
+                    ? 'border-blue-600 bg-blue-600/10 text-blue-700 dark:text-blue-300'
+                    : 'border-slate-200 dark:border-[#2A303E] text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                {lang === 'id'
+                  ? 'Terbitkan Langsung (Live di Subdomain)'
+                  : 'Publish Immediately (Live Subdomain)'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setInitialStatus('draft')}
+                className={`px-3 py-2 rounded-lg border text-xs font-medium text-left transition-colors cursor-pointer ${
+                  initialStatus === 'draft'
+                    ? 'border-amber-600 bg-amber-600/10 text-amber-800 dark:text-amber-300'
+                    : 'border-slate-200 dark:border-[#2A303E] text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                {lang === 'id'
+                  ? 'Simpan sebagai Draf (Privat di Studio)'
+                  : 'Save as Draft (Private in Studio)'}
+              </button>
+            </div>
+          </div>
+
           <LegalConsentScrollBox
             lang={lang}
             ownerEmail={ownerEmail}
@@ -462,7 +514,7 @@ export function CreateSiteModal({
             </div>
           )}
 
-          <div className="pt-2 flex items-center justify-end gap-2">
+          <div className="pt-2 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2">
             <button
               type="button"
               onClick={onClose}
@@ -481,7 +533,13 @@ export function CreateSiteModal({
               }
               className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold cursor-pointer"
             >
-              {submitting ? t.submitting : t.submit}
+              {submitting
+                ? t.submitting
+                : initialStatus === 'draft'
+                  ? lang === 'id'
+                    ? 'Simpan Situs sebagai Draf'
+                    : 'Create Site as Draft'
+                  : t.submit}
             </button>
           </div>
         </form>

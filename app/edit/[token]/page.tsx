@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { resolveAuth0Config } from '@/lib/auth0Helpers';
 import { SharedEditorView } from '@/components/SharedEditorView';
 
 export const metadata: Metadata = {
@@ -22,5 +23,9 @@ export default async function SharedEditorPage({
   params: Promise<{ token: string }>;
 }) {
   const { token } = await params;
-  return <SharedEditorView shareToken={token} />;
+  const auth0Config = resolveAuth0Config({
+    domain: process.env.NEXT_PUBLIC_AUTH0_DOMAIN,
+    clientId: process.env.NEXT_PUBLIC_AUTH0_CLIENT_ID,
+  });
+  return <SharedEditorView shareToken={token} auth0Config={auth0Config} />;
 }

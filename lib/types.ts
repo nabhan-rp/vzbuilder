@@ -29,7 +29,15 @@ export type BlockType =
   | 'richtext';
 
 export type MediaQualityPreset = 'high' | 'standard' | 'saver' | 'jxl';
-export type MediaAssetKind = 'image' | 'pdf' | 'svg';
+export type MediaAssetKind = 'image' | 'audio' | 'pdf' | 'svg';
+export type MediaAssetVisibility = 'private' | 'shared' | 'public_site';
+
+export interface MediaAssetShareEntry {
+  email: string;
+  role: 'view' | 'use';
+  sharedAt: string;
+  sharedBy: string;
+}
 
 export interface MediaFolder {
   id: string;
@@ -50,6 +58,8 @@ export interface SiteMediaAsset {
   compressedBytes: number;
   width: number;
   height: number;
+  durationSeconds?: number;
+  bitrateKbps?: number;
   preset: MediaQualityPreset;
   assetKind?: MediaAssetKind;
   codecLabel?: string;
@@ -59,7 +69,37 @@ export interface SiteMediaAsset {
   originalSha256?: string;
   compressedSha256?: string;
   ownerEmail?: string;
+  visibility?: MediaAssetVisibility;
+  sharedWith?: MediaAssetShareEntry[];
+  deletedAt?: string | null;
+  purgeAt?: string | null;
+  deletedBy?: string | null;
   createdAt: string;
+}
+
+export interface StorageUsageSummary {
+  ownerEmail: string;
+  quotaBytes: number;
+  usedBytes: number;
+  activeBytes: number;
+  trashBytes: number;
+  savedByCompressionBytes: number;
+  usagePercent: number;
+  counts: {
+    totalActive: number;
+    images: number;
+    audio: number;
+    documents: number;
+    trashed: number;
+    sharedByMe: number;
+    sharedWithMe: number;
+  };
+  breakdownBytes: {
+    images: number;
+    audio: number;
+    documents: number;
+    trash: number;
+  };
 }
 
 export interface ShortlinkEntry {
@@ -367,6 +407,9 @@ export interface SiteProject {
   createdAt: string;
   updatedAt: string;
   publishedAt: string | null;
+  deletedAt?: string | null;
+  purgeAt?: string | null;
+  deletedBy?: string | null;
 }
 
 export type AutoPostPayloadType = 'blog_article' | 'site_announcement' | 'product_launch';
@@ -496,6 +539,7 @@ export interface SubdomainAvailabilityResult {
     | 'DOMAIN_NOT_ALLOWED'
     | 'RESERVED_SYSTEM'
     | 'TAKEN_INTERNAL_STORE'
+    | 'HELD_IN_RECYCLE_BIN'
     | 'TAKEN_LIVE_HTTP'
     | 'TAKEN_LIVE_REDIRECT'
     | 'TAKEN_LIVE_DNS'
@@ -543,9 +587,10 @@ export interface ServiceHealthSnapshot {
 export type ActiveWorkspaceView =
   | 'hub'
   | 'assets'
-  | 'editor'
   | 'autopost'
+  | 'trash'
   | 'health'
+  | 'editor'
   | 'legal'
   | 'changelog'
   | 'moderation'

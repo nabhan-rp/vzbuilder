@@ -5,6 +5,7 @@ import {
   DEFAULT_BLOG_FIXED_CAP_FALLBACK,
   LEGACY_BLOG_DAILY_FAIR_USE_LIMIT,
 } from './domainRules';
+import { isEligibleForAutoPurge } from './recycleBin';
 import { createInitialWorkspaceStore } from './seedData';
 import type { SiteMediaAsset, SiteProject, WorkspaceStoreData } from './types';
 
@@ -289,7 +290,7 @@ export function detectSafeImageMagicMime(bytes: Uint8Array): string | null {
 }
 
 /**
- * Inspects binary magic header for PDF (%PDF-) or raster images.
+ * Inspects binary magic header for PDF (%PDF-).
  */
 export function detectSafePdfMagicMime(bytes: Uint8Array): string | null {
   if (
@@ -302,6 +303,79 @@ export function detectSafePdfMagicMime(bytes: Uint8Array): string | null {
   ) {
     return 'application/pdf';
   }
+  return null;
+}
+
+/**
+ * Inspects leading magic bytes of an uploaded audio binary buffer to verify
+ * it is a real audio format (MP3, WAV, OGG, WebM/Opus, M4A/MP4, or AAC/ADTS).
+ */
+export function detectSafeAudioMagicMime(bytes: Uint8Array): string | null {
+  if (bytes.length < 4) return null;
+
+  // MP3 with ID3 tag: "ID3"
+  if (bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) {
+    return 'audio/mpeg';
+  }
+
+  // MP3 / AAC ADTS raw frame sync: 0xFF 0xE0..0xFF
+  if (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0) {
+    // ADTS AAC has layer bits == 00 (bytes[1] & 0x06 === 0)
+    if ((bytes[1] & 0x06) === 0x00) {
+      return 'audio/aac';
+    }
+    return 'audio/mpeg';
+  }
+
+  // OGG / Opus: "OggS"
+  if (
+    bytes[0] === 0x4f &&
+    bytes[1] === 0x67 &&
+    bytes[2] === 0x67 &&
+    bytes[3] === 0x53
+  ) {
+    return 'audio/ogg';
+  }
+
+  // WebM / EBML: 1A 45 DF A3
+  if (
+    bytes[0] === 0x1a &&
+    bytes[1] === 0x45 &&
+    bytes[2] === 0xdf &&
+    bytes[3] === 0xa3
+  ) {
+    return 'audio/webm';
+  }
+
+  if (bytes.length < 12) return null;
+
+  // WAV: "RIFF" .... "WAVE"
+  if (
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x41 &&
+    bytes[10] === 0x56 &&
+    bytes[11] === 0x45
+  ) {
+    return 'audio/wav';
+  }
+
+  // M4A / MP4 audio: .... "ftyp" ("M4A " | "M4B " | "isom" | "mp42" | "mp41")
+  if (
+    bytes[4] === 0x66 &&
+    bytes[5] === 0x74 &&
+    bytes[6] === 0x79 &&
+    bytes[7] === 0x70
+  ) {
+    const brand = String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11]);
+    if (['M4A ', 'M4B ', 'isom', 'mp42', 'mp41'].includes(brand)) {
+      return 'audio/mp4';
+    }
+  }
+
   return null;
 }
 
@@ -321,21 +395,54 @@ interface CloudflareR2BucketLike {
   delete(key: string): Promise<void>;
 }
 
-async function getOptionalR2Bucket(): Promise<CloudflareR2BucketLike | null> {
+interface CloudflareKVLike {
+  get(key: string, type?: 'text' | 'json'): Promise<unknown>;
+  put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
+  delete(key: string): Promise<void>;
+  list(options?: { prefix?: string; limit?: number }): Promise<{ keys: Array<{ name: string }> }>;
+}
+
+interface CloudflareD1StatementLike {
+  bind(...values: unknown[]): CloudflareD1StatementLike;
+  all<T = Record<string, unknown>>(): Promise<{ results: T[] }>;
+  first<T = Record<string, unknown>>(): Promise<T | null>;
+  run(): Promise<{ success: boolean }>;
+}
+
+interface CloudflareD1Like {
+  prepare(query: string): CloudflareD1StatementLike;
+}
+
+interface CloudflareBindings {
+  r2: CloudflareR2BucketLike | null;
+  kv: CloudflareKVLike | null;
+  db: CloudflareD1Like | null;
+}
+
+async function getCloudflareBindings(): Promise<CloudflareBindings> {
   try {
     const cf = await import('@opennextjs/cloudflare');
     if (typeof cf.getCloudflareContext === 'function') {
       const ctx = await cf.getCloudflareContext({ async: true });
       const env = ctx?.env as Record<string, unknown> | undefined;
-      const bucket = env?.BUILDER_MEDIA_R2 as CloudflareR2BucketLike | undefined;
-      if (bucket && typeof bucket.put === 'function' && typeof bucket.get === 'function') {
-        return bucket;
-      }
+      const r2 = env?.BUILDER_MEDIA_R2 as CloudflareR2BucketLike | undefined;
+      const kv = env?.TENANT_ROUTING_KV as CloudflareKVLike | undefined;
+      const db = env?.BUILDER_DB as CloudflareD1Like | undefined;
+      return {
+        r2: r2 && typeof r2.put === 'function' && typeof r2.get === 'function' ? r2 : null,
+        kv: kv && typeof kv.get === 'function' && typeof kv.put === 'function' ? kv : null,
+        db: db && typeof db.prepare === 'function' ? db : null,
+      };
     }
   } catch {
-    // Not running inside Cloudflare Workers or R2 not bound yet
+    // Not running inside Cloudflare Workers
   }
-  return null;
+  return { r2: null, kv: null, db: null };
+}
+
+async function getOptionalR2Bucket(): Promise<CloudflareR2BucketLike | null> {
+  const { r2 } = await getCloudflareBindings();
+  return r2;
 }
 
 function sanitizeMediaId(id: string): string {
@@ -460,4 +567,411 @@ export async function deleteMediaBinary(rawId: string): Promise<void> {
   } catch {
     // ignore
   }
+}
+
+/**
+ * Persists site state to Cloudflare TENANT_ROUTING_KV and BUILDER_DB (D1) so all
+ * wildcard subdomains (*.kaca.blog, *.jajanan.online, *.orgz.top, *.kopi.pw)
+ * resolve reliably across every edge isolate without 522 or missing-tenant errors.
+ */
+export async function syncSiteToCloudflareEdge(
+  site: SiteProject,
+  previousHostname?: string | null
+): Promise<{ kvSynced: boolean; d1Synced: boolean }> {
+  const { kv, db } = await getCloudflareBindings();
+  let kvSynced = false;
+  let d1Synced = false;
+  const host = site.hostname.trim().toLowerCase();
+  const prevHost = previousHostname?.trim().toLowerCase();
+
+  if (kv) {
+    try {
+      if (prevHost && prevHost !== host) {
+        await kv.delete(`site:${prevHost}`);
+        await kv.delete(`site_claimed:${prevHost}`);
+      }
+
+      if (site.status === 'published' && !site.deletedAt) {
+        await kv.put(`site:${host}`, JSON.stringify(site));
+        await kv.put(
+          `site_claimed:${host}`,
+          JSON.stringify({
+            siteId: site.id,
+            hostname: host,
+            status: 'published',
+            ownerEmail: site.ownerEmail,
+            updatedAt: site.updatedAt,
+          })
+        );
+      } else {
+        // Draft or soft-deleted (Recycle Bin): unpublish live KV route, but keep claim lock
+        await kv.delete(`site:${host}`);
+        await kv.put(
+          `site_claimed:${host}`,
+          JSON.stringify({
+            siteId: site.id,
+            hostname: host,
+            status: site.deletedAt ? 'recycled' : 'draft',
+            ownerEmail: site.ownerEmail,
+            purgeAt: site.purgeAt ?? null,
+            updatedAt: site.updatedAt,
+          })
+        );
+      }
+
+      // Sync verified custom domain routes
+      for (const cd of site.customDomains ?? []) {
+        if (cd.status === 'verified' && site.status === 'published' && !site.deletedAt) {
+          await kv.put(`custom_domain:${cd.hostname.toLowerCase()}`, host);
+        } else {
+          await kv.delete(`custom_domain:${cd.hostname.toLowerCase()}`);
+        }
+      }
+      kvSynced = true;
+    } catch {
+      // Non-fatal in preview environments without KV credentials
+    }
+  }
+
+  if (db) {
+    try {
+      await db
+        .prepare(
+          `INSERT INTO sites (
+            id, name, service, account_mode, slug, root_domain, hostname, status,
+            owner_sub, owner_email, seo_title, seo_description, theme_json, blocks_json,
+            webhook_enabled, rss_enabled, monthly_views, created_at, updated_at, published_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET
+            name = excluded.name,
+            service = excluded.service,
+            account_mode = excluded.account_mode,
+            slug = excluded.slug,
+            root_domain = excluded.root_domain,
+            hostname = excluded.hostname,
+            status = excluded.status,
+            owner_email = excluded.owner_email,
+            seo_title = excluded.seo_title,
+            seo_description = excluded.seo_description,
+            theme_json = excluded.theme_json,
+            blocks_json = excluded.blocks_json,
+            webhook_enabled = excluded.webhook_enabled,
+            rss_enabled = excluded.rss_enabled,
+            monthly_views = excluded.monthly_views,
+            updated_at = excluded.updated_at,
+            published_at = excluded.published_at`
+        )
+        .bind(
+          site.id,
+          site.name,
+          site.service,
+          site.accountMode,
+          site.slug,
+          site.rootDomain,
+          host,
+          site.deletedAt ? 'draft' : site.status,
+          site.ownerEmail,
+          site.ownerEmail,
+          site.seoTitle,
+          site.seoDescription,
+          JSON.stringify(site.theme),
+          JSON.stringify(site.blocks),
+          site.webhookEnabled ? 1 : 0,
+          site.rssEnabled ? 1 : 0,
+          site.monthlyViews,
+          site.createdAt,
+          site.updatedAt,
+          site.publishedAt
+        )
+        .run();
+
+      // Update optional soft-delete columns if schema migration has been applied
+      try {
+        await db
+          .prepare('UPDATE sites SET payload_json = ?, deleted_at = ?, purge_at = ?, deleted_by = ? WHERE id = ?')
+          .bind(
+            JSON.stringify(site),
+            site.deletedAt ?? null,
+            site.purgeAt ?? null,
+            site.deletedBy ?? null,
+            site.id
+          )
+          .run();
+      } catch {
+        // Older D1 tables without deleted_at columns still work via KV + base columns
+      }
+
+      // Keep blog_posts and marketplace_products in sync in D1
+      await db.prepare('DELETE FROM blog_posts WHERE site_id = ?').bind(site.id).run();
+      for (const post of site.posts.slice(0, 100)) {
+        await db
+          .prepare(
+            `INSERT OR REPLACE INTO blog_posts
+              (id, site_id, slug, title, excerpt, content, author_name, tags_json, status, source, published_at, scheduled_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .bind(
+            post.id,
+            site.id,
+            post.slug,
+            post.title,
+            post.excerpt,
+            post.content,
+            post.authorName,
+            JSON.stringify(post.tags ?? []),
+            post.status,
+            post.source,
+            post.publishedAt,
+            post.scheduledAt,
+            post.updatedAt
+          )
+          .run();
+      }
+
+      await db.prepare('DELETE FROM marketplace_products WHERE site_id = ?').bind(site.id).run();
+      for (const product of site.products.slice(0, 100)) {
+        await db
+          .prepare(
+            `INSERT OR REPLACE INTO marketplace_products
+              (id, site_id, sku, name, category, price_idr, stock, summary, checkout_url, qris_note, status, featured, published_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .bind(
+            product.id,
+            site.id,
+            product.sku,
+            product.name,
+            product.category,
+            product.priceIdr,
+            product.stock,
+            product.summary,
+            product.checkoutUrl,
+            product.qrisNote,
+            product.status,
+            product.featured ? 1 : 0,
+            product.publishedAt
+          )
+          .run();
+      }
+
+      d1Synced = true;
+    } catch {
+      // Ignore if D1 table isn't initialized yet
+    }
+  }
+
+  return { kvSynced, d1Synced };
+}
+
+/**
+ * Permanently deletes a site from Cloudflare KV and D1 (called when emptying Recycle Bin
+ * or permanently purging a site).
+ */
+export async function removeSiteFromCloudflareEdge(
+  site: SiteProject
+): Promise<{ kvDeleted: boolean; d1Deleted: boolean }> {
+  const { kv, db } = await getCloudflareBindings();
+  let kvDeleted = false;
+  let d1Deleted = false;
+  const host = site.hostname.trim().toLowerCase();
+
+  if (kv) {
+    try {
+      await kv.delete(`site:${host}`);
+      await kv.delete(`site_claimed:${host}`);
+      for (const cd of site.customDomains ?? []) {
+        await kv.delete(`custom_domain:${cd.hostname.toLowerCase()}`);
+      }
+      kvDeleted = true;
+    } catch {
+      // ignore
+    }
+  }
+
+  if (db) {
+    try {
+      await db.prepare('DELETE FROM blog_posts WHERE site_id = ?').bind(site.id).run();
+      await db.prepare('DELETE FROM marketplace_products WHERE site_id = ?').bind(site.id).run();
+      await db.prepare('DELETE FROM autopost_jobs WHERE site_id = ?').bind(site.id).run();
+      await db.prepare('DELETE FROM sites WHERE id = ?').bind(site.id).run();
+      d1Deleted = true;
+    } catch {
+      // ignore
+    }
+  }
+
+  return { kvDeleted, d1Deleted };
+}
+
+export async function syncMediaToCloudflareD1(asset: SiteMediaAsset): Promise<boolean> {
+  const { db } = await getCloudflareBindings();
+  if (!db) return false;
+  try {
+    await db
+      .prepare(
+        `INSERT INTO media_assets (
+          id, site_id, owner_email, filename, url, mime_type, original_mime_type,
+          original_bytes, compressed_bytes, asset_kind, visibility, shared_with_json,
+          metadata_json, created_at, deleted_at, purge_at, deleted_by
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          filename = excluded.filename,
+          visibility = excluded.visibility,
+          shared_with_json = excluded.shared_with_json,
+          metadata_json = excluded.metadata_json,
+          deleted_at = excluded.deleted_at,
+          purge_at = excluded.purge_at,
+          deleted_by = excluded.deleted_by`
+      )
+      .bind(
+        asset.id,
+        asset.siteId,
+        (asset.ownerEmail || 'owner@vz.gay').toLowerCase(),
+        asset.filename,
+        asset.url,
+        asset.mimeType,
+        asset.originalMimeType,
+        asset.originalBytes,
+        asset.compressedBytes,
+        asset.assetKind || 'image',
+        asset.visibility || 'private',
+        JSON.stringify(asset.sharedWith ?? []),
+        JSON.stringify({
+          width: asset.width,
+          height: asset.height,
+          durationSeconds: asset.durationSeconds,
+          bitrateKbps: asset.bitrateKbps,
+          codecLabel: asset.codecLabel,
+          folderPath: asset.folderPath,
+        }),
+        asset.createdAt,
+        asset.deletedAt ?? null,
+        asset.purgeAt ?? null,
+        asset.deletedBy ?? null
+      )
+      .run();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function deleteMediaFromCloudflareD1AndR2(assetId: string): Promise<void> {
+  await deleteMediaBinary(assetId);
+  const { db } = await getCloudflareBindings();
+  if (db) {
+    try {
+      await db.prepare('DELETE FROM media_assets WHERE id = ?').bind(assetId).run();
+    } catch {
+      // ignore
+    }
+  }
+}
+
+/**
+ * Lists ALL hostnames currently active OR held in the 14-day Recycle Bin across
+ * local store, Cloudflare KV (`site:` & `site_claimed:`), and D1 (`sites`),
+ * preventing duplicate creation or subdomain takeover.
+ */
+export async function listAllClaimedHostnames(
+  excludeSiteId?: string
+): Promise<{ activeHostnames: string[]; recycledHostnames: string[] }> {
+  const store = readWorkspaceStore();
+  const activeSet = new Set<string>();
+  const recycledSet = new Set<string>();
+
+  for (const s of store.sites) {
+    if (excludeSiteId && s.id === excludeSiteId) continue;
+    const h = s.hostname.trim().toLowerCase();
+    if (s.deletedAt) {
+      recycledSet.add(h);
+    } else {
+      activeSet.add(h);
+    }
+  }
+
+  const { kv, db } = await getCloudflareBindings();
+
+  if (kv) {
+    try {
+      const [liveList, claimedList] = await Promise.all([
+        kv.list({ prefix: 'site:', limit: 500 }),
+        kv.list({ prefix: 'site_claimed:', limit: 500 }),
+      ]);
+      for (const k of liveList.keys) {
+        const h = k.name.slice('site:'.length).trim().toLowerCase();
+        if (h) activeSet.add(h);
+      }
+      for (const k of claimedList.keys) {
+        const h = k.name.slice('site_claimed:'.length).trim().toLowerCase();
+        if (h && !activeSet.has(h)) {
+          const meta = (await kv.get(k.name, 'json')) as { siteId?: string; status?: string } | null;
+          if (excludeSiteId && meta?.siteId === excludeSiteId) continue;
+          if (meta?.status === 'recycled') {
+            recycledSet.add(h);
+          } else {
+            activeSet.add(h);
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  if (db) {
+    try {
+      const rows = await db
+        .prepare('SELECT id, hostname FROM sites')
+        .all<{ id: string; hostname: string }>();
+      for (const row of rows.results) {
+        if (excludeSiteId && row.id === excludeSiteId) continue;
+        const h = String(row.hostname || '').trim().toLowerCase();
+        if (h && !recycledSet.has(h)) activeSet.add(h);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return {
+    activeHostnames: Array.from(activeSet),
+    recycledHostnames: Array.from(recycledSet),
+  };
+}
+
+/**
+ * Permanently purges any soft-deleted sites or media assets whose 14-day Recycle Bin
+ * retention window has elapsed (wiping local store + Cloudflare D1 + KV + R2).
+ */
+export async function purgeExpiredRecycleBinOnServer(
+  nowMs: number = Date.now()
+): Promise<{ purgedSiteIds: string[]; purgedMediaIds: string[] }> {
+  const store = readWorkspaceStore();
+  const expiredSites = store.sites.filter((s) => isEligibleForAutoPurge(s, nowMs));
+  const expiredMedia = (store.media ?? []).filter((m) => isEligibleForAutoPurge(m, nowMs));
+
+  if (expiredSites.length === 0 && expiredMedia.length === 0) {
+    return { purgedSiteIds: [], purgedMediaIds: [] };
+  }
+
+  const expiredSiteIds = new Set(expiredSites.map((s) => s.id));
+  const expiredMediaIds = new Set(expiredMedia.map((m) => m.id));
+
+  for (const site of expiredSites) {
+    await removeSiteFromCloudflareEdge(site);
+  }
+  for (const media of expiredMedia) {
+    await deleteMediaFromCloudflareD1AndR2(media.id);
+  }
+
+  store.sites = store.sites.filter((s) => !expiredSiteIds.has(s.id));
+  store.jobs = store.jobs.filter((j) => !expiredSiteIds.has(j.siteId));
+  store.media = (store.media ?? []).filter((m) => !expiredMediaIds.has(m.id));
+  writeWorkspaceStore(store);
+
+  return {
+    purgedSiteIds: Array.from(expiredSiteIds),
+    purgedMediaIds: Array.from(expiredMediaIds),
+  };
 }

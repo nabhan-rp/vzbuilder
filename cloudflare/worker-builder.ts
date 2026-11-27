@@ -37,6 +37,7 @@ interface KVNamespace {
 
 interface R2Bucket {
   get(key: string): Promise<{ body: ReadableStream; writeHttpMetadata(headers: Headers): void } | null>;
+  delete(key: string): Promise<void>;
 }
 
 interface FetcherLike {
@@ -222,19 +223,57 @@ async function resolveTenantFromEdge(
 ): Promise<SiteProject | null> {
   if (env.TENANT_ROUTING_KV) {
     const cached = (await env.TENANT_ROUTING_KV.get(`site:${hostname}`, 'json')) as SiteProject | null;
-    if (cached && cached.hostname) return cached;
+    if (cached && cached.hostname && cached.status === 'published' && !cached.deletedAt) {
+      return cached;
+    }
   }
 
   if (env.BUILDER_DB) {
-    const row = await env.BUILDER_DB.prepare(
-      'SELECT id, name, service, account_mode, slug, root_domain, hostname, status, owner_email, seo_title, seo_description, theme_json, blocks_json, webhook_enabled, rss_enabled, monthly_views, created_at, updated_at, published_at FROM sites WHERE hostname = ? AND status = ?'
-    )
-      .bind(hostname, 'published')
-      .first<Record<string, unknown>>();
+    let row: Record<string, unknown> | null = null;
+    try {
+      row = await env.BUILDER_DB.prepare(
+        'SELECT id, name, service, account_mode, slug, root_domain, hostname, status, owner_email, seo_title, seo_description, theme_json, blocks_json, payload_json, webhook_enabled, rss_enabled, monthly_views, created_at, updated_at, published_at, deleted_at FROM sites WHERE hostname = ? AND status = ? AND (deleted_at IS NULL OR deleted_at = \'\')'
+      )
+        .bind(hostname, 'published')
+        .first<Record<string, unknown>>();
+    } catch {
+      row = await env.BUILDER_DB.prepare(
+        'SELECT id, name, service, account_mode, slug, root_domain, hostname, status, owner_email, seo_title, seo_description, theme_json, blocks_json, webhook_enabled, rss_enabled, monthly_views, created_at, updated_at, published_at FROM sites WHERE hostname = ? AND status = ?'
+      )
+        .bind(hostname, 'published')
+        .first<Record<string, unknown>>();
+    }
 
     if (row) {
+      if (row.payload_json && typeof row.payload_json === 'string' && row.payload_json.length > 20) {
+        try {
+          const fullSite = JSON.parse(row.payload_json) as SiteProject;
+          if (fullSite && fullSite.hostname && fullSite.status === 'published' && !fullSite.deletedAt) {
+            return fullSite;
+          }
+        } catch {
+          // Fall through to structured column assembly
+        }
+      }
+
+      const siteId = String(row.id);
+      const [postsRes, productsRes] = await Promise.all([
+        env.BUILDER_DB.prepare(
+          'SELECT id, slug, title, excerpt, content, author_name, tags_json, status, source, published_at, scheduled_at, updated_at FROM blog_posts WHERE site_id = ? AND status = ? ORDER BY published_at DESC LIMIT 30'
+        )
+          .bind(siteId, 'published')
+          .all<Record<string, unknown>>()
+          .catch(() => ({ results: [] })),
+        env.BUILDER_DB.prepare(
+          'SELECT id, sku, name, category, price_idr, stock, summary, checkout_url, qris_note, status, featured, published_at FROM marketplace_products WHERE site_id = ? AND status = ? ORDER BY published_at DESC LIMIT 30'
+        )
+          .bind(siteId, 'active')
+          .all<Record<string, unknown>>()
+          .catch(() => ({ results: [] })),
+      ]);
+
       const site: SiteProject = {
-        id: String(row.id),
+        id: siteId,
         name: String(row.name),
         service: row.service as SiteProject['service'],
         accountMode: row.account_mode as SiteProject['accountMode'],
@@ -247,8 +286,34 @@ async function resolveTenantFromEdge(
         seoDescription: String(row.seo_description),
         theme: JSON.parse(String(row.theme_json || '{}')),
         blocks: JSON.parse(String(row.blocks_json || '[]')),
-        posts: [],
-        products: [],
+        posts: postsRes.results.map((p) => ({
+          id: String(p.id),
+          slug: String(p.slug),
+          title: String(p.title),
+          excerpt: String(p.excerpt || ''),
+          content: String(p.content || ''),
+          authorName: String(p.author_name || 'Redaksi'),
+          tags: JSON.parse(String(p.tags_json || '[]')),
+          status: 'published',
+          publishedAt: p.published_at ? String(p.published_at) : null,
+          scheduledAt: p.scheduled_at ? String(p.scheduled_at) : null,
+          source: (p.source as SiteProject['posts'][number]['source']) || 'manual',
+          updatedAt: String(p.updated_at || new Date().toISOString()),
+        })),
+        products: productsRes.results.map((p) => ({
+          id: String(p.id),
+          sku: String(p.sku || ''),
+          name: String(p.name),
+          category: String(p.category || 'General'),
+          priceIdr: Number(p.price_idr || 0),
+          stock: Number(p.stock || 0),
+          summary: String(p.summary || ''),
+          checkoutUrl: String(p.checkout_url || ''),
+          qrisNote: String(p.qris_note || ''),
+          status: 'active',
+          featured: Boolean(p.featured),
+          publishedAt: String(p.published_at || new Date().toISOString()),
+        })),
         webhookEnabled: Boolean(row.webhook_enabled),
         webhookTokenPreview: 'vzb_***edge',
         rssEnabled: Boolean(row.rss_enabled),
@@ -344,8 +409,10 @@ const worker = {
         });
       }
 
-      // OpenNext Next.js fallback for seeded/in-memory tenant sites (full styled storefront/blog/site)
+      // OpenNext Next.js fallback for seeded/in-memory tenant sites (full styled storefront/blog/site).
+      // Normalize Host header to canonical builder.vz.gay so OpenNext never loops or triggers 522.
       const rewrittenUrl = new URL(request.url);
+      rewrittenUrl.hostname = 'builder.vz.gay';
       if (url.pathname === '/rss.xml') {
         rewrittenUrl.pathname = `/api/tenant/${encodeURIComponent(tenantHostname)}`;
         rewrittenUrl.search = '?format=rss';
@@ -356,13 +423,35 @@ const worker = {
         rewrittenUrl.pathname = `/preview/${encodeURIComponent(tenantHostname)}`;
       }
 
-      const rewrittenReq = new Request(rewrittenUrl.toString(), request);
+      const safeHeaders = new Headers(request.headers);
+      safeHeaders.set('Host', 'builder.vz.gay');
+      safeHeaders.set('X-VZ-Tenant-Host', tenantHostname);
+      const rewrittenReq = new Request(rewrittenUrl.toString(), {
+        method: request.method,
+        headers: safeHeaders,
+        body: request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body,
+      });
       return openNextWorker.fetch(rewrittenReq, env, ctx);
     }
 
-    // 3. Real-Time Collaborative WebSocket Room via Durable Objects (`/api/collab/ws?siteId=...`)
+    // 3. Real-Time Collaborative WebSocket Room via Durable Objects (`/api/collab/ws?siteId=...&shareToken=...`)
+    //    Enforce presence of shareToken or Authorization header so anonymous strangers cannot join rooms blindly.
     if (url.pathname === '/api/collab/ws' && env.COLLAB_ROOM_DO) {
-      const siteId = url.searchParams.get('siteId')?.trim() || 'default';
+      const siteId = url.searchParams.get('siteId')?.trim() || '';
+      const shareToken = url.searchParams.get('shareToken')?.trim() || '';
+      const hasAuth = Boolean(request.headers.get('authorization'));
+      if (!siteId || (!shareToken && !hasAuth)) {
+        return new Response(
+          JSON.stringify({ error: 'Token kolaborasi atau autentikasi diperlukan untuk koneksi WebSocket.' }),
+          {
+            status: 401,
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Robots-Tag': 'noindex, nofollow, noarchive',
+            },
+          }
+        );
+      }
       const roomId = env.COLLAB_ROOM_DO.idFromName(`site:${siteId}`);
       const roomStub = env.COLLAB_ROOM_DO.get(roomId);
       return roomStub.fetch(request);
@@ -455,6 +544,43 @@ const worker = {
                 nowIso
               )
               .run();
+          }
+
+          // 14-Day Recycle Bin Automatic Purge (D1 + KV + R2 real deletion)
+          try {
+            const expiredSites = await env.BUILDER_DB!.prepare(
+              'SELECT id, hostname FROM sites WHERE deleted_at IS NOT NULL AND purge_at IS NOT NULL AND purge_at <= ? LIMIT 50'
+            )
+              .bind(nowIso)
+              .all<{ id: string; hostname: string }>();
+            for (const s of expiredSites.results) {
+              await env.BUILDER_DB!.prepare('DELETE FROM blog_posts WHERE site_id = ?').bind(s.id).run();
+              await env.BUILDER_DB!.prepare('DELETE FROM marketplace_products WHERE site_id = ?').bind(s.id).run();
+              await env.BUILDER_DB!.prepare('DELETE FROM autopost_jobs WHERE site_id = ?').bind(s.id).run();
+              await env.BUILDER_DB!.prepare('DELETE FROM sites WHERE id = ?').bind(s.id).run();
+              if (env.TENANT_ROUTING_KV) {
+                await env.TENANT_ROUTING_KV.delete(`site:${s.hostname}`);
+                await env.TENANT_ROUTING_KV.delete(`site_claimed:${s.hostname}`);
+              }
+            }
+          } catch {
+            // Optional if schema migration not yet applied
+          }
+
+          try {
+            const expiredMedia = await env.BUILDER_DB!.prepare(
+              'SELECT id FROM media_assets WHERE deleted_at IS NOT NULL AND purge_at IS NOT NULL AND purge_at <= ? LIMIT 100'
+            )
+              .bind(nowIso)
+              .all<{ id: string }>();
+            for (const m of expiredMedia.results) {
+              if (env.BUILDER_MEDIA_R2) {
+                await env.BUILDER_MEDIA_R2.delete(`media/${m.id}`).catch(() => {});
+              }
+              await env.BUILDER_DB!.prepare('DELETE FROM media_assets WHERE id = ?').bind(m.id).run();
+            }
+          } catch {
+            // Optional if media_assets table not yet created
           }
         })()
       );

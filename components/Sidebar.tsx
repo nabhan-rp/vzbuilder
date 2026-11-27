@@ -14,6 +14,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Store,
+  Trash2,
 } from 'lucide-react';
 import { UI_COPY } from '@/lib/i18n';
 import type {
@@ -35,6 +36,7 @@ interface SidebarProps {
     blog: number;
     scheduledJobs: number;
     mediaAssets: number;
+    trashedItems: number;
     abuseReports: number;
   };
   isOwner: boolean;
@@ -233,6 +235,25 @@ export function Sidebar({
               <span className="font-mono text-[11px] tabular-nums opacity-75">
                 {counts.scheduledJobs}
               </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                onSelectView('trash');
+                onCloseMobile();
+              }}
+              className={navItemClass(activeView === 'trash')}
+            >
+              <span className="inline-flex items-center gap-2 truncate">
+                <Trash2 className="w-4 h-4 shrink-0" />
+                <span className="truncate">{t.trash}</span>
+              </span>
+              {counts.trashedItems > 0 && (
+                <span className="font-mono text-[11px] tabular-nums px-1.5 py-0.5 rounded bg-red-100 dark:bg-red-950/50 text-red-700 dark:text-red-300">
+                  {counts.trashedItems}
+                </span>
+              )}
             </button>
 
             <button

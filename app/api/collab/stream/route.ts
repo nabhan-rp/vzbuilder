@@ -1,5 +1,9 @@
 import { NextRequest } from 'next/server';
-import { getEffectiveCollabShareConfig } from '@/lib/collabEngine';
+import { resolveRequestActor } from '@/lib/auth0ServerAuth';
+import {
+  evaluateSharedEditorAccess,
+  getEffectiveCollabShareConfig,
+} from '@/lib/collabEngine';
 import {
   listActiveRoomParticipants,
   subscribeToCollabRoom,
@@ -10,6 +14,7 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
   const siteId = req.nextUrl.searchParams.get('siteId')?.trim() ?? '';
+  const shareToken = req.nextUrl.searchParams.get('shareToken')?.trim() ?? '';
   const clientId =
     req.nextUrl.searchParams.get('clientId')?.trim() ||
     `sse_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -22,12 +27,45 @@ export async function GET(req: NextRequest) {
   }
 
   const store = readWorkspaceStore();
-  const site = store.sites.find((s) => s.id === siteId);
+  const site = store.sites.find((s) => s.id === siteId && !s.deletedAt);
   if (!site) {
     return new Response(JSON.stringify({ error: 'Situs tidak ditemukan.' }), {
       status: 404,
       headers: { 'Content-Type': 'application/json' },
     });
+  }
+
+  const actor = await resolveRequestActor(req);
+  const isOwner =
+    actor.authenticated &&
+    actor.email !== null &&
+    site.ownerEmail.trim().toLowerCase() === actor.email.trim().toLowerCase();
+
+  if (!isOwner) {
+    const access = shareToken
+      ? evaluateSharedEditorAccess({
+          site,
+          providedToken: shareToken,
+          visitorSsoEmail: actor.verifiedByAuth0 ? actor.email ?? undefined : undefined,
+        })
+      : { allowed: false, reason: 'Token kolaborasi atau autentikasi pemilik diperlukan.' };
+
+    if (!access.allowed) {
+      return new Response(
+        JSON.stringify({
+          error:
+            access.reason ??
+            'Akses stream kolaborasi ditolak. Diperlukan token berbagi yang valid atau sesi pemilik.',
+        }),
+        {
+          status: 403,
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Robots-Tag': 'noindex, nofollow, noarchive',
+          },
+        }
+      );
+    }
   }
 
   const encoder = new TextEncoder();

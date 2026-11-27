@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { readWorkspaceStore } from '@/lib/serverStore';
+import {
+  listAllClaimedHostnames,
+  purgeExpiredRecycleBinOnServer,
+} from '@/lib/serverStore';
 import {
   checkSubdomainAvailability,
   isAllowedWildcardRootDomain,
@@ -7,6 +10,8 @@ import {
 import type { BuilderAccountMode, ServiceType } from '@/lib/types';
 
 export async function GET(req: NextRequest) {
+  await purgeExpiredRecycleBinOnServer();
+
   const { searchParams } = req.nextUrl;
   const slug = searchParams.get('slug') ?? '';
   const rootDomainRaw = (searchParams.get('rootDomain') ?? '').trim().toLowerCase();
@@ -34,14 +39,15 @@ export async function GET(req: NextRequest) {
       : undefined;
 
   const excludeHostname = searchParams.get('excludeHostname')?.trim() || undefined;
-  const store = readWorkspaceStore();
+  const { activeHostnames, recycledHostnames } = await listAllClaimedHostnames();
 
   const result = await checkSubdomainAvailability({
     slug,
     rootDomain: rootDomainRaw,
     service,
     accountMode,
-    existingHostnames: store.sites.map((s) => s.hostname),
+    existingHostnames: activeHostnames,
+    recycledHostnames,
     excludeHostname,
   });
 

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
+import { resolveRequestActor } from '@/lib/auth0ServerAuth';
 import {
   DEFAULT_BLOG_DAILY_FAIR_USE_LIMIT,
   DEFAULT_BLOG_FIXED_CAP_FALLBACK,
@@ -12,7 +13,14 @@ import {
   normalizeConsentEmail,
   upsertLegalConsentRecord,
 } from '@/lib/legalConsent';
-import { readWorkspaceStore, writeWorkspaceStore } from '@/lib/serverStore';
+import { filterActiveSites, filterTrashedSites } from '@/lib/recycleBin';
+import {
+  listAllClaimedHostnames,
+  purgeExpiredRecycleBinOnServer,
+  readWorkspaceStore,
+  syncSiteToCloudflareEdge,
+  writeWorkspaceStore,
+} from '@/lib/serverStore';
 import { checkSubdomainAvailability } from '@/lib/subdomainChecker';
 import {
   DEFAULT_BLOG_SETTINGS,
@@ -140,11 +148,15 @@ function createDefaultBlocks(
 }
 
 export async function GET() {
+  await purgeExpiredRecycleBinOnServer();
   const store = readWorkspaceStore();
+  const activeSites = filterActiveSites(store.sites);
+  const trashedSites = filterTrashedSites(store.sites);
   return NextResponse.json(
     {
-      sites: store.sites,
-      total: store.sites.length,
+      sites: activeSites,
+      total: activeSites.length,
+      trashedCount: trashedSites.length,
     },
     { headers: { 'Cache-Control': 'no-store' } }
   );
@@ -152,6 +164,8 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
+    await purgeExpiredRecycleBinOnServer();
+    const actor = await resolveRequestActor(req);
     const body = (await req.json()) as {
       name?: unknown;
       service?: unknown;
@@ -161,6 +175,7 @@ export async function POST(req: NextRequest) {
       templateId?: unknown;
       seoDescription?: unknown;
       ownerEmail?: unknown;
+      initialStatus?: unknown;
       legalConsentAccepted?: unknown;
       legalScrolledToBottom?: unknown;
     };
@@ -191,7 +206,6 @@ export async function POST(req: NextRequest) {
     const accountMode: BuilderAccountMode =
       service === 'business' || body.accountMode === 'business' ? 'business' : 'personal';
 
-    // If user chose builder + business/marketplace mode, treat marketplace capabilities cleanly
     const effectiveService: ServiceType =
       service === 'builder' && accountMode === 'business' ? 'business' : service;
 
@@ -202,12 +216,15 @@ export async function POST(req: NextRequest) {
         : rules.defaultDomain;
 
     const store = readWorkspaceStore();
+    const { activeHostnames, recycledHostnames } = await listAllClaimedHostnames();
+    const allClaimed = [...activeHostnames, ...recycledHostnames];
+
     const validation = validateSiteSubdomain({
       slug: typeof body.slug === 'string' ? body.slug : name,
       rootDomain: requestedRoot,
       service: effectiveService,
       accountMode,
-      existingHostnames: store.sites.map((s) => s.hostname),
+      existingHostnames: allClaimed,
     });
 
     if (!validation.valid) {
@@ -225,7 +242,8 @@ export async function POST(req: NextRequest) {
       rootDomain: requestedRoot,
       service: effectiveService,
       accountMode,
-      existingHostnames: store.sites.map((s) => s.hostname),
+      existingHostnames: activeHostnames,
+      recycledHostnames,
     });
 
     if (!liveAvailability.canProceed) {
@@ -252,9 +270,13 @@ export async function POST(req: NextRequest) {
         : `${name} — Diterbitkan melalui ekosistem vz.gay di ${validation.hostname}.`;
 
     const ownerEmail =
-      typeof body.ownerEmail === 'string' && body.ownerEmail.includes('@')
-        ? body.ownerEmail.trim().slice(0, 120)
-        : 'nabhan@vz.gay';
+      actor.verifiedByAuth0 && actor.email
+        ? actor.email
+        : typeof body.ownerEmail === 'string' && body.ownerEmail.includes('@')
+          ? body.ownerEmail.trim().toLowerCase().slice(0, 120)
+          : actor.email || 'owner@vz.gay';
+
+    const initialStatus = body.initialStatus === 'draft' ? 'draft' : 'published';
 
     // Strictly resolve starter template ONLY within effectiveService (rejects cross-service template IDs)
     const requestedTemplateId =
@@ -269,7 +291,7 @@ export async function POST(req: NextRequest) {
       slug: validation.normalizedSlug,
       rootDomain: requestedRoot,
       hostname: validation.hostname,
-      status: 'published',
+      status: initialStatus,
       ownerEmail,
       seoTitle: `${name} · ${validation.hostname}`,
       seoDescription: seoDesc,
@@ -355,7 +377,10 @@ export async function POST(req: NextRequest) {
       monthlyViews: 1,
       createdAt: nowIso,
       updatedAt: nowIso,
-      publishedAt: nowIso,
+      publishedAt: initialStatus === 'published' ? nowIso : null,
+      deletedAt: null,
+      purgeAt: null,
+      deletedBy: null,
     };
 
     store.sites.unshift(newSite);
@@ -376,9 +401,10 @@ export async function POST(req: NextRequest) {
     }
 
     writeWorkspaceStore(store);
+    const edgeSync = await syncSiteToCloudflareEdge(newSite);
 
     return NextResponse.json(
-      { site: newSite, legalConsent: consentRecord, availabilityWarning },
+      { site: newSite, legalConsent: consentRecord, availabilityWarning, edgeSync },
       { status: 201 }
     );
   } catch {

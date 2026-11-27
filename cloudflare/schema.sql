@@ -1,5 +1,6 @@
--- Cloudflare D1 SQLite Schema for VZ Builder 3-in-1 Worker
+-- Cloudflare D1 SQLite Schema for VZ Builder 3-in-1 Worker (Fresh Database Install)
 -- Services: Go-Blog (*.kaca.blog), VZ Web Builder Personal (*.orgz.top, *.kopi.pw), VZ Business Marketplace (*.jajanan.online)
+-- NOTE: Jika tabel `sites` SUDAH ADA di D1 (`vzbuilder-db`), jalankan `cloudflare/migration-002-recycle-bin-media.sql` terlebih dahulu!
 
 CREATE TABLE IF NOT EXISTS sites (
   id TEXT PRIMARY KEY,
@@ -19,14 +20,42 @@ CREATE TABLE IF NOT EXISTS sites (
   webhook_enabled INTEGER NOT NULL DEFAULT 1,
   rss_enabled INTEGER NOT NULL DEFAULT 1,
   monthly_views INTEGER NOT NULL DEFAULT 0,
+  payload_json TEXT NOT NULL DEFAULT '{}',
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  published_at TEXT
+  published_at TEXT,
+  deleted_at TEXT,
+  purge_at TEXT,
+  deleted_by TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_sites_hostname ON sites(hostname);
 CREATE INDEX IF NOT EXISTS idx_sites_owner ON sites(owner_sub);
 CREATE INDEX IF NOT EXISTS idx_sites_service ON sites(service);
+CREATE INDEX IF NOT EXISTS idx_sites_purge ON sites(deleted_at, purge_at);
+
+CREATE TABLE IF NOT EXISTS media_assets (
+  id TEXT PRIMARY KEY,
+  site_id TEXT NOT NULL,
+  owner_email TEXT NOT NULL,
+  filename TEXT NOT NULL,
+  url TEXT NOT NULL,
+  mime_type TEXT NOT NULL,
+  original_mime_type TEXT NOT NULL,
+  original_bytes INTEGER NOT NULL DEFAULT 0,
+  compressed_bytes INTEGER NOT NULL DEFAULT 0,
+  asset_kind TEXT NOT NULL DEFAULT 'image' CHECK (asset_kind IN ('image', 'audio', 'pdf', 'svg')),
+  visibility TEXT NOT NULL DEFAULT 'private' CHECK (visibility IN ('private', 'shared', 'public_site')),
+  shared_with_json TEXT NOT NULL DEFAULT '[]',
+  metadata_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  deleted_at TEXT,
+  purge_at TEXT,
+  deleted_by TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_media_owner ON media_assets(owner_email);
+CREATE INDEX IF NOT EXISTS idx_media_purge ON media_assets(deleted_at, purge_at);
 
 CREATE TABLE IF NOT EXISTS blog_posts (
   id TEXT PRIMARY KEY,

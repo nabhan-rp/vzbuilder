@@ -692,6 +692,7 @@ export async function checkSubdomainAvailability(params: {
   service?: ServiceType;
   accountMode?: BuilderAccountMode;
   existingHostnames: string[];
+  recycledHostnames?: string[];
   excludeHostname?: string;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
@@ -702,6 +703,7 @@ export async function checkSubdomainAvailability(params: {
   const normalizedSlug = sanitizeSlug(rawSlug);
   const rootDomain = params.rootDomain;
   const hostname = normalizedSlug ? `${normalizedSlug}.${rootDomain}` : '';
+  const allClaimed = [...params.existingHostnames, ...(params.recycledHostnames ?? [])];
 
   // 0. Guard leading underscore DNS service labels and xn-- punycode first
   const loweredRaw = rawSlug.trim().toLowerCase();
@@ -722,7 +724,7 @@ export async function checkSubdomainAvailability(params: {
       wildcardDetected: false,
       dns: emptyDnsSummary(),
       http: emptyHttpSummary(),
-      suggestions: buildSubdomainSuggestions(rawSlug, rootDomain, params.existingHostnames),
+      suggestions: buildSubdomainSuggestions(rawSlug, rootDomain, allClaimed),
       checkedAt,
     };
   }
@@ -786,12 +788,12 @@ export async function checkSubdomainAvailability(params: {
       wildcardDetected: false,
       dns: emptyDnsSummary(),
       http: emptyHttpSummary(),
-      suggestions: buildSubdomainSuggestions(normalizedSlug, rootDomain, params.existingHostnames),
+      suggestions: buildSubdomainSuggestions(normalizedSlug, rootDomain, allClaimed),
       checkedAt,
     };
   }
 
-  // 4. Internal Workspace Store duplicate check
+  // 4a. Internal Workspace Store + Cloudflare D1/KV active duplicate check
   const excluded = params.excludeHostname?.toLowerCase();
   const isInternalTaken = params.existingHostnames.some(
     (h) => h.toLowerCase() === hostname.toLowerCase() && h.toLowerCase() !== excluded
@@ -804,12 +806,34 @@ export async function checkSubdomainAvailability(params: {
       status: 'taken',
       canProceed: false,
       reasonCode: 'TAKEN_INTERNAL_STORE',
-      message: `Subdomain "${hostname}" sudah terdaftar di ruang kerja VZ Builder.`,
+      message: `Subdomain "${hostname}" sudah terdaftar dan aktif di ekosistem VZ Builder — tidak dapat diambil ulang.`,
       internalTaken: true,
       wildcardDetected: false,
       dns: emptyDnsSummary(),
       http: emptyHttpSummary(),
-      suggestions: buildSubdomainSuggestions(normalizedSlug, rootDomain, params.existingHostnames),
+      suggestions: buildSubdomainSuggestions(normalizedSlug, rootDomain, allClaimed),
+      checkedAt,
+    };
+  }
+
+  // 4b. 14-day Recycle Bin hold guard (prevents immediate takeover while site is recoverable)
+  const isHeldInTrash = (params.recycledHostnames ?? []).some(
+    (h) => h.toLowerCase() === hostname.toLowerCase() && h.toLowerCase() !== excluded
+  );
+  if (isHeldInTrash) {
+    return {
+      hostname,
+      normalizedSlug,
+      rootDomain,
+      status: 'taken',
+      canProceed: false,
+      reasonCode: 'HELD_IN_RECYCLE_BIN',
+      message: `Subdomain "${hostname}" sedang ditahan di Recycle Bin (masa pemulihan 14 hari) dan belum dapat diklaim ulang.`,
+      internalTaken: true,
+      wildcardDetected: false,
+      dns: emptyDnsSummary(),
+      http: emptyHttpSummary(),
+      suggestions: buildSubdomainSuggestions(normalizedSlug, rootDomain, allClaimed),
       checkedAt,
     };
   }
@@ -829,7 +853,7 @@ export async function checkSubdomainAvailability(params: {
     dns,
     http,
     baseline,
-    existingHostnames: params.existingHostnames,
+    existingHostnames: allClaimed,
     checkedAt,
   });
 }

@@ -27,6 +27,7 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
+import { mergeRemoteSiteSnapshot } from '@/lib/collabSync';
 import {
   evaluateBlogPostQuota,
   getAllowedDomainsForService,
@@ -44,6 +45,8 @@ import type {
   SiteBlock,
   SiteMediaAsset,
   SiteProject,
+  SiteStatus,
+  StorageUsageSummary,
   WildcardRootDomain,
 } from '@/lib/types';
 import { CodeStudioPanel, type SandboxConsoleEntry } from './CodeStudioPanel';
@@ -59,17 +62,34 @@ import { SubdomainAvailabilityStatus } from './SubdomainAvailabilityStatus';
 import { TemplatesThemesPanel } from './TemplatesThemesPanel';
 import { TenantSiteRenderer } from './TenantSiteRenderer';
 
+function getCurrentTimestampMs(): number {
+  return Date.now();
+}
+
+function generateFallbackSku(): string {
+  return `SKU-${Math.floor(100 + Math.random() * 899)}`;
+}
+
 interface VisualBuilderProps {
   lang: Language;
   site: SiteProject;
   media: SiteMediaAsset[];
+  sharedWithMe?: SiteMediaAsset[];
+  storageSummary?: StorageUsageSummary;
   folders: MediaFolder[];
+  actorEmail?: string;
+  getAuthHeaders?: () => Promise<Record<string, string>>;
+  onOpenRecycleBin?: () => void;
   onMediaUploaded: (asset: SiteMediaAsset) => void;
   onMediaUpdated: (asset: SiteMediaAsset) => void;
   onMediaDeleted: (mediaId: string) => void;
   onFoldersChanged: (folders: MediaFolder[]) => void;
   onChangeSite: (updated: SiteProject) => void;
-  onSaveSite: (updated: SiteProject) => Promise<void>;
+  onSaveSite: (
+    updated: SiteProject,
+    targetStatus?: SiteStatus,
+    collabClientId?: string
+  ) => Promise<void>;
   onSchedulePost: (site: SiteProject, title: string, content: string, isProduct: boolean) => void;
   onOpenShortlink: (target: ShortlinkModalTarget) => void;
   onNotify: (message: string) => void;
@@ -184,7 +204,12 @@ export function VisualBuilder({
   lang,
   site,
   media,
+  sharedWithMe,
+  storageSummary,
   folders,
+  actorEmail,
+  getAuthHeaders,
+  onOpenRecycleBin,
   onMediaUploaded,
   onMediaUpdated,
   onMediaDeleted,
@@ -207,17 +232,38 @@ export function VisualBuilder({
   const [viewport, setViewport] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
   const [consoleLogs, setConsoleLogs] = useState<SandboxConsoleEntry[]>([]);
 
-  // Real-time Collaborative Room state (Durable Object / SSE Hub)
+  // Real-time Collaborative Room state (Durable Object / SSE Hub) with anti-cursor-jump refs
   const [showCollabModal, setShowCollabModal] = useState(false);
   const [participants, setParticipants] = useState<CollabParticipantPresence[]>([]);
   const [collabConnected, setCollabConnected] = useState(false);
   const clientIdRef = useRef<string>('');
-  const isRemoteUpdateRef = useRef<boolean>(false);
+  const latestSiteRef = useRef<SiteProject>(site);
+  const activeTabRef = useRef<StudioTab>(studioTab);
+  const selectedBlockIdRef = useRef<string>(selectedBlockId);
+  const focusedFieldKeyRef = useRef<string | null>(null);
+  const lastLocalEditAtRef = useRef<number>(0);
   const onChangeSiteRef = useRef(onChangeSite);
+  const getAuthHeadersRef = useRef(getAuthHeaders);
+
+  useEffect(() => {
+    latestSiteRef.current = site;
+  }, [site]);
+
+  useEffect(() => {
+    activeTabRef.current = studioTab;
+  }, [studioTab]);
+
+  useEffect(() => {
+    selectedBlockIdRef.current = selectedBlockId;
+  }, [selectedBlockId]);
 
   useEffect(() => {
     onChangeSiteRef.current = onChangeSite;
   }, [onChangeSite]);
+
+  useEffect(() => {
+    getAuthHeadersRef.current = getAuthHeaders;
+  }, [getAuthHeaders]);
 
   useEffect(() => {
     if (!clientIdRef.current) {
@@ -227,42 +273,47 @@ export function VisualBuilder({
     const displayName =
       collaboratorDisplayName ||
       (collaboratorEmail ? collaboratorEmail.split('@')[0] : 'Studio Owner');
-    const email = collaboratorEmail || site.ownerEmail || 'nabhanraflipratama.id@gmail.com';
+    const email = collaboratorEmail || actorEmail || site.ownerEmail || 'nabhan@vz.gay';
     const role = readOnly ? 'viewer' : shareToken ? 'editor' : 'owner';
 
-    const sendHeartbeat = () => {
-      void fetch(`/api/sites/${encodeURIComponent(site.id)}/collab`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'presence_heartbeat',
-          clientId,
-          displayName,
-          email,
-          role,
-          activeTab: studioTab,
-          selectedBlockId,
-        }),
-      })
-        .then((res) => res.json())
-        .then((data: { participants?: CollabParticipantPresence[] }) => {
-          if (Array.isArray(data.participants)) {
-            setParticipants(data.participants);
-          }
-        })
-        .catch(() => {
-          // ignore transient offline
+    const sendHeartbeat = async () => {
+      try {
+        const authHeaders = getAuthHeadersRef.current ? await getAuthHeadersRef.current() : {};
+        const res = await fetch(`/api/sites/${encodeURIComponent(site.id)}/collab`, {
+          method: 'POST',
+          headers: { ...authHeaders, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'presence_heartbeat',
+            clientId,
+            shareToken,
+            displayName,
+            email,
+            role,
+            activeTab: activeTabRef.current,
+            selectedBlockId: selectedBlockIdRef.current,
+          }),
         });
+        if (!res.ok) return;
+        const data = (await res.json()) as { participants?: CollabParticipantPresence[] };
+        if (Array.isArray(data.participants)) {
+          setParticipants(data.participants);
+        }
+      } catch {
+        // ignore transient offline
+      }
     };
 
-    sendHeartbeat();
-    const hbTimer = setInterval(sendHeartbeat, 12_000);
+    void sendHeartbeat();
+    const hbTimer = setInterval(() => void sendHeartbeat(), 12_000);
 
     let es: EventSource | null = null;
     if (typeof window !== 'undefined' && 'EventSource' in window) {
-      es = new EventSource(
-        `/api/collab/stream?siteId=${encodeURIComponent(site.id)}&clientId=${encodeURIComponent(clientId)}`
-      );
+      const streamParams = new URLSearchParams({
+        siteId: site.id,
+        clientId,
+      });
+      if (shareToken) streamParams.set('shareToken', shareToken);
+      es = new EventSource(`/api/collab/stream?${streamParams.toString()}`);
       es.onopen = () => setCollabConnected(true);
       es.onerror = () => setCollabConnected(false);
       es.onmessage = (evt) => {
@@ -281,11 +332,12 @@ export function VisualBuilder({
             payload.site &&
             payload.actorClientId !== clientId
           ) {
-            isRemoteUpdateRef.current = true;
-            onChangeSiteRef.current(payload.site);
-            setTimeout(() => {
-              isRemoteUpdateRef.current = false;
-            }, 50);
+            const isActivelyTyping = Date.now() - lastLocalEditAtRef.current < 1500;
+            const merged = mergeRemoteSiteSnapshot(latestSiteRef.current, payload.site, {
+              focusedFieldKey: focusedFieldKeyRef.current,
+              isActivelyTyping,
+            });
+            onChangeSiteRef.current(merged);
           }
         } catch {
           // ignore malformed SSE event
@@ -302,14 +354,14 @@ export function VisualBuilder({
         body: JSON.stringify({
           action: 'presence_leave',
           clientId,
+          shareToken,
         }),
       }).catch(() => {});
     };
   }, [
     site.id,
     site.ownerEmail,
-    studioTab,
-    selectedBlockId,
+    actorEmail,
     readOnly,
     shareToken,
     collaboratorDisplayName,
@@ -353,6 +405,7 @@ export function VisualBuilder({
       );
       return;
     }
+    lastLocalEditAtRef.current = getCurrentTimestampMs();
     onChangeSite(nextSite);
   };
 
@@ -397,19 +450,22 @@ export function VisualBuilder({
     );
   };
 
-  const handleAddBlogPost = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitBlogPost = async (targetPostStatus: 'published' | 'draft') => {
     if (readOnly) {
       applyGuardedSiteChange(site);
       return;
     }
     setPostError(null);
-    if (postTitle.trim().length < 3 || postContent.trim().length < 5) return;
+    if (postTitle.trim().length < 3 || postContent.trim().length < 5) {
+      setPostError('Judul minimal 3 karakter dan isi artikel minimal 5 karakter.');
+      return;
+    }
 
-    const nowIso = new Date().toISOString();
+    const nowMs = getCurrentTimestampMs();
+    const nowIso = new Date(nowMs).toISOString();
     const newPost: BlogPost = {
-      id: `post_${Date.now()}`,
-      slug: sanitizeSlug(postTitle) || `post-${Date.now()}`,
+      id: `post_${nowMs}`,
+      slug: sanitizeSlug(postTitle) || `post-${nowMs}`,
       title: postTitle.trim(),
       excerpt: postExcerpt.trim() || postContent.trim().slice(0, 150),
       content: postContent.trim(),
@@ -419,27 +475,37 @@ export function VisualBuilder({
         .split(',')
         .map((t) => t.trim())
         .filter(Boolean),
-      status: 'published',
-      publishedAt: nowIso,
+      status: targetPostStatus,
+      publishedAt: targetPostStatus === 'published' ? nowIso : null,
       scheduledAt: null,
       source: 'manual',
       updatedAt: nowIso,
     };
 
     const nextPosts = [newPost, ...site.posts];
-    const check = evaluateBlogPostQuota({ site, nextPosts, nowIso });
-    if (!check.allowed) {
-      setPostError(check.errorMessage ?? 'Batas posting Go-Blog tercapai.');
-      return;
+    if (targetPostStatus === 'published') {
+      const check = evaluateBlogPostQuota({ site, nextPosts, nowIso });
+      if (!check.allowed) {
+        setPostError(check.errorMessage ?? 'Batas posting Go-Blog tercapai.');
+        return;
+      }
     }
 
     const updated: SiteProject = { ...site, posts: nextPosts };
     onChangeSite(updated);
-    await onSaveSite(updated);
+    await onSaveSite(updated, site.status, clientIdRef.current);
     setPostTitle('');
     setPostExcerpt('');
     setPostContent('');
     setPostImageUrl('');
+    if (targetPostStatus === 'draft') {
+      onNotify(`Draf artikel "${newPost.title}" tersimpan.`);
+    }
+  };
+
+  const handleAddBlogPost = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitBlogPost('published');
   };
 
   const handleAddProduct = async (e: React.FormEvent) => {
@@ -449,10 +515,11 @@ export function VisualBuilder({
       return;
     }
     if (prodName.trim().length < 2) return;
-    const nowIso = new Date().toISOString();
+    const nowMs = getCurrentTimestampMs();
+    const nowIso = new Date(nowMs).toISOString();
     const newProduct: MarketplaceProduct = {
-      id: `prod_${Date.now()}`,
-      sku: prodSku.trim().toUpperCase() || `SKU-${Math.floor(100 + Math.random() * 899)}`,
+      id: `prod_${nowMs}`,
+      sku: prodSku.trim().toUpperCase() || generateFallbackSku(),
       name: prodName.trim(),
       category: prodCategory.trim() || 'Umum',
       priceIdr: Math.max(0, Number(prodPrice) || 0),
@@ -821,6 +888,12 @@ export function VisualBuilder({
                   <input
                     type="text"
                     value={selectedBlock.eyebrow ?? ''}
+                    onFocus={() => {
+                      focusedFieldKeyRef.current = `block:${selectedBlock.id}:eyebrow`;
+                    }}
+                    onBlur={() => {
+                      focusedFieldKeyRef.current = null;
+                    }}
                     onChange={(e) => updateSelectedBlock({ eyebrow: e.target.value })}
                     className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
                   />
@@ -834,6 +907,12 @@ export function VisualBuilder({
                     type="text"
                     aria-label="Judul Bagian"
                     value={selectedBlock.heading}
+                    onFocus={() => {
+                      focusedFieldKeyRef.current = `block:${selectedBlock.id}:heading`;
+                    }}
+                    onBlur={() => {
+                      focusedFieldKeyRef.current = null;
+                    }}
                     onChange={(e) => updateSelectedBlock({ heading: e.target.value })}
                     className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
                   />
@@ -846,6 +925,12 @@ export function VisualBuilder({
                   <textarea
                     rows={3}
                     value={selectedBlock.subheading ?? ''}
+                    onFocus={() => {
+                      focusedFieldKeyRef.current = `block:${selectedBlock.id}:subheading`;
+                    }}
+                    onBlur={() => {
+                      focusedFieldKeyRef.current = null;
+                    }}
                     onChange={(e) => updateSelectedBlock({ subheading: e.target.value })}
                     className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
                   />
@@ -1118,13 +1203,18 @@ export function VisualBuilder({
 
       {/* STUDIO TAB 3: ACCOUNT-WIDE REUSABLE ASSETS & MEDIA MANAGER */}
       {studioTab === 'media' && (
-        <div className="flex-1 overflow-y-auto p-6">
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6">
           <MediaLibraryPanel
             lang={lang}
             siteId={site.id}
             siteHostname={site.hostname}
             media={media}
+            sharedWithMe={sharedWithMe}
+            storageSummary={storageSummary}
             folders={folders}
+            actorEmail={actorEmail}
+            getAuthHeaders={getAuthHeaders}
+            onOpenRecycleBin={onOpenRecycleBin}
             onMediaUploaded={(asset) => {
               onMediaUploaded(asset);
               onNotify(`Aset ${asset.filename} siap digunakan lintas situs.`);
@@ -1143,7 +1233,7 @@ export function VisualBuilder({
               if (selectedBlock) {
                 updateSelectedBlock({ imageUrl: url });
                 setStudioTab('canvas');
-                onNotify(`Gambar "${filename}" dipasang ke blok "${selectedBlock.heading}".`);
+                onNotify(`Aset "${filename}" dipasang ke blok "${selectedBlock.heading}".`);
               }
             }}
           />
@@ -1270,10 +1360,17 @@ export function VisualBuilder({
 
                 <div className="flex flex-wrap gap-2 pt-1">
                   <button
+                    type="button"
+                    onClick={() => void submitBlogPost('draft')}
+                    className="py-2 px-3 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/25 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-950/40 text-xs font-semibold cursor-pointer"
+                  >
+                    {lang === 'id' ? 'Simpan Draf' : 'Save Draft'}
+                  </button>
+                  <button
                     type="submit"
                     className="flex-1 py-2 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
                   >
-                    Terbitkan Langsung
+                    {lang === 'id' ? 'Terbitkan Langsung' : 'Publish Now'}
                   </button>
                   <button
                     type="button"
@@ -1318,8 +1415,19 @@ export function VisualBuilder({
                       className="p-4 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] flex items-start justify-between gap-4"
                     >
                       <div className="min-w-0 flex-1">
-                        <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                          /{post.slug} · {post.source} · {(post.publishedAt ?? post.updatedAt).slice(0, 10)}
+                        <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${
+                              post.status === 'draft'
+                                ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                                : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                            }`}
+                          >
+                            {post.status === 'draft' ? 'DRAF' : 'TERBIT'}
+                          </span>
+                          <span>
+                            /{post.slug} · {post.source} · {(post.publishedAt ?? post.updatedAt).slice(0, 10)}
+                          </span>
                         </div>
                         <h4 className="mt-1 font-display text-sm font-semibold text-slate-900 dark:text-white">
                           {post.title}
@@ -1340,6 +1448,32 @@ export function VisualBuilder({
                         )}
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const nextStatus: 'published' | 'draft' =
+                              post.status === 'draft' ? 'published' : 'draft';
+                            const nowIso = new Date().toISOString();
+                            const updated: SiteProject = {
+                              ...site,
+                              posts: site.posts.map((p) =>
+                                p.id === post.id
+                                  ? {
+                                      ...p,
+                                      status: nextStatus,
+                                      publishedAt: nextStatus === 'published' ? nowIso : p.publishedAt,
+                                      updatedAt: nowIso,
+                                    }
+                                  : p
+                              ),
+                            };
+                            onChangeSite(updated);
+                            await onSaveSite(updated, site.status, clientIdRef.current);
+                          }}
+                          className="px-2 py-1 rounded-md border border-slate-200 dark:border-[#2A303E] text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1E2330] cursor-pointer"
+                        >
+                          {post.status === 'draft' ? 'Terbitkan' : 'Jadikan Draf'}
+                        </button>
                         <button
                           type="button"
                           onClick={() =>
@@ -1364,7 +1498,7 @@ export function VisualBuilder({
                               posts: site.posts.filter((p) => p.id !== post.id),
                             };
                             onChangeSite(updated);
-                            await onSaveSite(updated);
+                            await onSaveSite(updated, site.status, clientIdRef.current);
                           }}
                           aria-label={`Hapus artikel ${post.title}`}
                           className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-lg cursor-pointer"
@@ -1903,7 +2037,8 @@ export function VisualBuilder({
           site={site}
           lang={lang}
           participants={participants}
-          currentUserEmail={collaboratorEmail || site.ownerEmail}
+          currentUserEmail={collaboratorEmail || actorEmail || site.ownerEmail}
+          getAuthHeaders={getAuthHeaders}
           onClose={() => setShowCollabModal(false)}
           onCollabUpdated={(nextCollab) => {
             onChangeSite({ ...site, collabShare: nextCollab });

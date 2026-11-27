@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { resolveRequestActor } from '@/lib/auth0ServerAuth';
 import { sanitizeAnalyticsConfig } from '@/lib/analyticsEngine';
 import { getEffectiveCollabShareConfig } from '@/lib/collabEngine';
 import { broadcastSiteMutationToRoom } from '@/lib/collabRoomHub';
@@ -7,7 +8,14 @@ import {
   evaluateBlogPostQuota,
   validateSiteSubdomain,
 } from '@/lib/domainRules';
-import { readWorkspaceStore, writeWorkspaceStore } from '@/lib/serverStore';
+import { buildSoftDeleteMetadata } from '@/lib/recycleBin';
+import {
+  listAllClaimedHostnames,
+  readWorkspaceStore,
+  removeSiteFromCloudflareEdge,
+  syncSiteToCloudflareEdge,
+  writeWorkspaceStore,
+} from '@/lib/serverStore';
 import { checkSubdomainAvailability } from '@/lib/subdomainChecker';
 import {
   DEFAULT_ADS_CONFIG,
@@ -46,12 +54,29 @@ export async function PATCH(
   try {
     const { id } = await context.params;
     const store = readWorkspaceStore();
-    const index = store.sites.findIndex((s) => s.id === id);
+    const index = store.sites.findIndex((s) => s.id === id && !s.deletedAt);
     if (index === -1) {
       return NextResponse.json({ error: 'Situs tidak ditemukan.' }, { status: 404 });
     }
 
     const current = store.sites[index];
+    const actor = await resolveRequestActor(req);
+    if (!actor.authenticated || !actor.email) {
+      return NextResponse.json(
+        { error: 'Autentikasi akun SSO diperlukan untuk menyimpan perubahan situs.' },
+        { status: 401 }
+      );
+    }
+    const isOwner =
+      current.ownerEmail.trim().toLowerCase() === actor.email.trim().toLowerCase() ||
+      actor.isLocalPreviewFallback;
+    if (!isOwner) {
+      return NextResponse.json(
+        { error: 'Akses ditolak. Hanya pemilik situs yang dapat mengubah pengaturan utama situs ini.' },
+        { status: 403 }
+      );
+    }
+
     const patch = (await req.json()) as Partial<SiteProject>;
     const nowIso = new Date().toISOString();
 
@@ -66,12 +91,15 @@ export async function PATCH(
     ) {
       const targetRoot = (patch.rootDomain ?? current.rootDomain) as WildcardRootDomain;
       const targetSlug = patch.slug ?? current.slug;
+      const { activeHostnames, recycledHostnames } = await listAllClaimedHostnames(current.id);
+      const allClaimed = [...activeHostnames, ...recycledHostnames];
+
       const validation = validateSiteSubdomain({
         slug: targetSlug,
         rootDomain: targetRoot,
         service: current.service,
         accountMode: current.accountMode,
-        existingHostnames: store.sites.map((s) => s.hostname),
+        existingHostnames: allClaimed,
         excludeHostname: current.hostname,
       });
 
@@ -90,7 +118,8 @@ export async function PATCH(
         rootDomain: targetRoot,
         service: current.service,
         accountMode: current.accountMode,
-        existingHostnames: store.sites.map((s) => s.hostname),
+        existingHostnames: activeHostnames,
+        recycledHostnames,
         excludeHostname: current.hostname,
       });
 
@@ -273,32 +302,78 @@ export async function PATCH(
     }
 
     writeWorkspaceStore(store);
+    const edgeSync = await syncSiteToCloudflareEdge(updated, current.hostname);
     const clientIdHeader = req.headers.get('x-vz-collab-client') ?? 'studio-save';
-    const clientNameHeader = req.headers.get('x-vz-collab-name') ?? 'Studio Editor';
+    const clientNameHeader = req.headers.get('x-vz-collab-name') ?? actor.name ?? 'Studio Editor';
     broadcastSiteMutationToRoom({
       siteId: id,
       site: updated,
       actorClientId: clientIdHeader,
       actorName: clientNameHeader,
     });
-    return NextResponse.json({ site: updated, availabilityWarning });
+    return NextResponse.json({ site: updated, availabilityWarning, edgeSync });
   } catch {
     return NextResponse.json({ error: 'Gagal memperbarui situs.' }, { status: 400 });
   }
 }
 
 export async function DELETE(
-  _req: NextRequest,
+  req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
+  const actor = await resolveRequestActor(req);
+  if (!actor.authenticated || !actor.email) {
+    return NextResponse.json(
+      { error: 'Autentikasi akun SSO diperlukan untuk menghapus situs.' },
+      { status: 401 }
+    );
+  }
+
   const { id } = await context.params;
+  const permanent = req.nextUrl.searchParams.get('permanent') === 'true';
   const store = readWorkspaceStore();
-  const exists = store.sites.some((s) => s.id === id);
-  if (!exists) {
+  const index = store.sites.findIndex((s) => s.id === id);
+  if (index === -1) {
     return NextResponse.json({ error: 'Situs tidak ditemukan.' }, { status: 404 });
   }
-  store.sites = store.sites.filter((s) => s.id !== id);
-  store.jobs = store.jobs.filter((j) => j.siteId !== id);
+
+  const target = store.sites[index];
+  const isOwner =
+    target.ownerEmail.trim().toLowerCase() === actor.email.trim().toLowerCase() ||
+    actor.isLocalPreviewFallback;
+  if (!isOwner) {
+    return NextResponse.json(
+      { error: 'Akses ditolak. Hanya pemilik situs yang dapat menghapus situs ini.' },
+      { status: 403 }
+    );
+  }
+
+  if (permanent) {
+    store.sites = store.sites.filter((s) => s.id !== id);
+    store.jobs = store.jobs.filter((j) => j.siteId !== id);
+    writeWorkspaceStore(store);
+    const edgeRemoved = await removeSiteFromCloudflareEdge(target);
+    return NextResponse.json({ deleted: true, permanent: true, id, edgeRemoved });
+  }
+
+  // Default: Soft-delete to 14-day Recycle Bin (unpublishes live KV route while holding subdomain claim)
+  const softDelete = buildSoftDeleteMetadata(actor.email);
+  const trashedSite: SiteProject = {
+    ...target,
+    status: 'draft',
+    ...softDelete,
+    updatedAt: softDelete.deletedAt,
+  };
+  store.sites[index] = trashedSite;
   writeWorkspaceStore(store);
-  return NextResponse.json({ deleted: true, id });
+  const edgeSync = await syncSiteToCloudflareEdge(trashedSite);
+
+  return NextResponse.json({
+    deleted: true,
+    permanent: false,
+    movedToTrash: true,
+    id,
+    site: trashedSite,
+    edgeSync,
+  });
 }

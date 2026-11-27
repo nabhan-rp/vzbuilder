@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { resolveRequestActor } from '@/lib/auth0ServerAuth';
 import { sendCollaboratorInviteEmail } from '@/lib/brevoAbuseMailer';
 import {
   buildCollaboratorInviteEmailPayload,
@@ -14,7 +15,11 @@ import {
   removeRoomParticipant,
   upsertRoomParticipant,
 } from '@/lib/collabRoomHub';
-import { readWorkspaceStore, writeWorkspaceStore } from '@/lib/serverStore';
+import {
+  readWorkspaceStore,
+  syncSiteToCloudflareEdge,
+  writeWorkspaceStore,
+} from '@/lib/serverStore';
 import type {
   CollaboratorRole,
   PublicShareAccessMode,
@@ -22,13 +27,18 @@ import type {
   SiteProject,
 } from '@/lib/types';
 
+function isSiteOwner(site: SiteProject, actorEmail: string | null): boolean {
+  if (!actorEmail) return false;
+  return site.ownerEmail.trim().toLowerCase() === actorEmail.trim().toLowerCase();
+}
+
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
   const { id } = await context.params;
   const store = readWorkspaceStore();
-  const index = store.sites.findIndex((s) => s.id === id);
+  const index = store.sites.findIndex((s) => s.id === id && !s.deletedAt);
   if (index === -1) {
     return NextResponse.json({ error: 'Situs tidak ditemukan.' }, { status: 404 });
   }
@@ -39,6 +49,55 @@ export async function GET(
   if (!site.collabShare) {
     store.sites[index] = { ...site, collabShare };
     writeWorkspaceStore(store);
+  }
+
+  const actor = await resolveRequestActor(req);
+  const providedToken = req.nextUrl.searchParams.get('shareToken')?.trim() || '';
+  const owner = actor.authenticated && isSiteOwner(site, actor.email);
+
+  // Only verified site owner may read full collabShare (including shareToken & collaborator emails)
+  if (!owner) {
+    const tokenAccess = providedToken
+      ? evaluateSharedEditorAccess({
+          site: { ...site, collabShare },
+          providedToken,
+          visitorSsoEmail: actor.verifiedByAuth0 ? actor.email ?? undefined : undefined,
+        })
+      : { allowed: false, canEdit: false, roleLabel: 'denied' as const };
+
+    if (!tokenAccess.allowed) {
+      return NextResponse.json(
+        { error: 'Autentikasi pemilik atau token berbagi valid diperlukan untuk mengakses ruang kolaborasi.' },
+        {
+          status: 403,
+          headers: {
+            'Cache-Control': 'no-store',
+            'X-Robots-Tag': 'noindex, nofollow, noarchive',
+          },
+        }
+      );
+    }
+
+    // Collaborators/viewers only see active participants & version — never full collaborator email directory or raw token rotation controls
+    return NextResponse.json(
+      {
+        collabShare: {
+          shareEnabled: collabShare.shareEnabled,
+          publicAccessMode: collabShare.publicAccessMode,
+          collabVersion: collabShare.collabVersion,
+          updatedAt: collabShare.updatedAt,
+          collaborators: [],
+        },
+        participants: listActiveRoomParticipants(id),
+        collabVersion: collabShare.collabVersion,
+      },
+      {
+        headers: {
+          'Cache-Control': 'no-store',
+          'X-Robots-Tag': 'noindex, nofollow, noarchive',
+        },
+      }
+    );
   }
 
   const participants = listActiveRoomParticipants(id);
@@ -64,7 +123,7 @@ export async function POST(
   try {
     const { id } = await context.params;
     const store = readWorkspaceStore();
-    const index = store.sites.findIndex((s) => s.id === id);
+    const index = store.sites.findIndex((s) => s.id === id && !s.deletedAt);
     if (index === -1) {
       return NextResponse.json({ error: 'Situs tidak ditemukan.' }, { status: 404 });
     }
@@ -74,9 +133,48 @@ export async function POST(
     const currentCollab = getEffectiveCollabShareConfig(site, nowIso);
     const body = (await req.json()) as Record<string, unknown>;
     const action = typeof body.action === 'string' ? body.action : '';
+    const actor = await resolveRequestActor(req);
+    const owner = actor.authenticated && isSiteOwner(site, actor.email);
 
-    // 1. Presence Heartbeat / Leave
+    const shareToken =
+      typeof body.shareToken === 'string' ? body.shareToken.trim() : '';
+
+    // Helper: authorize room participation (owner OR valid shareToken)
+    const authorizeRoom = () => {
+      if (owner) {
+        return { allowed: true, canEdit: true, role: 'owner' as const };
+      }
+      if (!shareToken) {
+        return {
+          allowed: false,
+          canEdit: false,
+          role: 'viewer' as const,
+          reason: 'Token berbagi atau login pemilik SSO diperlukan untuk mengakses kolaborasi.',
+        };
+      }
+      const access = evaluateSharedEditorAccess({
+        site: { ...site, collabShare: currentCollab },
+        providedToken: shareToken,
+        visitorSsoEmail: actor.verifiedByAuth0 ? actor.email ?? undefined : undefined,
+      });
+      return {
+        allowed: access.allowed,
+        canEdit: access.canEdit,
+        role: access.canEdit ? ('editor' as const) : ('viewer' as const),
+        reason: access.reason,
+      };
+    };
+
+    // 1. Presence Heartbeat / Leave (requires owner OR valid shareToken)
     if (action === 'presence_heartbeat') {
+      const auth = authorizeRoom();
+      if (!auth.allowed) {
+        return NextResponse.json(
+          { error: auth.reason ?? 'Tidak diizinkan bergabung ke ruang kolaborasi ini.' },
+          { status: 403 }
+        );
+      }
+
       const clientId =
         typeof body.clientId === 'string' && body.clientId.trim()
           ? body.clientId.trim().slice(0, 64)
@@ -84,11 +182,8 @@ export async function POST(
       const displayName =
         typeof body.displayName === 'string' && body.displayName.trim()
           ? body.displayName.trim().slice(0, 48)
-          : 'Kolaborator';
-      const email =
-        typeof body.email === 'string' ? body.email.trim().toLowerCase().slice(0, 120) : '';
-      const role: 'owner' | 'editor' | 'viewer' =
-        body.role === 'owner' || body.role === 'editor' ? body.role : 'viewer';
+          : actor.name || 'Kolaborator';
+      const email = actor.email || '';
       const activeTab =
         typeof body.activeTab === 'string' ? body.activeTab.slice(0, 40) : 'blocks';
       const selectedBlockId =
@@ -100,7 +195,7 @@ export async function POST(
         clientId,
         displayName,
         email,
-        role,
+        role: auth.role,
         colorHex: pickPresenceColor(email || clientId),
         activeTab,
         selectedBlockId,
@@ -122,7 +217,23 @@ export async function POST(
       return NextResponse.json({ ok: true, participants });
     }
 
-    // 2. Update Public Share Link Settings or Rotate Share Token
+    // 2. Owner-Only Actions: Update Share Settings, Add/Remove Collaborators
+    if (
+      action === 'update_share_settings' ||
+      action === 'add_collaborator' ||
+      action === 'remove_collaborator'
+    ) {
+      if (!owner) {
+        return NextResponse.json(
+          {
+            error:
+              'Akses ditolak. Hanya pemilik situs yang terautentikasi yang dapat mengubah pengaturan berbagi atau daftar kolaborator.',
+          },
+          { status: 403 }
+        );
+      }
+    }
+
     if (action === 'update_share_settings') {
       const shareEnabled =
         typeof body.shareEnabled === 'boolean'
@@ -164,7 +275,6 @@ export async function POST(
       });
     }
 
-    // 3. Add Collaborator via SSO Login Email + Brevo Transactional Email
     if (action === 'add_collaborator') {
       const rawEmail = typeof body.email === 'string' ? body.email : '';
       const validation = validateCollaboratorSsoEmail(rawEmail);
@@ -176,10 +286,7 @@ export async function POST(
       }
 
       const role: CollaboratorRole = body.role === 'viewer' ? 'viewer' : 'editor';
-      const invitedByEmail =
-        typeof body.invitedByEmail === 'string' && body.invitedByEmail.trim()
-          ? body.invitedByEmail.trim().toLowerCase()
-          : site.ownerEmail || 'nabhanraflipratama.id@gmail.com';
+      const invitedByEmail = actor.email || site.ownerEmail;
 
       const baseOrigin =
         typeof body.origin === 'string' && body.origin.startsWith('http')
@@ -240,7 +347,6 @@ export async function POST(
       });
     }
 
-    // 4. Remove Collaborator
     if (action === 'remove_collaborator') {
       const targetEmail =
         typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
@@ -266,37 +372,28 @@ export async function POST(
       });
     }
 
-    // 5. Real-time Collaborative Sync Patch (from Shared Editor or Studio)
+    // 5. Real-time Collaborative Sync Patch (ALWAYS requires verified owner OR valid shareToken with canEdit!)
     if (action === 'sync_patch') {
-      const shareToken =
-        typeof body.shareToken === 'string' ? body.shareToken.trim() : undefined;
-      const visitorEmail =
-        typeof body.visitorEmail === 'string'
-          ? body.visitorEmail.trim().toLowerCase()
-          : undefined;
-      const clientId =
-        typeof body.clientId === 'string' ? body.clientId.trim() : 'collab-peer';
-      const displayName =
-        typeof body.displayName === 'string' ? body.displayName.trim() : 'Kolaborator';
-
-      // If accessed via shareToken, strictly enforce View-Only vs Can Edit permission
-      if (shareToken) {
-        const access = evaluateSharedEditorAccess({
-          site,
-          providedToken: shareToken,
-          visitorSsoEmail: visitorEmail,
-        });
-        if (!access.allowed || !access.canEdit) {
-          return NextResponse.json(
-            {
-              error:
-                access.reason ??
-                'Mode Baca-Saja (View-Only): Anda tidak memiliki izin untuk mengubah situs ini.',
-            },
-            { status: 403 }
-          );
-        }
+      const auth = authorizeRoom();
+      if (!auth.allowed || !auth.canEdit) {
+        return NextResponse.json(
+          {
+            error:
+              auth.reason ??
+              'Akses ditolak: Anda tidak memiliki izin edit untuk menyimpan perubahan pada situs ini.',
+          },
+          { status: 403 }
+        );
       }
+
+      const clientId =
+        typeof body.clientId === 'string' && body.clientId.trim()
+          ? body.clientId.trim().slice(0, 64)
+          : 'collab-peer';
+      const displayName =
+        typeof body.displayName === 'string' && body.displayName.trim()
+          ? body.displayName.trim().slice(0, 48)
+          : actor.name || 'Kolaborator';
 
       const patch = (body.patch ?? {}) as Partial<SiteProject>;
       const updatedCollab = {
@@ -305,8 +402,14 @@ export async function POST(
         updatedAt: nowIso,
       };
 
+      const nextStatus =
+        patch.status === 'published' || patch.status === 'draft'
+          ? patch.status
+          : site.status;
+
       const updatedSite: SiteProject = {
         ...site,
+        status: nextStatus,
         name:
           typeof patch.name === 'string' && patch.name.trim().length >= 2
             ? patch.name.trim().slice(0, 80)
@@ -325,10 +428,13 @@ export async function POST(
         products: Array.isArray(patch.products) ? patch.products : site.products,
         collabShare: updatedCollab,
         updatedAt: nowIso,
+        publishedAt:
+          nextStatus === 'published' ? site.publishedAt ?? nowIso : site.publishedAt,
       };
 
       store.sites[index] = updatedSite;
       writeWorkspaceStore(store);
+      await syncSiteToCloudflareEdge(updatedSite);
 
       broadcastSiteMutationToRoom({
         siteId: id,

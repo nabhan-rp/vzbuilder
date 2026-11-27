@@ -99,7 +99,7 @@ export function WorkspaceHub({
         : 'VZ Builder';
 
   return (
-    <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 space-y-8">
+    <div className="max-w-[1200px] w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6 sm:space-y-8 overflow-x-hidden">
       {/* Hero Header + 4-Metric KPI Strip */}
       <section className="space-y-6">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
@@ -346,14 +346,40 @@ export function WorkspaceHub({
                           {serviceLabel(site.service)}
                         </td>
                         <td className="py-3 px-4">
-                          <Link
-                            href={`/preview/${encodeURIComponent(site.hostname)}`}
-                            target="_blank"
-                            className="inline-flex items-center gap-1 font-mono text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap"
-                          >
-                            <span>{site.hostname}</span>
-                            <ExternalLink className="w-3 h-3" />
-                          </Link>
+                          {site.status === 'published' ? (
+                            <div className="space-y-0.5">
+                              <a
+                                href={`https://${site.hostname}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 font-mono text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap"
+                              >
+                                <span>https://{site.hostname}</span>
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                              <div>
+                                <Link
+                                  href={`/preview/${encodeURIComponent(site.hostname)}`}
+                                  target="_blank"
+                                  className="text-[11px] text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:underline whitespace-nowrap"
+                                >
+                                  {lang === 'id' ? 'Buka Pratinjau Studio' : 'Open Studio Preview'}
+                                </Link>
+                              </div>
+                            </div>
+                          ) : (
+                            <Link
+                              href={`/preview/${encodeURIComponent(site.hostname)}`}
+                              target="_blank"
+                              className="inline-flex items-center gap-1 font-mono text-amber-700 dark:text-amber-400 hover:underline whitespace-nowrap"
+                            >
+                              <span>{site.hostname}</span>
+                              <span className="text-[10px] opacity-80">
+                                ({lang === 'id' ? 'pratinjau draf' : 'draft preview'})
+                              </span>
+                              <ExternalLink className="w-3 h-3" />
+                            </Link>
+                          )}
                           {site.shortUrl && (
                             <div className="mt-0.5">
                               <a

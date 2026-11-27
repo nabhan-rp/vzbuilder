@@ -397,8 +397,11 @@
       "rssEnabled": false,
       "monthlyViews": 420,
       "createdAt": "2026-11-24T19:00:00.000Z",
-      "updatedAt": "2026-11-25T08:15:00.000Z",
-      "publishedAt": null
+      "updatedAt": "2026-11-27T18:35:18.883Z",
+      "publishedAt": null,
+      "deletedAt": null,
+      "purgeAt": null,
+      "deletedBy": null
     }
   ],
   "jobs": [

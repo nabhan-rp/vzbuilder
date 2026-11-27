@@ -64,7 +64,12 @@ export default async function HomePage({
 }: {
   searchParams: PageSearchParams;
 }) {
-  const store = readWorkspaceStore();
+  const rawStore = readWorkspaceStore();
+  const store = {
+    ...rawStore,
+    sites: rawStore.sites.filter((s) => !s.deletedAt),
+    media: (rawStore.media ?? []).filter((m) => !m.deletedAt),
+  };
   const auth0Config = resolveAuth0Config();
   const hostHeader = await resolveRequestHostHeader(searchParams);
   const brand = resolvePortalBrandFromHostHeader(hostHeader);

@@ -11,7 +11,9 @@ export async function generateMetadata(props: {
   const { host } = await props.params;
   const decodedHost = decodeURIComponent(host).toLowerCase();
   const store = readWorkspaceStore();
-  const site = store.sites.find((s) => s.hostname.toLowerCase() === decodedHost);
+  const site = store.sites.find(
+    (s) => !s.deletedAt && s.hostname.toLowerCase() === decodedHost
+  );
 
   if (!site) {
     return {
@@ -41,7 +43,9 @@ export default async function TenantPreviewPage(props: {
   const { host } = await props.params;
   const decodedHost = decodeURIComponent(host).toLowerCase();
   const store = readWorkspaceStore();
-  const site = store.sites.find((s) => s.hostname.toLowerCase() === decodedHost);
+  const site = store.sites.find(
+    (s) => !s.deletedAt && s.hostname.toLowerCase() === decodedHost
+  );
 
   if (!site) {
     return (

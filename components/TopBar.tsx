@@ -11,6 +11,7 @@ import {
   Menu,
   Moon,
   PenLine,
+  Save,
   Send,
   ShieldCheck,
   Store,
@@ -34,6 +35,7 @@ interface TopBarProps {
   activeView: ActiveWorkspaceView;
   activeSite: SiteProject | null;
   savingSite: boolean;
+  savingDraft?: boolean;
   user: AuthSessionUser;
   onOpenMobileMenu: () => void;
   onChangeHost: (host: PortalHost) => void;
@@ -41,6 +43,7 @@ interface TopBarProps {
   onToggleTheme: () => void;
   onOpenAuth: () => void;
   onBackToHub: () => void;
+  onSaveDraftActiveSite: () => void;
   onPublishActiveSite: () => void;
   onPreviewActiveSite: () => void;
 }
@@ -82,6 +85,7 @@ export function TopBar({
   activeView,
   activeSite,
   savingSite,
+  savingDraft = false,
   user,
   onOpenMobileMenu,
   onChangeHost,
@@ -89,6 +93,7 @@ export function TopBar({
   onToggleTheme,
   onOpenAuth,
   onBackToHub,
+  onSaveDraftActiveSite,
   onPublishActiveSite,
   onPreviewActiveSite,
 }: TopBarProps) {
@@ -121,22 +126,26 @@ export function TopBar({
         ? UI_COPY[lang].nav.assets
         : activeView === 'autopost'
           ? UI_COPY[lang].nav.autopost
-          : activeView === 'legal'
-            ? UI_COPY[lang].nav.legal
-            : activeView === 'changelog'
-              ? UI_COPY[lang].nav.changelog
-              : activeView === 'moderation'
-                ? UI_COPY[lang].nav.moderation
-                : UI_COPY[lang].nav.hubAll;
+          : activeView === 'trash'
+            ? UI_COPY[lang].nav.trash
+            : activeView === 'health'
+              ? UI_COPY[lang].nav.health
+              : activeView === 'legal'
+                ? UI_COPY[lang].nav.legal
+                : activeView === 'changelog'
+                  ? UI_COPY[lang].nav.changelog
+                  : activeView === 'moderation'
+                    ? UI_COPY[lang].nav.moderation
+                    : UI_COPY[lang].nav.hubAll;
 
   return (
-    <header className="sticky top-0 z-30 h-14 border-b border-slate-200 dark:border-[#232732] bg-white/95 dark:bg-[#13161C]/95 backdrop-blur-xs px-4 flex items-center justify-between gap-4">
-      <div className="flex items-center gap-3 min-w-0">
+    <header className="sticky top-0 z-30 h-14 border-b border-slate-200 dark:border-[#232732] bg-white/95 dark:bg-[#13161C]/95 backdrop-blur-xs px-3 sm:px-4 flex items-center justify-between gap-2 sm:gap-4 max-w-full">
+      <div className="flex items-center gap-2 sm:gap-3 min-w-0">
         <button
           type="button"
           onClick={onOpenMobileMenu}
           aria-label="Buka menu navigasi"
-          className="lg:hidden p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1A1F2B] cursor-pointer"
+          className="lg:hidden p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1A1F2B] cursor-pointer shrink-0"
         >
           <Menu className="w-4 h-4" />
         </button>
@@ -145,24 +154,24 @@ export function TopBar({
           <button
             type="button"
             onClick={onBackToHub}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1A1F2B] whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1A1F2B] whitespace-nowrap shrink-0 cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>{t.backToHub}</span>
+            <span className="hidden sm:inline">{t.backToHub}</span>
           </button>
         ) : (
-          <div ref={dropdownRef} className="relative">
+          <div ref={dropdownRef} className="relative min-w-0">
             <button
               type="button"
               aria-label={t.hostSwitchAria}
               aria-haspopup="menu"
               aria-expanded={menuOpen}
               onClick={() => setMenuOpen((prev) => !prev)}
-              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] hover:border-blue-500 text-xs font-mono text-slate-800 dark:text-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] hover:border-blue-500 text-xs font-mono text-slate-800 dark:text-slate-100 whitespace-nowrap max-w-[160px] sm:max-w-none cursor-pointer"
             >
-              <span>{activeHost}</span>
+              <span className="truncate">{activeHost}</span>
               <ChevronDown
-                className={`w-3.5 h-3.5 text-slate-500 transition-transform ${
+                className={`w-3.5 h-3.5 text-slate-500 shrink-0 transition-transform ${
                   menuOpen ? 'rotate-180' : ''
                 }`}
               />
@@ -172,7 +181,7 @@ export function TopBar({
               <div
                 role="menu"
                 aria-label={t.hostSwitchAria}
-                className="absolute left-0 mt-2 w-[360px] rounded-xl border border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] shadow-lg p-1.5 z-50"
+                className="fixed sm:absolute left-3 right-3 sm:left-0 sm:right-auto top-14 sm:top-auto sm:mt-2 sm:w-[360px] max-w-[calc(100vw-1.5rem)] max-h-[75vh] overflow-y-auto rounded-xl border border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] shadow-lg p-1.5 z-50"
               >
                 <div className="px-2.5 py-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
                   {lang === 'id'
@@ -262,22 +271,35 @@ export function TopBar({
         </span>
       </div>
 
-      <div className="flex items-center gap-2 shrink-0">
+      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
         {activeView === 'editor' && activeSite ? (
           <>
             <button
               type="button"
               onClick={onPreviewActiveSite}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1A1F2B] whitespace-nowrap shrink-0 cursor-pointer"
+              title={t.previewSite}
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1A1F2B] whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Eye className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{t.previewSite}</span>
+              <span className="hidden md:inline">{t.previewSite}</span>
             </button>
             <button
               type="button"
-              disabled={savingSite}
+              disabled={savingSite || savingDraft}
+              onClick={onSaveDraftActiveSite}
+              title={t.saveDraft}
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 hover:bg-amber-100 dark:hover:bg-amber-950/50 disabled:opacity-60 text-amber-800 dark:text-amber-300 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">
+                {savingDraft ? t.savingDraft : t.saveDraft}
+              </span>
+            </button>
+            <button
+              type="button"
+              disabled={savingSite || savingDraft}
               onClick={onPublishActiveSite}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Send className="w-3.5 h-3.5" />
               <span>{savingSite ? t.publishing : t.publish}</span>
