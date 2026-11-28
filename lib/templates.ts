@@ -1,7 +1,18 @@
+import {
+  BLOG_LAYOUT_STYLES,
+  BUILDER_LAYOUT_STYLES,
+  BUSINESS_LAYOUT_STYLES,
+  EXTRA_BLOG_TEMPLATES,
+  EXTRA_BUILDER_TEMPLATES,
+  EXTRA_BUSINESS_TEMPLATES,
+} from './creativeTemplates';
 import type {
   AdvancedDesignConfig,
+  BlogLayoutStyle,
   BlogTemplateSettings,
+  BuilderLayoutStyle,
   BuilderTemplateSettings,
+  BusinessLayoutStyle,
   BusinessTemplateSettings,
   CustomCodeConfig,
   ServiceType,
@@ -10,6 +21,7 @@ import type {
   SiteBlock,
   SiteProject,
   SiteThemeConfig,
+  TemplateStyleFamily,
 } from './types';
 
 export interface SiteThemePreset {
@@ -25,6 +37,7 @@ export interface SiteTemplateBase {
   service: ServiceType;
   name: string;
   category: string;
+  styleFamily?: TemplateStyleFamily;
   tagline: string;
   theme: SiteThemeConfig;
   buildBlocks: (siteName: string, hostname: string) => SiteBlock[];
@@ -51,6 +64,7 @@ export type SiteTemplateDefinition =
   | BlogSiteTemplate;
 
 export const DEFAULT_BUILDER_SETTINGS: BuilderTemplateSettings = {
+  layoutStyle: 'classic_stack',
   containerWidth: 'standard',
   heroVariant: 'split',
   showSectionIndex: false,
@@ -58,6 +72,7 @@ export const DEFAULT_BUILDER_SETTINGS: BuilderTemplateSettings = {
 };
 
 export const DEFAULT_BUSINESS_SETTINGS: BusinessTemplateSettings = {
+  layoutStyle: 'classic_stack',
   catalogColumns: 3,
   showStockCount: true,
   showSku: true,
@@ -66,6 +81,7 @@ export const DEFAULT_BUSINESS_SETTINGS: BusinessTemplateSettings = {
 };
 
 export const DEFAULT_BLOG_SETTINGS: BlogTemplateSettings = {
+  layoutStyle: 'classic_stack',
   feedLayout: 'grid',
   showReadingTime: true,
   showAuthorMeta: true,
@@ -73,11 +89,35 @@ export const DEFAULT_BLOG_SETTINGS: BlogTemplateSettings = {
   showRssButton: true,
 };
 
+function isValidBuilderLayoutStyle(val: unknown): val is BuilderLayoutStyle {
+  return (
+    typeof val === 'string' &&
+    (BUILDER_LAYOUT_STYLES as readonly string[]).includes(val)
+  );
+}
+
+function isValidBusinessLayoutStyle(val: unknown): val is BusinessLayoutStyle {
+  return (
+    typeof val === 'string' &&
+    (BUSINESS_LAYOUT_STYLES as readonly string[]).includes(val)
+  );
+}
+
+function isValidBlogLayoutStyle(val: unknown): val is BlogLayoutStyle {
+  return (
+    typeof val === 'string' &&
+    (BLOG_LAYOUT_STYLES as readonly string[]).includes(val)
+  );
+}
+
 export function sanitizeBuilderSettings(
   input: Partial<BuilderTemplateSettings> | undefined,
   fallback: BuilderTemplateSettings = DEFAULT_BUILDER_SETTINGS
 ): BuilderTemplateSettings {
   return {
+    layoutStyle: isValidBuilderLayoutStyle(input?.layoutStyle)
+      ? input.layoutStyle
+      : (fallback.layoutStyle ?? 'classic_stack'),
     containerWidth:
       input?.containerWidth === 'compact' ||
       input?.containerWidth === 'standard' ||
@@ -114,6 +154,9 @@ export function sanitizeBusinessSettings(
       ? input.promoBanner.trim().slice(0, 140)
       : fallback.promoBanner;
   return {
+    layoutStyle: isValidBusinessLayoutStyle(input?.layoutStyle)
+      ? input.layoutStyle
+      : (fallback.layoutStyle ?? 'classic_stack'),
     catalogColumns:
       input?.catalogColumns === 2 || input?.catalogColumns === 3
         ? input.catalogColumns
@@ -134,6 +177,9 @@ export function sanitizeBlogSettings(
   fallback: BlogTemplateSettings = DEFAULT_BLOG_SETTINGS
 ): BlogTemplateSettings {
   return {
+    layoutStyle: isValidBlogLayoutStyle(input?.layoutStyle)
+      ? input.layoutStyle
+      : (fallback.layoutStyle ?? 'classic_stack'),
     feedLayout:
       input?.feedLayout === 'grid' ||
       input?.feedLayout === 'list' ||
@@ -1581,6 +1627,7 @@ export const BUILDER_TEMPLATES: readonly BuilderSiteTemplate[] = [
       },
     ],
   },
+  ...EXTRA_BUILDER_TEMPLATES,
 ];
 
 // =============================================================================
@@ -2285,6 +2332,7 @@ export const BUSINESS_TEMPLATES: readonly BusinessSiteTemplate[] = [
       },
     ],
   },
+  ...EXTRA_BUSINESS_TEMPLATES,
 ];
 
 // =============================================================================
@@ -2830,6 +2878,7 @@ export const BLOG_TEMPLATES: readonly BlogSiteTemplate[] = [
       },
     ],
   },
+  ...EXTRA_BLOG_TEMPLATES,
 ];
 
 // =============================================================================
@@ -2880,30 +2929,41 @@ export function findTemplateForService(
   );
 }
 
+export type TemplateApplyMode = 'style_only' | 'replace_blocks';
+
 /**
  * Strictly applies a template ONLY when template.service === site.service.
  * Cross-service template IDs are rejected (site is returned unchanged) and only
  * the active service's isolated template settings are written.
+ *
+ * When `options.mode === 'style_only'`, theme + layoutStyle + service settings
+ * are applied while preserving existing `site.blocks`, `site.posts`, and `site.products`.
  */
 export function applyTemplateToSite(
   site: SiteProject,
-  templateId: string
+  templateId: string,
+  options?: { mode?: TemplateApplyMode }
 ): SiteProject {
   const tpl = findTemplateForService(site.service, templateId);
   if (!tpl) return site;
+
+  const mode: TemplateApplyMode = options?.mode ?? 'replace_blocks';
 
   const baseUpdated: SiteProject = {
     ...site,
     templateId: tpl.id,
     theme: { ...tpl.theme },
-    blocks: tpl.buildBlocks(site.name, site.hostname),
+    blocks:
+      mode === 'style_only' && site.blocks.length > 0
+        ? site.blocks
+        : tpl.buildBlocks(site.name, site.hostname),
     updatedAt: new Date().toISOString(),
   };
 
   if (tpl.service === 'builder') {
     return {
       ...baseUpdated,
-      builderSettings: { ...tpl.defaultSettings },
+      builderSettings: sanitizeBuilderSettings(tpl.defaultSettings),
       businessSettings: undefined,
       blogSettings: undefined,
     };
@@ -2912,7 +2972,7 @@ export function applyTemplateToSite(
   if (tpl.service === 'business') {
     return {
       ...baseUpdated,
-      businessSettings: { ...tpl.defaultSettings },
+      businessSettings: sanitizeBusinessSettings(tpl.defaultSettings),
       builderSettings: undefined,
       blogSettings: undefined,
     };
@@ -2920,7 +2980,7 @@ export function applyTemplateToSite(
 
   return {
     ...baseUpdated,
-    blogSettings: { ...tpl.defaultSettings },
+    blogSettings: sanitizeBlogSettings(tpl.defaultSettings),
     builderSettings: undefined,
     businessSettings: undefined,
   };

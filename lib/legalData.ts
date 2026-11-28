@@ -178,6 +178,34 @@ export const LEGAL_DOCS: Record<
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: 'v0.6.0-dev',
+    date: '2026-11-28',
+    status: 'under_development',
+    category: 'builder',
+    title: {
+      id: '+24 Template Kreatif Independen (60 Total) & Mesin Multi-Layout Struktural',
+      en: '+24 Independent Creative Templates (60 Total) & Structural Multi-Layout Engine',
+    },
+    summary: {
+      id: 'Setiap layanan (VZ Web Builder, VZ Business, Go-Blog) kini memiliki 20 template terpisah dengan 9 arsitektur layout struktural berbeda — tampil 100% identik di Studio maupun subdomain publik live.',
+      en: 'Each service (VZ Web Builder, VZ Business, Go-Blog) now offers 20 isolated templates across 9 distinct structural layout architectures — rendered 100% identically in Studio and live public subdomains.',
+    },
+    items: {
+      id: [
+        'Penambahan 8 template baru per layanan (total 20 per layanan / 60 keseluruhan) yang sepenuhnya terisolasi lintas layanan: Elementor Full-Bleed, Nuxt Dark Bento, PHP Portal 2–3 Kolom Boxed, Koran Broadsheet & Docs Sidebar Kiri, Neo-Brutalist, Retro Web 1.0 / Tabel Harga, dan Split-Screen Sticky.',
+        'Pembaruan mesin render TenantSiteRenderer & routing worker publik agar sidebar interaktif, grid Bento, panel keranjang 3-kolom, tabel harga monospace, serta tampilan baca artikel (/post/<slug>) identik penuh antara pratinjau Studio dan subdomain live (*.kaca.blog, *.orgz.top, *.kopi.pw, *.jajanan.online).',
+        'Dialog konfirmasi aman 2 opsi saat berganti template: "Terapkan Layout & Gaya Saja (Konten Aman)" untuk menjaga blok/artikel/produk yang sudah ada, atau "Terapkan + Reset Blok Bawaan".',
+        'Filter Gaya Layout, pratinjau wireframe arsitektur per kartu template, serta pemilih Kerangka Layout mandiri di tab Template & Desain.',
+      ],
+      en: [
+        'Added 8 new templates per service (20 per service / 60 total) with strict cross-service isolation: Elementor Full-Bleed, Nuxt Dark Bento, Classic PHP 2–3 Column Boxed Portals, Broadsheet Newspaper & Left Docs Sidebar, Neo-Brutalist, Retro Web 1.0 / Price-List Table, and Sticky Split-Screen.',
+        'Upgraded TenantSiteRenderer and public Worker routing so interactive sidebars, Bento grids, 3-column wholesale cart panels, monospace price-lists, and /post/<slug> readers render 100% identically across Studio Preview and live subdomains.',
+        'Safe 2-option template switching modal: "Apply Layout & Style Only (Keep Content)" vs "Apply + Reset Starter Blocks".',
+        'Added Layout Style Family filters, architectural wireframe previews per template card, and an independent Layout Shell selector in the Templates & Design tab.',
+      ],
+    },
+  },
+  {
     version: 'v0.5.0-dev',
     date: '2026-11-27',
     status: 'under_development',

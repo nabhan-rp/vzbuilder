@@ -125,7 +125,7 @@ export default async function TenantPreviewPage(props: {
           __html: JSON.stringify(seo.jsonLd).replace(/</g, '\\u003c'),
         }}
       />
-      <TenantSiteRenderer site={site} />
+      <TenantSiteRenderer site={site} initialPostSlug={postSlug} />
     </>
   );
 }

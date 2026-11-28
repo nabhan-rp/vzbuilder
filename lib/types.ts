@@ -147,7 +147,50 @@ export interface SiteThemeConfig {
   borderRadius: 'sharp' | 'medium' | 'soft';
 }
 
+export type TemplateStyleFamily =
+  | 'standard'
+  | 'elementor'
+  | 'nuxt'
+  | 'php_classic'
+  | 'editorial_docs'
+  | 'brutalist_retro'
+  | 'split';
+
+export type BuilderLayoutStyle =
+  | 'classic_stack'
+  | 'elementor_bands'
+  | 'nuxt_bento'
+  | 'php_classic_portal'
+  | 'docs_sidebar'
+  | 'neo_brutalist'
+  | 'retro_terminal'
+  | 'split_viewport'
+  | 'editorial_monograph';
+
+export type BusinessLayoutStyle =
+  | 'classic_stack'
+  | 'elementor_store'
+  | 'nuxt_showcase'
+  | 'php_katalog_klasik'
+  | 'marketplace_portal'
+  | 'editorial_boutique'
+  | 'neo_brutalist_drop'
+  | 'retro_mart'
+  | 'split_lookbook';
+
+export type BlogLayoutStyle =
+  | 'classic_stack'
+  | 'elementor_magazine'
+  | 'nuxt_devblog'
+  | 'php_portal_berita'
+  | 'koran_broadsheet'
+  | 'docs_handbook'
+  | 'neo_brutalist_zine'
+  | 'retro_weblog'
+  | 'split_journal';
+
 export interface BuilderTemplateSettings {
+  layoutStyle?: BuilderLayoutStyle;
   containerWidth: 'compact' | 'standard' | 'wide';
   heroVariant: 'split' | 'centered' | 'editorial';
   showSectionIndex: boolean;
@@ -155,6 +198,7 @@ export interface BuilderTemplateSettings {
 }
 
 export interface BusinessTemplateSettings {
+  layoutStyle?: BusinessLayoutStyle;
   catalogColumns: 2 | 3;
   showStockCount: boolean;
   showSku: boolean;
@@ -163,6 +207,7 @@ export interface BusinessTemplateSettings {
 }
 
 export interface BlogTemplateSettings {
+  layoutStyle?: BlogLayoutStyle;
   feedLayout: 'grid' | 'list' | 'magazine';
   showReadingTime: boolean;
   showAuthorMeta: boolean;

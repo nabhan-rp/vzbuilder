@@ -4,10 +4,14 @@ import { useState } from 'react';
 import {
   ArrowLeft,
   BookOpen,
+  ChevronRight,
   ExternalLink,
+  FolderOpen,
+  Hash,
   Rss,
   ShoppingBag,
   ShoppingCart,
+  Tag,
   Trash2,
   X,
 } from 'lucide-react';
@@ -16,6 +20,7 @@ import {
   buildSandboxedCodeSrcDoc,
 } from '@/lib/codeValidator';
 import { sanitizeHref, sanitizeMediaImageUrl } from '@/lib/domainRules';
+import { getContrastTextHex } from '@/lib/creativeTemplates';
 import {
   DEFAULT_ADVANCED_DESIGN,
   resolveBlogSettings,
@@ -27,6 +32,7 @@ import type {
   AnalyticsEventRecord,
   BlogPost,
   MarketplaceProduct,
+  SiteBlock,
   SiteProject,
 } from '@/lib/types';
 
@@ -41,11 +47,27 @@ function estimateReadMinutes(post: BlogPost): number {
 interface TenantSiteRendererProps {
   site: SiteProject;
   compactFrame?: boolean;
+  initialPostSlug?: string;
   onExitPreview?: () => void;
 }
 
-function SimpleSafeMarkdown({ text }: { text: string }) {
+function SimpleSafeMarkdown({
+  text,
+  dropCap = false,
+}: {
+  text: string;
+  dropCap?: boolean;
+}) {
   const lines = text.split('\n');
+  const firstParagraphIndex = lines.findIndex((line) => {
+    const t = line.trim();
+    return (
+      t.length > 0 &&
+      !t.startsWith('### ') &&
+      !t.startsWith('## ') &&
+      !t.startsWith('- ')
+    );
+  });
   return (
     <div className="space-y-3 text-sm sm:text-base leading-relaxed">
       {lines.map((line, idx) => {
@@ -75,7 +97,19 @@ function SimpleSafeMarkdown({ text }: { text: string }) {
             </div>
           );
         }
-        return <p key={idx}>{trimmed}</p>;
+        const applyDropCap = dropCap && idx === firstParagraphIndex;
+        return (
+          <p
+            key={idx}
+            className={
+              applyDropCap
+                ? 'first-letter:float-left first-letter:mr-2.5 first-letter:font-display first-letter:text-4xl first-letter:font-bold first-letter:leading-none'
+                : undefined
+            }
+          >
+            {trimmed}
+          </p>
+        );
       })}
     </div>
   );
@@ -84,45 +118,108 @@ function SimpleSafeMarkdown({ text }: { text: string }) {
 export function TenantSiteRenderer({
   site,
   compactFrame = false,
+  initialPostSlug,
   onExitPreview,
 }: TenantSiteRendererProps) {
-  const [activePost, setActivePost] = useState<BlogPost | null>(null);
-  const [cart, setCart] = useState<Array<{ product: MarketplaceProduct; qty: number }>>([]);
+  const publishedPosts = site.posts.filter((p) => p.status === 'published');
+  const activeProducts = site.products.filter((p) => p.status === 'active');
+
+  const [activePost, setActivePost] = useState<BlogPost | null>(() => {
+    if (!initialPostSlug) return null;
+    return (
+      site.posts.find(
+        (p) =>
+          p.status === 'published' &&
+          p.slug.toLowerCase() === initialPostSlug.toLowerCase()
+      ) ?? null
+    );
+  });
+  const [selectedFilter, setSelectedFilter] = useState<string>('all');
+  const [cart, setCart] = useState<
+    Array<{ product: MarketplaceProduct; qty: number }>
+  >([]);
   const [cartOpen, setCartOpen] = useState(false);
   const [checkoutDone, setCheckoutDone] = useState(false);
-
-  const isDark = site.theme.surfaceMode === 'dark';
-  const accent = /^#[0-9a-fA-F]{6}$/.test(site.theme.accentHex)
-    ? site.theme.accentHex
-    : '#2563EB';
-  const radiusClass =
-    site.theme.borderRadius === 'sharp'
-      ? 'rounded-md'
-      : site.theme.borderRadius === 'soft'
-        ? 'rounded-2xl'
-        : 'rounded-xl';
-
-  const fontClass =
-    site.theme.fontStyle === 'mono'
-      ? 'font-mono'
-      : site.theme.fontStyle === 'editorial'
-        ? 'tracking-normal'
-        : 'tracking-tight';
 
   // Strictly resolve ONLY the active service's isolated template settings
   const builderCfg = site.service === 'builder' ? resolveBuilderSettings(site) : null;
   const businessCfg = site.service === 'business' ? resolveBusinessSettings(site) : null;
   const blogCfg = site.service === 'blog' ? resolveBlogSettings(site) : null;
 
+  const activeLayoutStyle: string =
+    site.service === 'builder'
+      ? (builderCfg?.layoutStyle ?? 'classic_stack')
+      : site.service === 'business'
+        ? (businessCfg?.layoutStyle ?? 'classic_stack')
+        : (blogCfg?.layoutStyle ?? 'classic_stack');
+
+  const isElementor =
+    activeLayoutStyle === 'elementor_bands' ||
+    activeLayoutStyle === 'elementor_store' ||
+    activeLayoutStyle === 'elementor_magazine';
+  const isNuxt =
+    activeLayoutStyle === 'nuxt_bento' ||
+    activeLayoutStyle === 'nuxt_showcase' ||
+    activeLayoutStyle === 'nuxt_devblog';
+  const isPhpPortal3Col =
+    activeLayoutStyle === 'php_classic_portal' ||
+    activeLayoutStyle === 'marketplace_portal' ||
+    activeLayoutStyle === 'php_portal_berita';
+  const isPhpCatalog2Col = activeLayoutStyle === 'php_katalog_klasik';
+  const isPhpBoxed = isPhpPortal3Col || isPhpCatalog2Col;
+  const isDocsSidebar =
+    activeLayoutStyle === 'docs_sidebar' || activeLayoutStyle === 'docs_handbook';
+  const isBroadsheet = activeLayoutStyle === 'koran_broadsheet';
+  const isEditorialPaper =
+    activeLayoutStyle === 'editorial_monograph' ||
+    activeLayoutStyle === 'editorial_boutique' ||
+    isBroadsheet;
+  const isNeoBrutalist =
+    activeLayoutStyle === 'neo_brutalist' ||
+    activeLayoutStyle === 'neo_brutalist_drop' ||
+    activeLayoutStyle === 'neo_brutalist_zine';
+  const isRetro =
+    activeLayoutStyle === 'retro_terminal' ||
+    activeLayoutStyle === 'retro_mart' ||
+    activeLayoutStyle === 'retro_weblog';
+  const isSplitScreen =
+    activeLayoutStyle === 'split_viewport' ||
+    activeLayoutStyle === 'split_lookbook' ||
+    activeLayoutStyle === 'split_journal';
+
+  const isDark = isNuxt ? true : site.theme.surfaceMode === 'dark';
+  const accent = /^#[0-9a-fA-F]{6}$/.test(site.theme.accentHex)
+    ? site.theme.accentHex
+    : '#2563EB';
+
+  const radiusClass = isNeoBrutalist || isRetro || isBroadsheet || isPhpBoxed
+    ? 'rounded-none'
+    : site.theme.borderRadius === 'sharp'
+      ? 'rounded-md'
+      : site.theme.borderRadius === 'soft'
+        ? 'rounded-2xl'
+        : 'rounded-xl';
+
+  const fontClass =
+    isRetro || site.theme.fontStyle === 'mono'
+      ? 'font-mono'
+      : isEditorialPaper || site.theme.fontStyle === 'editorial'
+        ? 'tracking-normal'
+        : 'tracking-tight';
+
   const containerWidthClass =
-    builderCfg?.containerWidth === 'compact'
-      ? 'max-w-3xl'
-      : builderCfg?.containerWidth === 'wide'
-        ? 'max-w-6xl'
-        : 'max-w-5xl';
+    isElementor || isNuxt || isPhpBoxed || isDocsSidebar || isSplitScreen
+      ? 'max-w-6xl'
+      : builderCfg?.containerWidth === 'compact'
+        ? 'max-w-3xl'
+        : builderCfg?.containerWidth === 'wide'
+          ? 'max-w-6xl'
+          : 'max-w-5xl';
 
   const showHeaderRss =
     site.rssEnabled && (blogCfg ? blogCfg.showRssButton : true);
+
+  const accentTextColor = getContrastTextHex(accent);
 
   const primaryCtaStyle =
     builderCfg?.ctaStyle === 'outline'
@@ -133,13 +230,15 @@ export function TenantSiteRenderer({
         }
       : {
           backgroundColor: accent,
-          color: '#FFFFFF',
+          color: accentTextColor,
         };
-  const primaryCtaBorderClass =
-    builderCfg?.ctaStyle === 'outline' ? 'border-2' : '';
-
-  const publishedPosts = site.posts.filter((p) => p.status === 'published');
-  const activeProducts = site.products.filter((p) => p.status === 'active');
+  const primaryCtaBorderClass = isNeoBrutalist
+    ? isDark
+      ? 'border-2 border-slate-100 shadow-[3px_3px_0_0_#E2E8F0]'
+      : 'border-2 border-slate-950 shadow-[3px_3px_0_0_#0F172A]'
+    : builderCfg?.ctaStyle === 'outline'
+      ? 'border-2'
+      : '';
 
   const advDesign = {
     ...DEFAULT_ADVANCED_DESIGN,
@@ -169,10 +268,87 @@ export function TenantSiteRenderer({
     advDesign.sectionSpacing === 'compact'
       ? 'py-6 space-y-8'
       : advDesign.sectionSpacing === 'airy'
-        ? 'py-14 space-y-16'
-        : 'py-10 space-y-12';
+        ? 'py-12 space-y-14'
+        : 'py-8 space-y-10';
 
-  const trackFirstParty = (eventType: AnalyticsEventRecord['eventType'], path = '/') => {
+  const cardSurfaceClass = isNeoBrutalist
+    ? isDark
+      ? 'bg-[#12151E] border-2 border-slate-100 shadow-[4px_4px_0_0_#E2E8F0]'
+      : 'bg-white border-2 border-slate-950 shadow-[4px_4px_0_0_#0F172A]'
+    : isNuxt
+      ? 'bg-white/[0.03] border border-white/10 backdrop-blur-sm'
+      : isRetro
+        ? isDark
+          ? 'bg-[#0C110E] border border-emerald-500/35'
+          : 'bg-white border border-slate-900'
+        : isEditorialPaper
+          ? isDark
+            ? 'bg-[#171614] border border-stone-700/70'
+            : 'bg-[#FFFDF9] border border-stone-300/80'
+          : isPhpBoxed
+            ? isDark
+              ? 'bg-[#141821] border border-slate-700'
+              : 'bg-white border border-slate-300'
+            : isDark
+              ? 'bg-[#13161C] border border-[#232732]'
+              : 'bg-white border border-slate-200';
+
+  const mutedTextClass = isDark
+    ? 'text-slate-300'
+    : isEditorialPaper
+      ? 'text-stone-600'
+      : 'text-slate-600';
+
+  const rootBgClass = isNuxt
+    ? 'bg-[#090D16] text-slate-100'
+    : isNeoBrutalist
+      ? isDark
+        ? 'bg-[#0C0E14] text-slate-100'
+        : 'bg-[#FAF7F0] text-slate-950'
+      : isEditorialPaper
+        ? isDark
+          ? 'bg-[#12110F] text-stone-100'
+          : 'bg-[#FBF9F5] text-stone-900'
+        : isRetro
+          ? isDark
+            ? 'bg-[#070B08] text-emerald-100'
+            : 'bg-[#F4F4EE] text-slate-950'
+          : isPhpBoxed
+            ? isDark
+              ? 'bg-[#080B12] text-slate-100'
+              : 'bg-[#E5E9F0] text-slate-900'
+            : isDark
+              ? 'bg-[#0B0D11] text-slate-100'
+              : 'bg-[#FAFAFA] text-slate-900';
+
+  const productCategories = Array.from(
+    new Set(activeProducts.map((p) => p.category).filter(Boolean))
+  );
+  const postTags = Array.from(
+    new Set(publishedPosts.flatMap((p) => p.tags).filter(Boolean))
+  );
+
+  const effectiveFilter =
+    selectedFilter === 'all' ||
+    (site.service === 'business' && productCategories.includes(selectedFilter)) ||
+    (site.service === 'blog' && postTags.includes(selectedFilter))
+      ? selectedFilter
+      : 'all';
+
+  const filteredProducts =
+    effectiveFilter === 'all'
+      ? activeProducts
+      : activeProducts.filter((p) => p.category === effectiveFilter);
+
+  const filteredPosts =
+    effectiveFilter === 'all'
+      ? publishedPosts
+      : publishedPosts.filter((p) => p.tags.includes(effectiveFilter));
+
+  const trackFirstParty = (
+    eventType: AnalyticsEventRecord['eventType'],
+    path = '/'
+  ) => {
     if (compactFrame) return;
     if (site.analyticsConfig?.enabled === false) return;
     try {
@@ -194,7 +370,11 @@ export function TenantSiteRenderer({
   const renderAdsForPlacement = (placement: AdSlotPlacement) => {
     if (!site.adsConfig?.enabled) return null;
     const slots = (site.adsConfig.slots ?? []).filter(
-      (s) => s.enabled && s.provider === 'external' && s.placement === placement && s.codeHtml.trim()
+      (s) =>
+        s.enabled &&
+        s.provider === 'external' &&
+        s.placement === placement &&
+        s.codeHtml.trim()
     );
     if (slots.length === 0) return null;
     return (
@@ -202,9 +382,7 @@ export function TenantSiteRenderer({
         {slots.map((slot) => (
           <div
             key={slot.id}
-            className={`overflow-hidden border ${radiusClass} ${
-              isDark ? 'border-[#232732] bg-[#13161C]' : 'border-slate-200 bg-white'
-            }`}
+            className={`overflow-hidden ${radiusClass} ${cardSurfaceClass}`}
           >
             <iframe
               title={slot.label}
@@ -230,7 +408,9 @@ export function TenantSiteRenderer({
       }
       return [...prev, { product, qty: 1 }];
     });
-    setCartOpen(true);
+    if (activeLayoutStyle !== 'marketplace_portal') {
+      setCartOpen(true);
+    }
     trackFirstParty('cart_add', `/product/${product.sku.toLowerCase()}`);
   };
 
@@ -238,746 +418,1664 @@ export function TenantSiteRenderer({
     setCart((prev) => prev.filter((i) => i.product.id !== productId));
   };
 
-  const cartTotal = cart.reduce((sum, item) => sum + item.product.priceIdr * item.qty, 0);
+  const cartTotal = cart.reduce(
+    (sum, item) => sum + item.product.priceIdr * item.qty,
+    0
+  );
   const cartCount = cart.reduce((sum, item) => sum + item.qty, 0);
   const visibleBlocks = site.blocks.filter((b) => b.visible);
+  const primaryDisplayHost =
+    site.customDomains?.find((d) => d.isPrimary && d.status === 'verified')
+      ?.hostname ?? site.hostname;
 
-  return (
-    <div
-      style={{
-        ...(customBg ? { backgroundColor: customBg } : {}),
-        ...(customText ? { color: customText } : {}),
-      }}
-      className={`${
-        isDark ? 'bg-[#0B0D11] text-slate-100' : 'bg-[#FAFAFA] text-slate-900'
-      } ${fontScaleClass} ${compactFrame ? 'min-h-[600px]' : 'min-h-screen'} flex flex-col`}
-    >
-      {/* Tenant Site Top Navigation */}
-      <header
-        className={`border-b ${
-          isDark
-            ? 'border-[#232732] bg-[#13161C]'
-            : 'border-slate-200 bg-white'
-        }`}
-      >
-        <div className={`${containerWidthClass} mx-auto px-5 py-4 flex items-center justify-between gap-4`}>
-          <div className="flex items-center gap-3 min-w-0">
-            {onExitPreview && (
-              <button
-                type="button"
-                onClick={onExitPreview}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border ${radiusClass} transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  isDark
-                    ? 'border-[#2D3342] text-slate-200 hover:bg-[#1C202B]'
-                    : 'border-slate-200 text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Studio</span>
-              </button>
-            )}
-            <span className="font-display font-bold text-base truncate">
-              {site.name}
-            </span>
-          </div>
+  const openPost = (post: BlogPost) => {
+    setActivePost(post);
+    trackFirstParty('article_read', `/post/${post.slug}`);
+  };
 
-          <div className="flex items-center gap-4 shrink-0">
-            {advDesign.customNavLinks.length > 0 && (
-              <nav aria-label="Navigasi situs" className="hidden md:flex items-center gap-3 text-xs font-medium">
-                {advDesign.customNavLinks.map((lnk, idx) => (
-                  <a
-                    key={lnk.id || `${lnk.label}-${idx}`}
-                    href={sanitizeHref(lnk.href)}
-                    className="hover:underline opacity-85 hover:opacity-100"
-                  >
-                    {lnk.label}
-                  </a>
-                ))}
-              </nav>
-            )}
-            <span
-              className="hidden sm:inline font-mono text-xs truncate max-w-[240px]"
-              style={{ color: accent }}
-            >
-              https://{site.customDomains?.find((d) => d.isPrimary && d.status === 'verified')?.hostname ?? site.hostname}
-            </span>
-            {showHeaderRss && (
-              <a
-                href={`/api/tenant/${encodeURIComponent(site.hostname)}?format=rss`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className={`inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 ${
-                  isDark
-                    ? 'text-slate-300 hover:text-white'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <Rss className="w-3.5 h-3.5" />
-                <span>RSS</span>
-              </a>
-            )}
-            {site.service === 'business' && (
-              <button
-                type="button"
-                onClick={() => setCartOpen(true)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white ${radiusClass} whitespace-nowrap shrink-0 cursor-pointer`}
-                style={{ backgroundColor: accent }}
-              >
-                <ShoppingCart className="w-3.5 h-3.5" />
-                <span className="tabular-nums">Keranjang ({cartCount})</span>
-              </button>
-            )}
-          </div>
-        </div>
-      </header>
+  // ===========================================================================
+  // REUSABLE BLOCK RENDERER (Adapts structurally to activeLayoutStyle)
+  // ===========================================================================
 
-      {/* Main Content */}
-      <main className={`flex-1 ${containerWidthClass} w-full mx-auto px-5 ${spacingClass}`}>
-        {renderAdsForPlacement('header_banner')}
-        {activePost ? (
-          <article
-            className={`p-6 sm:p-8 border ${radiusClass} ${
-              isDark
-                ? 'bg-[#13161C] border-[#232732]'
-                : 'bg-white border-slate-200'
-            }`}
+  const renderSingleBlock = (block: SiteBlock, blockIdx: number) => {
+    const sectionPrefix =
+      builderCfg?.showSectionIndex && block.type !== 'hero'
+        ? `${String(blockIdx).padStart(2, '0')} · `
+        : '';
+
+    const blockAnchorId =
+      block.type === 'blog_feed'
+        ? 'blog-feed'
+        : block.type === 'catalog'
+          ? 'catalog'
+          : `sec-${block.id}`;
+
+    // 1. HERO BLOCK
+    if (block.type === 'hero') {
+      const isCenteredHero =
+        isBroadsheet ||
+        isNuxt ||
+        (builderCfg
+          ? builderCfg.heroVariant === 'centered'
+          : block.alignment === 'center');
+      const isEditorialHero =
+        isEditorialPaper || builderCfg?.heroVariant === 'editorial';
+      const heroImage = sanitizeMediaImageUrl(block.imageUrl);
+      const isSplitHero =
+        (isElementor || builderCfg?.heroVariant === 'split') &&
+        Boolean(heroImage);
+
+      if (isBroadsheet) {
+        return (
+          <section
+            key={block.id}
+            id={blockAnchorId}
+            className="py-5 border-b-2 border-stone-900 dark:border-stone-200 text-center space-y-2"
           >
-            <button
-              type="button"
-              onClick={() => setActivePost(null)}
-              className="inline-flex items-center gap-1.5 text-xs font-medium mb-6 cursor-pointer hover:underline"
-              style={{ color: accent }}
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Kembali ke daftar artikel</span>
-            </button>
-            <div className="flex flex-wrap items-center gap-2 text-xs opacity-70 mb-3 font-mono">
-              {(!blogCfg || blogCfg.showAuthorMeta) && (
-                <>
-                  <span>{activePost.authorName}</span>
-                  <span aria-hidden="true">·</span>
-                </>
+            {block.eyebrow && (
+              <p className="font-mono text-[11px] uppercase tracking-[0.2em] opacity-75">
+                {block.eyebrow}
+              </p>
+            )}
+            <h1 className="font-display text-3xl sm:text-5xl font-bold tracking-tight text-balance leading-tight">
+              {block.heading}
+            </h1>
+            {block.subheading && (
+              <p className={`max-w-2xl mx-auto text-sm sm:text-base ${mutedTextClass}`}>
+                {block.subheading}
+              </p>
+            )}
+          </section>
+        );
+      }
+
+      if (isRetro) {
+        return (
+          <section
+            key={block.id}
+            id={blockAnchorId}
+            className={`p-5 ${cardSurfaceClass} ${radiusClass} font-mono space-y-3`}
+          >
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-current/20 text-xs">
+              <span style={{ color: accent }}>
+                {block.eyebrow || `~/index/${primaryDisplayHost}`}
+              </span>
+              <span className="opacity-60">HTTP/200 · READY</span>
+            </div>
+            <h1 className="text-xl sm:text-2xl font-bold leading-snug">
+              {block.heading}
+            </h1>
+            {block.subheading && (
+              <p className={`text-xs sm:text-sm leading-relaxed ${mutedTextClass}`}>
+                {block.subheading}
+              </p>
+            )}
+            {block.ctaLabel && (
+              <div className="pt-1 flex flex-wrap gap-2">
+                <a
+                  href={sanitizeHref(block.ctaHref)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold border"
+                  style={{ borderColor: accent, color: accent }}
+                >
+                  <span>&gt; {block.ctaLabel}</span>
+                </a>
+              </div>
+            )}
+          </section>
+        );
+      }
+
+      return (
+        <section
+          key={block.id}
+          id={blockAnchorId}
+          className={`${
+            isPhpBoxed
+              ? `p-6 ${cardSurfaceClass}`
+              : isNeoBrutalist
+                ? `p-6 sm:p-8 ${cardSurfaceClass}`
+                : isNuxt
+                  ? 'py-10 sm:py-14'
+                  : 'py-6 sm:py-10'
+          } ${isCenteredHero && !isSplitHero ? 'text-center max-w-3xl mx-auto' : ''} ${
+            isEditorialHero && !isPhpBoxed && !isNeoBrutalist
+              ? 'border-t-2 pt-7'
+              : ''
+          }`}
+          style={
+            isEditorialHero && !isPhpBoxed && !isNeoBrutalist
+              ? { borderColor: accent }
+              : undefined
+          }
+        >
+          <div
+            className={
+              isSplitHero
+                ? 'grid grid-cols-1 md:grid-cols-12 gap-8 items-center'
+                : ''
+            }
+          >
+            <div className={isSplitHero ? 'md:col-span-7' : ''}>
+              {block.eyebrow && (
+                <p
+                  className="font-mono text-xs font-semibold mb-3"
+                  style={{ color: accent }}
+                >
+                  {block.eyebrow}
+                </p>
               )}
-              <span>{(activePost.publishedAt ?? activePost.updatedAt).slice(0, 10)}</span>
-              {(!blogCfg || blogCfg.showReadingTime) && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="tabular-nums">~{estimateReadMinutes(activePost)} mnt baca</span>
-                </>
+              <h1
+                className={`font-display ${
+                  isNuxt || isElementor
+                    ? 'text-3xl sm:text-5xl'
+                    : 'text-2xl sm:text-4xl'
+                } font-bold text-balance leading-[1.12] ${fontClass}`}
+              >
+                {block.heading}
+              </h1>
+              {block.subheading && (
+                <p
+                  className={`mt-4 text-sm sm:text-base leading-relaxed ${mutedTextClass} ${
+                    isCenteredHero && !isSplitHero
+                      ? 'mx-auto max-w-2xl'
+                      : 'max-w-2xl'
+                  }`}
+                >
+                  {block.subheading}
+                </p>
               )}
-              {(!blogCfg || blogCfg.showAuthorMeta) && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span>
-                    {activePost.source === 'cron_autopost'
-                      ? 'Auto-Post Cron'
-                      : activePost.source === 'webhook'
-                        ? 'Webhook'
-                        : 'Manual'}
-                  </span>
-                </>
+              {(block.ctaLabel || block.secondaryCtaLabel) && (
+                <div
+                  className={`mt-6 flex flex-wrap items-center gap-3 ${
+                    isCenteredHero && !isSplitHero ? 'justify-center' : ''
+                  }`}
+                >
+                  {block.ctaLabel && (
+                    <a
+                      href={sanitizeHref(block.ctaHref)}
+                      className={`inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold ${primaryCtaBorderClass} ${radiusClass} transition-opacity hover:opacity-90 whitespace-nowrap shrink-0`}
+                      style={primaryCtaStyle}
+                    >
+                      <span>{block.ctaLabel}</span>
+                    </a>
+                  )}
+                  {block.secondaryCtaLabel && (
+                    <a
+                      href={sanitizeHref(
+                        site.rssEnabled
+                          ? `/api/tenant/${encodeURIComponent(site.hostname)}?format=rss`
+                          : '#catalog'
+                      )}
+                      className={`inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium border ${radiusClass} whitespace-nowrap shrink-0 ${
+                        isDark
+                          ? 'border-white/15 text-slate-200 hover:bg-white/5'
+                          : 'border-slate-300 text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <span>{block.secondaryCtaLabel}</span>
+                    </a>
+                  )}
+                </div>
               )}
             </div>
-            <h1 className="font-display text-2xl sm:text-3xl font-bold text-balance mb-4">
-              {activePost.title}
-            </h1>
-            <p className="text-sm sm:text-base opacity-80 mb-6 pb-6 border-b border-current/10">
-              {activePost.excerpt}
-            </p>
-            {sanitizeMediaImageUrl(activePost.imageUrl) && (
-              <div className={`mb-6 overflow-hidden border border-current/10 ${radiusClass}`}>
+
+            {heroImage && (
+              <div
+                className={`${isSplitHero ? 'md:col-span-5' : 'mt-8'} overflow-hidden ${radiusClass} ${cardSurfaceClass}`}
+              >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
-                  src={sanitizeMediaImageUrl(activePost.imageUrl)!}
-                  alt={activePost.title}
+                  src={heroImage}
+                  alt={block.heading}
                   referrerPolicy="no-referrer"
-                  className="w-full max-h-[380px] object-cover"
+                  className="w-full max-h-[420px] object-cover"
                 />
               </div>
             )}
-            <SimpleSafeMarkdown text={activePost.content} />
+          </div>
+        </section>
+      );
+    }
+
+    // 2. BLOG FEED BLOCK
+    if (block.type === 'blog_feed') {
+      const feedLayout = blogCfg?.feedLayout ?? 'grid';
+      const showReadTime = blogCfg ? blogCfg.showReadingTime : true;
+      const showAuthor = blogCfg ? blogCfg.showAuthorMeta : true;
+      const showTags = blogCfg ? blogCfg.showTags : true;
+
+      const renderPostCard = (
+        post: BlogPost,
+        opts?: { isLead?: boolean; bentoSpanClass?: string }
+      ) => {
+        const isLead = Boolean(opts?.isLead);
+        const spanClass = opts?.bentoSpanClass ?? (isLead ? 'md:col-span-2' : '');
+        return (
+          <article
+            key={post.id}
+            style={customSurface ? { backgroundColor: customSurface } : undefined}
+            className={`p-5 ${radiusClass} ${cardSurfaceClass} flex flex-col justify-between ${spanClass}`}
+          >
+            <div>
+              {sanitizeMediaImageUrl(post.imageUrl) && (
+                <div className="mb-4 -mx-5 -mt-5 overflow-hidden border-b border-current/10">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={sanitizeMediaImageUrl(post.imageUrl)!}
+                    alt={post.title}
+                    referrerPolicy="no-referrer"
+                    className={`w-full ${isLead ? 'h-56' : 'h-40'} object-cover`}
+                  />
+                </div>
+              )}
+              <div className="flex flex-wrap items-center gap-2 text-xs font-mono opacity-70 mb-2">
+                <span>{(post.publishedAt ?? post.updatedAt).slice(0, 10)}</span>
+                {showReadTime && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="tabular-nums">
+                      ~{estimateReadMinutes(post)} mnt
+                    </span>
+                  </>
+                )}
+                {showAuthor && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>{post.authorName}</span>
+                  </>
+                )}
+              </div>
+              <h3
+                className={`font-display ${
+                  isLead ? 'text-xl sm:text-2xl' : 'text-lg'
+                } font-semibold leading-snug`}
+              >
+                {post.title}
+              </h3>
+              <p className={`mt-2 text-sm leading-relaxed ${mutedTextClass}`}>
+                {post.excerpt}
+              </p>
+            </div>
+            <div className="mt-4 pt-3 border-t border-current/10 flex items-center justify-between text-xs gap-2">
+              <span className="opacity-65 truncate font-mono">
+                {showTags ? post.tags.join(' · ') : ''}
+              </span>
+              <button
+                type="button"
+                onClick={() => openPost(post)}
+                className="inline-flex items-center gap-1 font-semibold whitespace-nowrap shrink-0 cursor-pointer hover:underline"
+                style={{ color: accent }}
+              >
+                <BookOpen className="w-3.5 h-3.5" />
+                <span>Baca</span>
+              </button>
+            </div>
           </article>
-        ) : (
-          visibleBlocks.map((block, blockIdx) => {
-            const sectionPrefix =
-              builderCfg?.showSectionIndex && block.type !== 'hero'
-                ? `${String(blockIdx).padStart(2, '0')} · `
-                : '';
+        );
+      };
 
-            if (block.type === 'hero') {
-              const isCenteredHero =
-                builderCfg
-                  ? builderCfg.heroVariant === 'centered'
-                  : block.alignment === 'center';
-              const isEditorialHero = builderCfg?.heroVariant === 'editorial';
-              const isSplitHero =
-                builderCfg?.heroVariant === 'split' &&
-                Boolean(sanitizeMediaImageUrl(block.imageUrl));
+      return (
+        <section key={block.id} id="blog-feed" className="space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+            <div>
+              {(block.eyebrow || sectionPrefix) && (
+                <p className="font-mono text-xs mb-1" style={{ color: accent }}>
+                  {sectionPrefix}
+                  {block.eyebrow ?? ''}
+                </p>
+              )}
+              <h2 className="font-display text-2xl font-bold">{block.heading}</h2>
+              {block.subheading && (
+                <p className={`mt-1 text-sm ${mutedTextClass}`}>
+                  {block.subheading}
+                </p>
+              )}
+            </div>
+            {effectiveFilter !== 'all' && (
+              <button
+                type="button"
+                onClick={() => setSelectedFilter('all')}
+                className="text-xs font-mono underline cursor-pointer self-start sm:self-auto"
+                style={{ color: accent }}
+              >
+                Reset filter #{effectiveFilter}
+              </button>
+            )}
+          </div>
 
-              return (
-                <section
-                  key={block.id}
-                  className={`py-8 sm:py-12 ${
-                    isCenteredHero ? 'text-center max-w-3xl mx-auto' : ''
-                  } ${
-                    isEditorialHero
-                      ? 'border-t-2 pt-8'
-                      : ''
-                  }`}
-                  style={isEditorialHero ? { borderColor: accent } : undefined}
-                >
-                  <div
-                    className={
-                      isSplitHero
-                        ? 'grid grid-cols-1 md:grid-cols-12 gap-8 items-center'
-                        : ''
-                    }
-                  >
-                    <div className={isSplitHero ? 'md:col-span-7' : ''}>
-                      {block.eyebrow && (
-                        <p
-                          className="font-mono text-xs font-medium mb-3"
-                          style={{ color: accent }}
-                        >
-                          {block.eyebrow}
-                        </p>
-                      )}
-                      <h1
-                        className={`font-display text-3xl sm:text-4xl font-bold text-balance leading-tight ${fontClass}`}
-                      >
-                        {block.heading}
-                      </h1>
-                      {block.subheading && (
-                        <p
-                          className={`mt-4 text-base sm:text-lg leading-relaxed ${
-                            isDark ? 'text-slate-300' : 'text-slate-600'
-                          } ${isCenteredHero ? 'mx-auto max-w-2xl' : 'max-w-2xl'}`}
-                        >
-                          {block.subheading}
-                        </p>
-                      )}
-                      {(block.ctaLabel || block.secondaryCtaLabel) && (
-                        <div
-                          className={`mt-6 flex flex-wrap items-center gap-3 ${
-                            isCenteredHero ? 'justify-center' : ''
-                          }`}
-                        >
-                          {block.ctaLabel && (
-                            <a
-                              href={sanitizeHref(block.ctaHref)}
-                              className={`inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold ${primaryCtaBorderClass} ${radiusClass} transition-opacity hover:opacity-90 whitespace-nowrap shrink-0`}
-                              style={primaryCtaStyle}
-                            >
-                              <span>{block.ctaLabel}</span>
-                            </a>
-                          )}
-                          {block.secondaryCtaLabel && (
-                            <a
-                              href={sanitizeHref(
-                                site.rssEnabled
-                                  ? `/api/tenant/${encodeURIComponent(site.hostname)}?format=rss`
-                                  : '#catalog'
-                              )}
-                              className={`inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium border ${radiusClass} whitespace-nowrap shrink-0 ${
-                                isDark
-                                  ? 'border-[#2D3342] text-slate-200 hover:bg-[#1A1F2B]'
-                                  : 'border-slate-300 text-slate-700 hover:bg-slate-50'
-                              }`}
-                            >
-                              <span>{block.secondaryCtaLabel}</span>
-                            </a>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    {sanitizeMediaImageUrl(block.imageUrl) && (
-                      <div
-                        className={`${
-                          isSplitHero ? 'md:col-span-5' : 'mt-8'
-                        } overflow-hidden border ${radiusClass} ${
-                          isDark ? 'border-[#232732]' : 'border-slate-200'
-                        }`}
-                      >
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={sanitizeMediaImageUrl(block.imageUrl)!}
-                          alt={block.heading}
-                          referrerPolicy="no-referrer"
-                          className="w-full max-h-[420px] object-cover"
-                        />
-                      </div>
-                    )}
-                  </div>
-                </section>
-              );
-            }
-
-            if (block.type === 'blog_feed') {
-              const feedLayout = blogCfg?.feedLayout ?? 'grid';
-              const showReadTime = blogCfg ? blogCfg.showReadingTime : true;
-              const showAuthor = blogCfg ? blogCfg.showAuthorMeta : true;
-              const showTags = blogCfg ? blogCfg.showTags : true;
-
-              const renderPostCard = (post: BlogPost, isLeadMagazine = false) => (
-                <article
+          {filteredPosts.length === 0 ? (
+            <div className={`p-6 ${radiusClass} ${cardSurfaceClass} text-sm ${mutedTextClass}`}>
+              {publishedPosts.length === 0
+                ? 'Belum ada artikel yang terbit. Jadwalkan atau tulis artikel di Go-Blog Studio.'
+                : `Tidak ada artikel pada topik "${effectiveFilter}".`}
+            </div>
+          ) : activeLayoutStyle === 'retro_weblog' ? (
+            <div className={`${cardSurfaceClass} ${radiusClass} divide-y divide-current/15 font-mono`}>
+              <div className="px-4 py-2 text-[11px] uppercase tracking-wider opacity-70 flex items-center justify-between">
+                <span>TANGGAL · JUDUL ARTIKEL</span>
+                <span>BACA</span>
+              </div>
+              {filteredPosts.map((post) => (
+                <div
                   key={post.id}
-                  className={`p-5 border ${radiusClass} flex flex-col justify-between ${
-                    isLeadMagazine ? 'md:col-span-2 sm:p-6' : ''
-                  } ${
-                    isDark
-                      ? 'bg-[#13161C] border-[#232732]'
-                      : 'bg-white border-slate-200'
-                  }`}
+                  className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-current/5 transition-colors"
                 >
-                  <div>
-                    {sanitizeMediaImageUrl(post.imageUrl) && (
-                      <div className="mb-4 -mx-5 -mt-5 overflow-hidden border-b border-current/10">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={sanitizeMediaImageUrl(post.imageUrl)!}
-                          alt={post.title}
-                          referrerPolicy="no-referrer"
-                          className={`w-full ${isLeadMagazine ? 'h-56' : 'h-40'} object-cover`}
-                        />
-                      </div>
-                    )}
-                    <div className="flex flex-wrap items-center gap-2 text-xs font-mono opacity-65 mb-2">
-                      <span>{(post.publishedAt ?? post.updatedAt).slice(0, 10)}</span>
-                      {showReadTime && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="tabular-nums">~{estimateReadMinutes(post)} mnt</span>
-                        </>
-                      )}
-                      {showAuthor && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span>{post.authorName}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>
-                            {post.source === 'cron_autopost'
-                              ? 'Auto-Post'
-                              : post.source === 'webhook'
-                                ? 'Webhook'
-                                : 'Editorial'}
-                          </span>
-                        </>
-                      )}
-                    </div>
-                    <h3
-                      className={`font-display ${
-                        isLeadMagazine ? 'text-xl sm:text-2xl' : 'text-lg'
-                      } font-semibold leading-snug`}
-                    >
-                      {post.title}
-                    </h3>
-                    <p
-                      className={`mt-2 text-sm leading-relaxed ${
-                        isDark ? 'text-slate-300' : 'text-slate-600'
-                      }`}
-                    >
-                      {post.excerpt}
-                    </p>
-                  </div>
-                  <div className="mt-4 pt-3 border-t border-current/10 flex items-center justify-between text-xs gap-2">
-                    <span className="opacity-65 truncate">
-                      {showTags ? post.tags.join(' · ') : ''}
+                  <div className="min-w-0 flex flex-col sm:flex-row sm:items-baseline gap-1 sm:gap-3">
+                    <span className="text-xs opacity-65 shrink-0 tabular-nums">
+                      {(post.publishedAt ?? post.updatedAt).slice(0, 10)}
                     </span>
                     <button
                       type="button"
-                      onClick={() => {
-                        setActivePost(post);
-                        trackFirstParty('article_read', `/post/${post.slug}`);
-                      }}
-                      className="inline-flex items-center gap-1 font-semibold whitespace-nowrap shrink-0 cursor-pointer hover:underline"
+                      onClick={() => openPost(post)}
+                      className="text-left text-sm font-semibold hover:underline cursor-pointer truncate"
+                    >
+                      {post.title}
+                    </button>
+                    {showTags && post.tags.length > 0 && (
+                      <span className="text-[11px] opacity-55 truncate">
+                        [{post.tags.slice(0, 2).join(', ')}]
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => openPost(post)}
+                    className="text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer hover:underline self-start sm:self-auto"
+                    style={{ color: accent }}
+                  >
+                    [baca &rarr;]
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : isBroadsheet ? (
+            <div className="space-y-6">
+              {/* Tier 1: Front-Page Lead Story */}
+              {filteredPosts[0] && (
+                <article className="pb-6 border-b border-stone-400/70 dark:border-stone-700 grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
+                  <div
+                    className={
+                      sanitizeMediaImageUrl(filteredPosts[0].imageUrl)
+                        ? 'md:col-span-7'
+                        : 'md:col-span-12'
+                    }
+                  >
+                    <p className="font-mono text-[11px] uppercase tracking-widest opacity-70 mb-2">
+                      TAJUK UTAMA · {(filteredPosts[0].publishedAt ?? filteredPosts[0].updatedAt).slice(0, 10)}
+                      {showAuthor ? ` · ${filteredPosts[0].authorName}` : ''}
+                    </p>
+                    <h3 className="font-display text-2xl sm:text-4xl font-bold leading-tight text-balance">
+                      {filteredPosts[0].title}
+                    </h3>
+                    <p className={`mt-3 text-sm sm:text-base leading-relaxed ${mutedTextClass}`}>
+                      {filteredPosts[0].excerpt}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => openPost(filteredPosts[0])}
+                      className="mt-4 inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider cursor-pointer hover:underline"
                       style={{ color: accent }}
                     >
-                      <BookOpen className="w-3.5 h-3.5" />
-                      <span>Baca</span>
+                      <span>Baca Laporan Lengkap</span>
+                      <ChevronRight className="w-3.5 h-3.5" />
                     </button>
                   </div>
-                </article>
-              );
-
-              return (
-                <section key={block.id} id="blog-feed" className="space-y-5">
-                  <div>
-                    {(block.eyebrow || sectionPrefix) && (
-                      <p className="font-mono text-xs mb-1" style={{ color: accent }}>
-                        {sectionPrefix}
-                        {block.eyebrow ?? ''}
-                      </p>
-                    )}
-                    <h2 className="font-display text-2xl font-bold">{block.heading}</h2>
-                    {block.subheading && (
-                      <p className={`mt-1 text-sm ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                        {block.subheading}
-                      </p>
-                    )}
-                  </div>
-
-                  {publishedPosts.length === 0 ? (
-                    <div
-                      className={`p-6 border ${radiusClass} text-sm ${
-                        isDark
-                          ? 'bg-[#13161C] border-[#232732] text-slate-400'
-                          : 'bg-white border-slate-200 text-slate-500'
-                      }`}
-                    >
-                      Belum ada artikel yang terbit. Jadwalkan atau tulis artikel di Go-Blog Studio.
-                    </div>
-                  ) : feedLayout === 'list' ? (
-                    <div className="space-y-4">
-                      {publishedPosts.map((post) => renderPostCard(post, false))}
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                      {publishedPosts.map((post, idx) =>
-                        renderPostCard(post, feedLayout === 'magazine' && idx === 0)
-                      )}
-                    </div>
-                  )}
-                </section>
-              );
-            }
-
-            if (block.type === 'catalog') {
-              const catalogCols = businessCfg?.catalogColumns ?? 3;
-              const showStock = businessCfg ? businessCfg.showStockCount : true;
-              const showSku = businessCfg ? businessCfg.showSku : true;
-              const buyLabel = businessCfg?.buyButtonLabel || 'Tambah ke Keranjang';
-              const promoBanner = businessCfg?.promoBanner?.trim() || '';
-              const gridColsClass =
-                compactFrame || catalogCols === 2
-                  ? 'sm:grid-cols-2'
-                  : 'md:grid-cols-3';
-
-              return (
-                <section key={block.id} id="catalog" className="space-y-5">
-                  <div>
-                    {(block.eyebrow || sectionPrefix) && (
-                      <p className="font-mono text-xs mb-1" style={{ color: accent }}>
-                        {sectionPrefix}
-                        {block.eyebrow ?? ''}
-                      </p>
-                    )}
-                    <h2 className="font-display text-2xl font-bold">{block.heading}</h2>
-                    {block.subheading && (
-                      <p className={`mt-1 text-sm ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                        {block.subheading}
-                      </p>
-                    )}
-                  </div>
-
-                  {promoBanner && (
-                    <div
-                      className={`px-4 py-2.5 border text-xs font-medium ${radiusClass}`}
-                      style={{
-                        borderColor: accent,
-                        color: isDark ? '#F8FAFC' : '#0F172A',
-                        backgroundColor: isDark
-                          ? 'rgba(255,255,255,0.04)'
-                          : 'rgba(15,23,42,0.03)',
-                      }}
-                    >
-                      {promoBanner}
-                    </div>
-                  )}
-
-                  {activeProducts.length === 0 ? (
-                    <div
-                      className={`p-6 border ${radiusClass} text-sm ${
-                        isDark
-                          ? 'bg-[#13161C] border-[#232732] text-slate-400'
-                          : 'bg-white border-slate-200 text-slate-500'
-                      }`}
-                    >
-                      Belum ada produk aktif. Tambahkan produk di VZ Business Studio atau melalui Auto-Post.
-                    </div>
-                  ) : (
-                    <div className={`grid grid-cols-1 ${gridColsClass} gap-5`}>
-                      {activeProducts.map((product) => (
-                        <div
-                          key={product.id}
-                          className={`p-5 border ${radiusClass} flex flex-col justify-between ${
-                            isDark
-                              ? 'bg-[#13161C] border-[#232732]'
-                              : 'bg-white border-slate-200'
-                          }`}
-                        >
-                          <div>
-                            {sanitizeMediaImageUrl(product.imageUrl) && (
-                              <div className="mb-4 -mx-5 -mt-5 overflow-hidden border-b border-current/10">
-                                {/* eslint-disable-next-line @next/next/no-img-element */}
-                                <img
-                                  src={sanitizeMediaImageUrl(product.imageUrl)!}
-                                  alt={product.name}
-                                  referrerPolicy="no-referrer"
-                                  className="w-full h-40 object-cover"
-                                />
-                              </div>
-                            )}
-                            <div className="flex items-center justify-between gap-2 text-xs font-mono opacity-65 mb-2">
-                              <span>{product.category}</span>
-                              {showStock && (
-                                <span className="tabular-nums">Stok {product.stock}</span>
-                              )}
-                            </div>
-                            <h3 className="font-display text-base font-semibold leading-snug">
-                              {product.name}
-                            </h3>
-                            <p
-                              className={`mt-2 text-xs sm:text-sm leading-relaxed ${
-                                isDark ? 'text-slate-300' : 'text-slate-600'
-                              }`}
-                            >
-                              {product.summary}
-                            </p>
-                          </div>
-                          <div className="mt-5 pt-4 border-t border-current/10 space-y-3">
-                            <div className="flex items-baseline justify-between gap-2">
-                              <span className="font-mono text-base font-bold tabular-nums">
-                                Rp {product.priceIdr.toLocaleString('id-ID')}
-                              </span>
-                              {showSku && (
-                                <span className="font-mono text-[11px] opacity-60">
-                                  {product.sku}
-                                </span>
-                              )}
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => addToCart(product)}
-                              className={`w-full py-2 px-4 inline-flex items-center justify-center gap-2 text-xs font-semibold text-white ${radiusClass} cursor-pointer transition-opacity hover:opacity-90`}
-                              style={{ backgroundColor: accent }}
-                            >
-                              <ShoppingBag className="w-3.5 h-3.5" />
-                              <span>{buyLabel}</span>
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </section>
-              );
-            }
-
-            if (block.type === 'features' || block.type === 'pricing' || block.type === 'testimonials') {
-              return (
-                <section key={block.id} id={block.type} className="space-y-5">
-                  <div>
-                    {(block.eyebrow || sectionPrefix) && (
-                      <p className="font-mono text-xs mb-1" style={{ color: accent }}>
-                        {sectionPrefix}
-                        {block.eyebrow ?? ''}
-                      </p>
-                    )}
-                      <h2 className="font-display text-2xl font-bold">{block.heading}</h2>
-                      {block.subheading && (
-                        <p className={`mt-1 text-sm ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                          {block.subheading}
-                        </p>
-                      )}
-                    </div>
-                    <div
-                      className={`grid grid-cols-1 ${
-                        (block.items?.length ?? 0) === 2 ? 'md:grid-cols-2' : 'md:grid-cols-3'
-                      } gap-5`}
-                    >
-                      {(block.items ?? []).map((item) => (
-                        <div
-                          key={item.id}
-                          className={`p-5 border ${radiusClass} ${
-                            isDark
-                              ? 'bg-[#13161C] border-[#232732]'
-                              : 'bg-white border-slate-200'
-                          }`}
-                        >
-                          {item.meta && (
-                            <p
-                              className="font-mono text-xs font-semibold mb-2 tabular-nums"
-                              style={{ color: accent }}
-                            >
-                              {item.meta}
-                            </p>
-                          )}
-                          <h3 className="font-display text-base font-semibold">{item.title}</h3>
-                          <p
-                            className={`mt-2 text-sm leading-relaxed ${
-                              isDark ? 'text-slate-300' : 'text-slate-600'
-                            }`}
-                          >
-                            {item.description}
-                          </p>
-                        </div>
-                      ))}
-                    </div>
-                  </section>
-                );
-              }
-
-              if (block.type === 'faq') {
-                return (
-                  <section key={block.id} id="faq" className="space-y-4">
-                    <div>
-                      {(block.eyebrow || sectionPrefix) && (
-                        <p className="font-mono text-xs mb-1" style={{ color: accent }}>
-                          {sectionPrefix}
-                          {block.eyebrow ?? ''}
-                        </p>
-                      )}
-                      <h2 className="font-display text-2xl font-bold">{block.heading}</h2>
-                    </div>
-                    <div className="space-y-3">
-                      {(block.items ?? []).map((item) => (
-                        <div
-                          key={item.id}
-                          className={`p-5 border ${radiusClass} ${
-                            isDark
-                              ? 'bg-[#13161C] border-[#232732]'
-                              : 'bg-white border-slate-200'
-                          }`}
-                        >
-                          <h3 className="font-display text-sm sm:text-base font-semibold">
-                            {item.title}
-                          </h3>
-                          <p
-                            className={`mt-2 text-sm leading-relaxed ${
-                              isDark ? 'text-slate-300' : 'text-slate-600'
-                            }`}
-                          >
-                            {item.description}
-                          </p>
-                        </div>
-                      ))}
-                    </div>
-                  </section>
-                );
-              }
-
-              if (block.type === 'cta') {
-                return (
-                  <section
-                    key={block.id}
-                    id="cta"
-                    className={`p-8 border ${radiusClass} text-center ${
-                      isDark
-                        ? 'bg-[#13161C] border-[#232732]'
-                        : 'bg-white border-slate-200'
-                    }`}
-                  >
-                    {(block.eyebrow || sectionPrefix) && (
-                      <p className="font-mono text-xs mb-2" style={{ color: accent }}>
-                        {sectionPrefix}
-                        {block.eyebrow ?? ''}
-                      </p>
-                    )}
-                    <h2 className="font-display text-2xl font-bold text-balance">
-                      {block.heading}
-                    </h2>
-                    {block.subheading && (
-                      <p
-                        className={`mt-2 text-sm max-w-xl mx-auto ${
-                          isDark ? 'text-slate-300' : 'text-slate-600'
-                        }`}
-                      >
-                        {block.subheading}
-                      </p>
-                    )}
-                    {block.ctaLabel && (
-                      <div className="mt-5">
-                        <a
-                          href={sanitizeHref(block.ctaHref)}
-                          className={`inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold ${primaryCtaBorderClass} ${radiusClass}`}
-                          style={primaryCtaStyle}
-                        >
-                          <span>{block.ctaLabel}</span>
-                          <ExternalLink className="w-3.5 h-3.5" />
-                        </a>
-                      </div>
-                    )}
-                  </section>
-                );
-              }
-
-              return (
-                <section
-                  key={block.id}
-                  className={`p-6 border ${radiusClass} ${
-                    isDark
-                      ? 'bg-[#13161C] border-[#232732]'
-                      : 'bg-white border-slate-200'
-                  }`}
-                >
-                  {(block.eyebrow || sectionPrefix) && (
-                    <p className="font-mono text-xs mb-1" style={{ color: accent }}>
-                      {sectionPrefix}
-                      {block.eyebrow ?? ''}
-                    </p>
-                  )}
-                  <h2 className="font-display text-xl font-bold mb-3">{block.heading}</h2>
-                  {sanitizeMediaImageUrl(block.imageUrl) && (
-                    <div className={`mb-4 overflow-hidden border border-current/10 ${radiusClass}`}>
+                  {sanitizeMediaImageUrl(filteredPosts[0].imageUrl) && (
+                    <div className="md:col-span-5 border border-stone-400/70 dark:border-stone-700">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
-                        src={sanitizeMediaImageUrl(block.imageUrl)!}
-                        alt={block.heading}
+                        src={sanitizeMediaImageUrl(filteredPosts[0].imageUrl)!}
+                        alt={filteredPosts[0].title}
                         referrerPolicy="no-referrer"
-                        className="w-full max-h-[340px] object-cover"
+                        className="w-full h-56 object-cover"
                       />
                     </div>
                   )}
-                  {block.body && <SimpleSafeMarkdown text={block.body} />}
-                </section>
-              );
-            })
-        )}
+                </article>
+              )}
 
-        {renderAdsForPlacement('in_content')}
-        {renderAdsForPlacement('post_footer')}
+              {/* Tier 2: Newspaper Columns */}
+              {filteredPosts.length > 1 && (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 md:divide-x divide-stone-300 dark:divide-stone-700">
+                  {filteredPosts.slice(1).map((post) => (
+                    <article
+                      key={post.id}
+                      className="md:pl-5 first:md:pl-0 flex flex-col justify-between space-y-3"
+                    >
+                      <div>
+                        <p className="font-mono text-[11px] opacity-65 mb-1">
+                          {(post.publishedAt ?? post.updatedAt).slice(0, 10)}
+                          {showReadTime ? ` · ~${estimateReadMinutes(post)} mnt` : ''}
+                        </p>
+                        <h4 className="font-display text-lg font-bold leading-snug">
+                          {post.title}
+                        </h4>
+                        <p className={`mt-1.5 text-sm leading-relaxed ${mutedTextClass}`}>
+                          {post.excerpt}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => openPost(post)}
+                        className="self-start text-xs font-semibold underline cursor-pointer"
+                        style={{ color: accent }}
+                      >
+                        Lanjutkan membaca
+                      </button>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : isNuxt ? (
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+              {filteredPosts.map((post, idx) =>
+                renderPostCard(post, {
+                  isLead: idx === 0,
+                  bentoSpanClass:
+                    idx === 0
+                      ? 'md:col-span-7'
+                      : idx === 1
+                        ? 'md:col-span-5'
+                        : 'md:col-span-6',
+                })
+              )}
+            </div>
+          ) : feedLayout === 'list' || isPhpPortal3Col || isDocsSidebar || isSplitScreen ? (
+            <div className="space-y-4">
+              {filteredPosts.map((post) => renderPostCard(post))}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+              {filteredPosts.map((post, idx) =>
+                renderPostCard(post, {
+                  isLead: feedLayout === 'magazine' && idx === 0,
+                })
+              )}
+            </div>
+          )}
+        </section>
+      );
+    }
 
-        {/* Sandboxed Custom Code Section (if enabled by site owner) */}
-        {site.customCode?.enabled &&
-          (site.customCode.html.trim() ||
-            site.customCode.css.trim() ||
-            site.customCode.js.trim()) && (
-            <section
-              aria-label="Komponen Kode Kustom Terisolasi"
-              className={`overflow-hidden border ${radiusClass} ${
-                isDark ? 'border-[#232732] bg-[#13161C]' : 'border-slate-200 bg-white'
-              }`}
-              style={customSurface ? { backgroundColor: customSurface } : undefined}
+    // 3. CATALOG BLOCK (VZ Business Marketplace)
+    if (block.type === 'catalog') {
+      const catalogCols = businessCfg?.catalogColumns ?? 3;
+      const showStock = businessCfg ? businessCfg.showStockCount : true;
+      const showSku = businessCfg ? businessCfg.showSku : true;
+      const buyLabel = businessCfg?.buyButtonLabel || 'Tambah ke Keranjang';
+      const promoBanner = businessCfg?.promoBanner?.trim() || '';
+      const gridColsClass =
+        compactFrame ||
+        catalogCols === 2 ||
+        activeLayoutStyle === 'marketplace_portal' ||
+        activeLayoutStyle === 'editorial_boutique' ||
+        activeLayoutStyle === 'split_lookbook'
+          ? 'sm:grid-cols-2'
+          : 'md:grid-cols-3';
+
+      return (
+        <section key={block.id} id="catalog" className="space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+            <div>
+              {(block.eyebrow || sectionPrefix) && (
+                <p className="font-mono text-xs mb-1" style={{ color: accent }}>
+                  {sectionPrefix}
+                  {block.eyebrow ?? ''}
+                </p>
+              )}
+              <h2 className="font-display text-2xl font-bold">{block.heading}</h2>
+              {block.subheading && (
+                <p className={`mt-1 text-sm ${mutedTextClass}`}>
+                  {block.subheading}
+                </p>
+              )}
+            </div>
+            {effectiveFilter !== 'all' && (
+              <button
+                type="button"
+                onClick={() => setSelectedFilter('all')}
+                className="text-xs font-mono underline cursor-pointer self-start sm:self-auto"
+                style={{ color: accent }}
+              >
+                Semua kategori ({activeProducts.length})
+              </button>
+            )}
+          </div>
+
+          {promoBanner && (
+            <div
+              className={`px-4 py-2.5 border text-xs font-semibold ${radiusClass}`}
+              style={{
+                borderColor: accent,
+                color: isDark ? '#F8FAFC' : '#0F172A',
+                backgroundColor: isDark
+                  ? 'rgba(255,255,255,0.05)'
+                  : 'rgba(15,23,42,0.04)',
+              }}
             >
-              <iframe
-                title={`Kode Kustom ${site.name}`}
-                sandbox="allow-scripts"
-                srcDoc={buildSandboxedCodeSrcDoc({
-                  html: site.customCode.html,
-                  css: site.customCode.css,
-                  js: site.customCode.js,
-                  channelId: `tenant_${site.id}`,
-                })}
-                style={{ height: `${site.customCode.sandboxHeightPx || 320}px` }}
-                className="w-full block bg-transparent"
-              />
-            </section>
+              {promoBanner}
+            </div>
           )}
 
-        {renderAdsForPlacement('bottom_banner')}
-      </main>
+          {activeLayoutStyle === 'retro_mart' && productCategories.length > 1 && (
+            <div className="flex flex-wrap items-center gap-1.5 font-mono text-xs">
+              <button
+                type="button"
+                onClick={() => setSelectedFilter('all')}
+                className={`px-2.5 py-1 border cursor-pointer ${
+                  effectiveFilter === 'all' ? 'font-bold' : 'opacity-70'
+                }`}
+                style={
+                  effectiveFilter === 'all'
+                    ? { borderColor: accent, color: accent }
+                    : undefined
+                }
+              >
+                [SEMUA:{activeProducts.length}]
+              </button>
+              {productCategories.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setSelectedFilter(cat)}
+                  className={`px-2.5 py-1 border cursor-pointer ${
+                    effectiveFilter === cat ? 'font-bold' : 'opacity-70'
+                  }`}
+                  style={
+                    effectiveFilter === cat
+                      ? { borderColor: accent, color: accent }
+                      : undefined
+                  }
+                >
+                  [{cat}]
+                </button>
+              ))}
+            </div>
+          )}
+
+          {filteredProducts.length === 0 ? (
+            <div className={`p-6 ${radiusClass} ${cardSurfaceClass} text-sm ${mutedTextClass}`}>
+              {activeProducts.length === 0
+                ? 'Belum ada produk aktif. Tambahkan produk di VZ Business Studio atau melalui Auto-Post.'
+                : `Belum ada produk dalam kategori "${effectiveFilter}".`}
+            </div>
+          ) : activeLayoutStyle === 'retro_mart' ? (
+            <div className={`${cardSurfaceClass} ${radiusClass} overflow-x-auto font-mono`}>
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-current/25 opacity-75">
+                    {showSku && <th className="py-2.5 px-3">SKU</th>}
+                    <th className="py-2.5 px-3">PRODUK</th>
+                    <th className="py-2.5 px-3 hidden sm:table-cell">KATEGORI</th>
+                    {showStock && <th className="py-2.5 px-3 text-right">STOK</th>}
+                    <th className="py-2.5 px-3 text-right">HARGA</th>
+                    <th className="py-2.5 px-3 text-right">AKSI</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-current/15">
+                  {filteredProducts.map((product) => (
+                    <tr key={product.id} className="hover:bg-current/5">
+                      {showSku && (
+                        <td className="py-2.5 px-3 opacity-70 whitespace-nowrap">
+                          {product.sku}
+                        </td>
+                      )}
+                      <td className="py-2.5 px-3">
+                        <div className="font-semibold">{product.name}</div>
+                        <div className="text-[11px] opacity-65 line-clamp-1">
+                          {product.summary}
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3 hidden sm:table-cell opacity-75 whitespace-nowrap">
+                        {product.category}
+                      </td>
+                      {showStock && (
+                        <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap">
+                          {product.stock}
+                        </td>
+                      )}
+                      <td className="py-2.5 px-3 text-right font-bold tabular-nums whitespace-nowrap">
+                        Rp {product.priceIdr.toLocaleString('id-ID')}
+                      </td>
+                      <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => addToCart(product)}
+                          className="px-2.5 py-1 border font-bold cursor-pointer hover:opacity-85"
+                          style={{ borderColor: accent, color: accent }}
+                        >
+                          {buyLabel}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div
+              className={`grid grid-cols-1 ${
+                isNuxt ? 'md:grid-cols-12 gap-4' : `${gridColsClass} gap-5`
+              }`}
+            >
+              {filteredProducts.map((product, idx) => (
+                <div
+                  key={product.id}
+                  style={customSurface ? { backgroundColor: customSurface } : undefined}
+                  className={`p-5 ${radiusClass} ${cardSurfaceClass} flex flex-col justify-between ${
+                    isNuxt
+                      ? idx === 0
+                        ? 'md:col-span-7'
+                        : idx === 1
+                          ? 'md:col-span-5'
+                          : 'md:col-span-6'
+                      : ''
+                  }`}
+                >
+                  <div>
+                    {sanitizeMediaImageUrl(product.imageUrl) && (
+                      <div className="mb-4 -mx-5 -mt-5 overflow-hidden border-b border-current/10">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={sanitizeMediaImageUrl(product.imageUrl)!}
+                          alt={product.name}
+                          referrerPolicy="no-referrer"
+                          className={`w-full ${
+                            activeLayoutStyle === 'editorial_boutique'
+                              ? 'h-56'
+                              : 'h-40'
+                          } object-cover`}
+                        />
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between gap-2 text-xs font-mono opacity-65 mb-2">
+                      <span>{product.category}</span>
+                      {showStock && (
+                        <span className="tabular-nums">Stok {product.stock}</span>
+                      )}
+                    </div>
+                    <h3 className="font-display text-base font-semibold leading-snug">
+                      {product.name}
+                    </h3>
+                    <p className={`mt-2 text-xs sm:text-sm leading-relaxed ${mutedTextClass}`}>
+                      {product.summary}
+                    </p>
+                  </div>
+                  <div className="mt-5 pt-4 border-t border-current/10 space-y-3">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="font-mono text-base font-bold tabular-nums">
+                        Rp {product.priceIdr.toLocaleString('id-ID')}
+                      </span>
+                      {showSku && (
+                        <span className="font-mono text-[11px] opacity-60">
+                          {product.sku}
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => addToCart(product)}
+                      className={`w-full py-2 px-4 inline-flex items-center justify-center gap-2 text-xs font-semibold ${primaryCtaBorderClass} ${radiusClass} cursor-pointer transition-opacity hover:opacity-90`}
+                      style={{ backgroundColor: accent, color: accentTextColor }}
+                    >
+                      <ShoppingBag className="w-3.5 h-3.5" />
+                      <span>{buyLabel}</span>
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      );
+    }
+
+    // 4. FEATURES / PRICING / TESTIMONIALS
+    if (
+      block.type === 'features' ||
+      block.type === 'pricing' ||
+      block.type === 'testimonials'
+    ) {
+      const items = block.items ?? [];
+      return (
+        <section key={block.id} id={blockAnchorId} className="space-y-5">
+          <div>
+            {(block.eyebrow || sectionPrefix) && (
+              <p className="font-mono text-xs mb-1" style={{ color: accent }}>
+                {sectionPrefix}
+                {block.eyebrow ?? ''}
+              </p>
+            )}
+            <h2 className="font-display text-2xl font-bold">{block.heading}</h2>
+            {block.subheading && (
+              <p className={`mt-1 text-sm ${mutedTextClass}`}>
+                {block.subheading}
+              </p>
+            )}
+          </div>
+          <div
+            className={
+              isNuxt && items.length >= 3
+                ? 'grid grid-cols-1 md:grid-cols-12 gap-4'
+                : `grid grid-cols-1 ${
+                    items.length === 2 || isPhpPortal3Col || isSplitScreen || isDocsSidebar
+                      ? 'md:grid-cols-2'
+                      : 'md:grid-cols-3'
+                  } gap-5`
+            }
+          >
+            {items.map((item, idx) => {
+              const nuxtBentoCol =
+                isNuxt && items.length >= 3
+                  ? idx === 0
+                    ? 'md:col-span-7'
+                    : idx === 1
+                      ? 'md:col-span-5'
+                      : items.length === 4 && idx === 2
+                        ? 'md:col-span-5'
+                        : items.length === 4 && idx === 3
+                          ? 'md:col-span-7'
+                          : 'md:col-span-12'
+                  : '';
+              return (
+                <div
+                  key={item.id}
+                  style={customSurface ? { backgroundColor: customSurface } : undefined}
+                  className={`p-5 ${radiusClass} ${cardSurfaceClass} ${nuxtBentoCol}`}
+                >
+                  {item.meta && (
+                    <p
+                      className="font-mono text-xs font-semibold mb-2 tabular-nums"
+                      style={{ color: accent }}
+                    >
+                      {item.meta}
+                    </p>
+                  )}
+                  <h3 className="font-display text-base font-semibold">
+                    {item.title}
+                  </h3>
+                  <p className={`mt-2 text-sm leading-relaxed ${mutedTextClass}`}>
+                    {item.description}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      );
+    }
+
+    // 5. FAQ
+    if (block.type === 'faq') {
+      return (
+        <section key={block.id} id={blockAnchorId} className="space-y-4">
+          <div>
+            {(block.eyebrow || sectionPrefix) && (
+              <p className="font-mono text-xs mb-1" style={{ color: accent }}>
+                {sectionPrefix}
+                {block.eyebrow ?? ''}
+              </p>
+            )}
+            <h2 className="font-display text-2xl font-bold">{block.heading}</h2>
+          </div>
+          <div className="space-y-3">
+            {(block.items ?? []).map((item) => (
+              <div
+                key={item.id}
+                style={customSurface ? { backgroundColor: customSurface } : undefined}
+                className={`p-5 ${radiusClass} ${cardSurfaceClass}`}
+              >
+                <h3 className="font-display text-sm sm:text-base font-semibold">
+                  {item.title}
+                </h3>
+                <p className={`mt-2 text-sm leading-relaxed ${mutedTextClass}`}>
+                  {item.description}
+                </p>
+              </div>
+            ))}
+          </div>
+        </section>
+      );
+    }
+
+    // 6. CTA
+    if (block.type === 'cta') {
+      return (
+        <section
+          key={block.id}
+          id={blockAnchorId}
+          style={
+            isElementor
+              ? { backgroundColor: accent, color: accentTextColor }
+              : customSurface
+                ? { backgroundColor: customSurface }
+                : undefined
+          }
+          className={`p-7 sm:p-9 ${radiusClass} text-center ${
+            isElementor ? '' : cardSurfaceClass
+          }`}
+        >
+          {(block.eyebrow || sectionPrefix) && (
+            <p
+              className="font-mono text-xs mb-2 opacity-85"
+              style={{ color: isElementor ? accentTextColor : accent }}
+            >
+              {sectionPrefix}
+              {block.eyebrow ?? ''}
+            </p>
+          )}
+          <h2 className="font-display text-2xl font-bold text-balance">
+            {block.heading}
+          </h2>
+          {block.subheading && (
+            <p
+              className={`mt-2 text-sm max-w-xl mx-auto ${
+                isElementor ? 'opacity-90' : mutedTextClass
+              }`}
+            >
+              {block.subheading}
+            </p>
+          )}
+          {block.ctaLabel && (
+            <div className="mt-5">
+              <a
+                href={sanitizeHref(block.ctaHref)}
+                className={`inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold ${primaryCtaBorderClass} ${radiusClass}`}
+                style={
+                  isElementor
+                    ? accentTextColor === '#090D16'
+                      ? { backgroundColor: '#090D16', color: '#FFFFFF' }
+                      : { backgroundColor: '#FFFFFF', color: accent }
+                    : primaryCtaStyle
+                }
+              >
+                <span>{block.ctaLabel}</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            </div>
+          )}
+        </section>
+      );
+    }
+
+    // 7. RICHTEXT
+    return (
+      <section
+        key={block.id}
+        id={blockAnchorId}
+        style={customSurface ? { backgroundColor: customSurface } : undefined}
+        className={`p-6 ${radiusClass} ${cardSurfaceClass}`}
+      >
+        {(block.eyebrow || sectionPrefix) && (
+          <p className="font-mono text-xs mb-1" style={{ color: accent }}>
+            {sectionPrefix}
+            {block.eyebrow ?? ''}
+          </p>
+        )}
+        <h2 className="font-display text-xl font-bold mb-3">{block.heading}</h2>
+        {sanitizeMediaImageUrl(block.imageUrl) && (
+          <div className={`mb-4 overflow-hidden border border-current/10 ${radiusClass}`}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={sanitizeMediaImageUrl(block.imageUrl)!}
+              alt={block.heading}
+              referrerPolicy="no-referrer"
+              className="w-full max-h-[340px] object-cover"
+            />
+          </div>
+        )}
+        {block.body && (
+          <SimpleSafeMarkdown text={block.body} dropCap={isEditorialPaper} />
+        )}
+      </section>
+    );
+  };
+
+  // ===========================================================================
+  // ARTICLE READER VIEW
+  // ===========================================================================
+  const renderArticleView = (post: BlogPost) => (
+    <article
+      style={customSurface ? { backgroundColor: customSurface } : undefined}
+      className={`p-6 sm:p-8 ${radiusClass} ${cardSurfaceClass}`}
+    >
+      <button
+        type="button"
+        onClick={() => setActivePost(null)}
+        className="inline-flex items-center gap-1.5 text-xs font-medium mb-6 cursor-pointer hover:underline"
+        style={{ color: accent }}
+      >
+        <ArrowLeft className="w-3.5 h-3.5" />
+        <span>Kembali ke daftar artikel</span>
+      </button>
+      <div className="flex flex-wrap items-center gap-2 text-xs opacity-70 mb-3 font-mono">
+        {(!blogCfg || blogCfg.showAuthorMeta) && (
+          <>
+            <span>{post.authorName}</span>
+            <span aria-hidden="true">·</span>
+          </>
+        )}
+        <span>{(post.publishedAt ?? post.updatedAt).slice(0, 10)}</span>
+        {(!blogCfg || blogCfg.showReadingTime) && (
+          <>
+            <span aria-hidden="true">·</span>
+            <span className="tabular-nums">
+              ~{estimateReadMinutes(post)} mnt baca
+            </span>
+          </>
+        )}
+      </div>
+      <h1 className="font-display text-2xl sm:text-3xl font-bold text-balance mb-4">
+        {post.title}
+      </h1>
+      <p className="text-sm sm:text-base opacity-80 mb-6 pb-6 border-b border-current/10">
+        {post.excerpt}
+      </p>
+      {sanitizeMediaImageUrl(post.imageUrl) && (
+        <div className={`mb-6 overflow-hidden border border-current/10 ${radiusClass}`}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={sanitizeMediaImageUrl(post.imageUrl)!}
+            alt={post.title}
+            referrerPolicy="no-referrer"
+            className="w-full max-h-[380px] object-cover"
+          />
+        </div>
+      )}
+      <SimpleSafeMarkdown text={post.content} dropCap={isBroadsheet} />
+    </article>
+  );
+
+  // ===========================================================================
+  // CUSTOM CODE + ADS TAIL
+  // ===========================================================================
+  const renderTailExtras = () => (
+    <>
+      {renderAdsForPlacement('in_content')}
+      {renderAdsForPlacement('post_footer')}
+      {site.customCode?.enabled &&
+        (site.customCode.html.trim() ||
+          site.customCode.css.trim() ||
+          site.customCode.js.trim()) && (
+          <section
+            aria-label="Komponen Kode Kustom Terisolasi"
+            className={`overflow-hidden ${radiusClass} ${cardSurfaceClass}`}
+            style={customSurface ? { backgroundColor: customSurface } : undefined}
+          >
+            <iframe
+              title={`Kode Kustom ${site.name}`}
+              sandbox="allow-scripts"
+              srcDoc={buildSandboxedCodeSrcDoc({
+                html: site.customCode.html,
+                css: site.customCode.css,
+                js: site.customCode.js,
+                channelId: `tenant_${site.id}`,
+              })}
+              style={{ height: `${site.customCode.sandboxHeightPx || 320}px` }}
+              className="w-full block bg-transparent"
+            />
+          </section>
+        )}
+      {renderAdsForPlacement('bottom_banner')}
+    </>
+  );
+
+  // ===========================================================================
+  // SIDEBAR WIDGETS (For PHP 2-3 Col, Docs Sidebar, Split-Screen)
+  // ===========================================================================
+  const renderCategoryOrNavSidebar = (title: string) => (
+    <aside className={`p-4 ${cardSurfaceClass} ${radiusClass} space-y-3`}>
+      <div className="pb-2 border-b border-current/15 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider">
+        {site.service === 'business' ? (
+          <FolderOpen className="w-3.5 h-3.5" style={{ color: accent }} />
+        ) : site.service === 'blog' ? (
+          <Tag className="w-3.5 h-3.5" style={{ color: accent }} />
+        ) : (
+          <Hash className="w-3.5 h-3.5" style={{ color: accent }} />
+        )}
+        <span>{title}</span>
+      </div>
+
+      {site.service === 'business' ? (
+        <div className="space-y-1 text-xs">
+          <button
+            type="button"
+            onClick={() => setSelectedFilter('all')}
+            className={`w-full text-left px-2.5 py-1.5 flex items-center justify-between cursor-pointer transition-colors ${
+              effectiveFilter === 'all' ? 'font-bold bg-current/10' : 'hover:bg-current/5'
+            }`}
+          >
+            <span>Semua Produk</span>
+            <span className="font-mono tabular-nums opacity-70">{activeProducts.length}</span>
+          </button>
+          {productCategories.map((cat) => {
+            const count = activeProducts.filter((p) => p.category === cat).length;
+            return (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setSelectedFilter(cat)}
+                className={`w-full text-left px-2.5 py-1.5 flex items-center justify-between cursor-pointer transition-colors ${
+                  effectiveFilter === cat ? 'font-bold bg-current/10' : 'hover:bg-current/5'
+                }`}
+              >
+                <span className="truncate">{cat}</span>
+                <span className="font-mono tabular-nums opacity-70">{count}</span>
+              </button>
+            );
+          })}
+        </div>
+      ) : activeLayoutStyle === 'docs_handbook' ? (
+        <div className="space-y-1 text-xs">
+          <button
+            type="button"
+            onClick={() => setActivePost(null)}
+            className={`w-full text-left px-2.5 py-1.5 cursor-pointer ${
+              !activePost ? 'font-bold bg-current/10' : 'hover:bg-current/5'
+            }`}
+          >
+            Ringkasan Indeks
+          </button>
+          {publishedPosts.map((post, idx) => (
+            <button
+              key={post.id}
+              type="button"
+              onClick={() => openPost(post)}
+              className={`w-full text-left px-2.5 py-1.5 flex items-start gap-2 cursor-pointer ${
+                activePost?.id === post.id ? 'font-bold bg-current/10' : 'hover:bg-current/5'
+              }`}
+            >
+              <span className="font-mono text-[10px] opacity-60 pt-0.5 tabular-nums">
+                {String(idx + 1).padStart(2, '0')}
+              </span>
+              <span className="line-clamp-2">{post.title}</span>
+            </button>
+          ))}
+        </div>
+      ) : site.service === 'blog' ? (
+        <div className="space-y-1 text-xs">
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedFilter('all');
+              setActivePost(null);
+            }}
+            className={`w-full text-left px-2.5 py-1.5 flex items-center justify-between cursor-pointer ${
+              effectiveFilter === 'all' ? 'font-bold bg-current/10' : 'hover:bg-current/5'
+            }`}
+          >
+            <span>Semua Topik</span>
+            <span className="font-mono tabular-nums opacity-70">{publishedPosts.length}</span>
+          </button>
+          {postTags.map((tag) => {
+            const count = publishedPosts.filter((p) => p.tags.includes(tag)).length;
+            return (
+              <button
+                key={tag}
+                type="button"
+                onClick={() => {
+                  setSelectedFilter(tag);
+                  setActivePost(null);
+                }}
+                className={`w-full text-left px-2.5 py-1.5 flex items-center justify-between cursor-pointer ${
+                  effectiveFilter === tag ? 'font-bold bg-current/10' : 'hover:bg-current/5'
+                }`}
+              >
+                <span className="truncate">#{tag}</span>
+                <span className="font-mono tabular-nums opacity-70">{count}</span>
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        <nav aria-label="Daftar seksi halaman" className="space-y-1 text-xs">
+          {visibleBlocks.map((blk, idx) => (
+            <a
+              key={blk.id}
+              href={`#sec-${blk.id}`}
+              className="flex items-start gap-2 px-2.5 py-1.5 hover:bg-current/5 transition-colors"
+            >
+              <span className="font-mono text-[10px] opacity-60 pt-0.5 tabular-nums">
+                {String(idx + 1).padStart(2, '0')}
+              </span>
+              <span className="truncate">{blk.heading}</span>
+            </a>
+          ))}
+        </nav>
+      )}
+    </aside>
+  );
+
+  const renderRightPortalWidgets = () => (
+    <aside className="space-y-4">
+      {site.service === 'business' ? (
+        <div className={`p-4 ${cardSurfaceClass} ${radiusClass} space-y-3`}>
+          <div className="pb-2 border-b border-current/15 flex items-center justify-between text-xs font-bold uppercase tracking-wider">
+            <span className="inline-flex items-center gap-1.5">
+              <ShoppingCart className="w-3.5 h-3.5" style={{ color: accent }} />
+              <span>Keranjang Live</span>
+            </span>
+            <span className="font-mono tabular-nums">{cartCount} item</span>
+          </div>
+          {cart.length === 0 ? (
+            <p className={`text-xs ${mutedTextClass}`}>
+              Klik tombol tambah pada produk untuk langsung menghitung subtotal QRIS di sini.
+            </p>
+          ) : (
+            <div className="space-y-2 text-xs">
+              {cart.map((item) => (
+                <div
+                  key={item.product.id}
+                  className="flex items-start justify-between gap-2 pb-2 border-b border-current/10"
+                >
+                  <div className="min-w-0">
+                    <p className="font-semibold truncate">{item.product.name}</p>
+                    <p className="font-mono text-[11px] opacity-70 tabular-nums">
+                      {item.qty} × Rp {item.product.priceIdr.toLocaleString('id-ID')}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => removeFromCart(item.product.id)}
+                    aria-label={`Hapus ${item.product.name}`}
+                    className="p-1 text-red-500 hover:bg-red-500/10 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="pt-1 flex items-center justify-between text-xs font-bold">
+            <span>Subtotal</span>
+            <span className="font-mono tabular-nums">
+              Rp {cartTotal.toLocaleString('id-ID')}
+            </span>
+          </div>
+          <button
+            type="button"
+            disabled={cart.length === 0}
+            onClick={() => {
+              setCheckoutDone(true);
+              setCart([]);
+              setCartOpen(true);
+            }}
+            className="w-full py-2 px-3 text-xs font-semibold disabled:opacity-40 cursor-pointer"
+            style={{ backgroundColor: accent, color: accentTextColor }}
+          >
+            Checkout QRIS
+          </button>
+        </div>
+      ) : site.service === 'blog' ? (
+        <div className={`p-4 ${cardSurfaceClass} ${radiusClass} space-y-3`}>
+          <div className="pb-2 border-b border-current/15 text-xs font-bold uppercase tracking-wider">
+            Terbaru & Populer
+          </div>
+          {publishedPosts.length === 0 ? (
+            <p className={`text-xs ${mutedTextClass}`}>Belum ada tulisan terbit.</p>
+          ) : (
+            <div className="space-y-2.5 text-xs">
+              {publishedPosts.slice(0, 5).map((post, idx) => (
+                <button
+                  key={post.id}
+                  type="button"
+                  onClick={() => openPost(post)}
+                  className="w-full text-left flex items-start gap-2 hover:underline cursor-pointer"
+                >
+                  <span className="font-mono text-[11px] font-bold opacity-60 tabular-nums">
+                    {idx + 1}.
+                  </span>
+                  <span className="line-clamp-2 font-medium">{post.title}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : null}
+
+      <div className={`p-4 ${cardSurfaceClass} ${radiusClass} space-y-2 text-xs`}>
+        <div className="pb-2 border-b border-current/15 font-bold uppercase tracking-wider">
+          Info Situs
+        </div>
+        <p className="font-semibold">{site.name}</p>
+        <p className={`leading-relaxed ${mutedTextClass}`}>
+          {site.seoDescription || `Portal resmi ${primaryDisplayHost}.`}
+        </p>
+        <p className="font-mono text-[11px] truncate" style={{ color: accent }}>
+          https://{primaryDisplayHost}
+        </p>
+      </div>
+    </aside>
+  );
+
+  // ===========================================================================
+  // HEADER RENDERER
+  // ===========================================================================
+  const renderStandardHeader = () => (
+    <header
+      className={`${
+        isNuxt
+          ? 'sticky top-0 z-30 border-b border-white/10 bg-[#090D16]/80 backdrop-blur-md'
+          : isNeoBrutalist
+            ? isDark
+              ? 'border-b-2 border-slate-100 bg-[#12151E]'
+              : 'border-b-2 border-slate-950 bg-white'
+            : isBroadsheet
+              ? 'border-b-2 border-stone-900 dark:border-stone-200 bg-[#FBF9F5] dark:bg-[#12110F]'
+              : isEditorialPaper
+                ? 'border-b border-stone-300 dark:border-stone-800 bg-[#FBF9F5] dark:bg-[#12110F]'
+                : isRetro
+                  ? isDark
+                    ? 'border-b border-emerald-500/40 bg-[#070B08] font-mono'
+                    : 'border-b-2 border-slate-900 bg-[#F4F4EE] font-mono'
+                  : isDark
+                    ? 'border-b border-[#232732] bg-[#13161C]'
+                    : 'border-b border-slate-200 bg-white'
+      }`}
+    >
+      <div
+        className={`${containerWidthClass} mx-auto px-5 py-3.5 flex items-center justify-between gap-4`}
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          {onExitPreview && (
+            <button
+              type="button"
+              onClick={onExitPreview}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border ${radiusClass} transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                isDark
+                  ? 'border-white/15 text-slate-200 hover:bg-white/10'
+                  : 'border-slate-300 text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Studio</span>
+            </button>
+          )}
+          <span className="font-display font-bold text-base truncate">
+            {site.name}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-4 shrink-0">
+          {advDesign.customNavLinks.length > 0 && (
+            <nav
+              aria-label="Navigasi situs"
+              className="hidden md:flex items-center gap-3 text-xs font-medium"
+            >
+              {advDesign.customNavLinks.map((lnk, idx) => (
+                <a
+                  key={lnk.id || `${lnk.label}-${idx}`}
+                  href={sanitizeHref(lnk.href)}
+                  className="hover:underline opacity-85 hover:opacity-100"
+                >
+                  {lnk.label}
+                </a>
+              ))}
+            </nav>
+          )}
+          <span
+            className="hidden sm:inline font-mono text-xs truncate max-w-[220px]"
+            style={{ color: accent }}
+          >
+            https://{primaryDisplayHost}
+          </span>
+          {showHeaderRss && (
+            <a
+              href={`/api/tenant/${encodeURIComponent(site.hostname)}?format=rss`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 opacity-80 hover:opacity-100"
+            >
+              <Rss className="w-3.5 h-3.5" />
+              <span>RSS</span>
+            </a>
+          )}
+          {site.service === 'business' && (
+            <button
+              type="button"
+              onClick={() => setCartOpen(true)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold ${radiusClass} whitespace-nowrap shrink-0 cursor-pointer`}
+              style={{ backgroundColor: accent, color: accentTextColor }}
+            >
+              <ShoppingCart className="w-3.5 h-3.5" />
+              <span className="tabular-nums">Keranjang ({cartCount})</span>
+            </button>
+          )}
+        </div>
+      </div>
+    </header>
+  );
+
+  // ===========================================================================
+  // MAIN SHELL COMPOSITION
+  // ===========================================================================
+  return (
+    <div
+      data-layout-style={activeLayoutStyle}
+      style={{
+        ...(customBg ? { backgroundColor: customBg } : {}),
+        ...(customText ? { color: customText } : {}),
+        ...(isNuxt && !customBg
+          ? {
+              backgroundImage: `radial-gradient(ellipse 70% 40% at 50% -10%, ${accent}24, transparent 70%)`,
+            }
+          : {}),
+      }}
+      className={`${rootBgClass} ${fontScaleClass} ${
+        compactFrame ? 'min-h-[600px]' : 'min-h-screen'
+      } flex flex-col overflow-x-clip`}
+    >
+      {/* 1. SPLIT-SCREEN STICKY LAYOUT SHELL */}
+      {isSplitScreen ? (
+        <div className="flex-1 grid grid-cols-1 lg:grid-cols-12">
+          <aside
+            className={`lg:col-span-4 p-6 sm:p-8 border-b lg:border-b-0 lg:border-r flex flex-col justify-between gap-6 ${
+              compactFrame
+                ? 'lg:sticky lg:top-0 lg:self-start'
+                : 'lg:sticky lg:top-0 lg:h-screen lg:overflow-y-auto'
+            } ${
+              isDark
+                ? 'bg-[#11151E] border-[#232732]'
+                : 'bg-white border-slate-200'
+            }`}
+          >
+            <div className="space-y-5">
+              <div className="flex items-center justify-between gap-2">
+                {onExitPreview && (
+                  <button
+                    type="button"
+                    onClick={onExitPreview}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium border ${radiusClass} cursor-pointer ${
+                      isDark
+                        ? 'border-white/15 text-slate-200'
+                        : 'border-slate-300 text-slate-700'
+                    }`}
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>Studio</span>
+                  </button>
+                )}
+                <span className="font-mono text-[11px] truncate" style={{ color: accent }}>
+                  {primaryDisplayHost}
+                </span>
+              </div>
+
+              <div>
+                <h1 className="font-display text-2xl font-bold leading-tight">
+                  {site.name}
+                </h1>
+                {site.seoDescription && (
+                  <p className={`mt-2 text-xs sm:text-sm leading-relaxed ${mutedTextClass}`}>
+                    {site.seoDescription}
+                  </p>
+                )}
+              </div>
+
+              {renderCategoryOrNavSidebar(
+                site.service === 'business'
+                  ? 'Kategori Produk'
+                  : site.service === 'blog'
+                    ? 'Topik Tulisan'
+                    : 'Navigasi Seksi'
+              )}
+            </div>
+
+            <div className="pt-4 border-t border-current/10 flex flex-wrap items-center justify-between gap-2 text-xs">
+              {showHeaderRss && (
+                <a
+                  href={`/api/tenant/${encodeURIComponent(site.hostname)}?format=rss`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-medium hover:underline"
+                >
+                  <Rss className="w-3.5 h-3.5" />
+                  <span>RSS 2.0</span>
+                </a>
+              )}
+              {site.service === 'business' && (
+                <button
+                  type="button"
+                  onClick={() => setCartOpen(true)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold ${radiusClass} cursor-pointer`}
+                  style={{ backgroundColor: accent, color: accentTextColor }}
+                >
+                  <ShoppingCart className="w-3.5 h-3.5" />
+                  <span className="tabular-nums">Keranjang ({cartCount})</span>
+                </button>
+              )}
+            </div>
+          </aside>
+
+          <main className={`lg:col-span-8 min-w-0 px-5 sm:px-8 ${spacingClass}`}>
+            {renderAdsForPlacement('header_banner')}
+            {activePost
+              ? renderArticleView(activePost)
+              : visibleBlocks.map((block, idx) => renderSingleBlock(block, idx))}
+            {renderTailExtras()}
+          </main>
+        </div>
+      ) : isPhpBoxed ? (
+        /* 2. PHP CLASSIC BOXED PORTAL SHELL (2-COL & 3-COL) */
+        <div className="flex-1 py-4 sm:py-6 px-3 sm:px-5">
+          <div
+            className={`${containerWidthClass} mx-auto border ${
+              isDark
+                ? 'border-slate-700 bg-[#0E121B]'
+                : 'border-slate-300 bg-[#F8FAFC] shadow-sm'
+            }`}
+          >
+            {/* Classic Portal Top Banner */}
+            <header
+              className="px-5 py-4 flex flex-wrap items-center justify-between gap-3"
+              style={{ backgroundColor: accent, color: accentTextColor }}
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                {onExitPreview && (
+                  <button
+                    type="button"
+                    onClick={onExitPreview}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold bg-black/25 hover:bg-black/35 text-white cursor-pointer"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>Studio</span>
+                  </button>
+                )}
+                <div className="min-w-0">
+                  <div className="font-display text-lg font-bold truncate">
+                    {site.name}
+                  </div>
+                  <div className="font-mono text-[11px] opacity-85 truncate">
+                    https://{primaryDisplayHost}
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-3 text-xs">
+                {showHeaderRss && (
+                  <a
+                    href={`/api/tenant/${encodeURIComponent(site.hostname)}?format=rss`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 opacity-90 hover:opacity-100 font-medium"
+                  >
+                    <Rss className="w-3.5 h-3.5" />
+                    <span>RSS</span>
+                  </a>
+                )}
+                {site.service === 'business' && (
+                  <button
+                    type="button"
+                    onClick={() => setCartOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white text-slate-900 font-bold cursor-pointer"
+                  >
+                    <ShoppingCart className="w-3.5 h-3.5" />
+                    <span className="tabular-nums">Keranjang ({cartCount})</span>
+                  </button>
+                )}
+              </div>
+            </header>
+
+            {/* Classic Horizontal Sub-Navbar */}
+            <nav
+              aria-label="Navigasi Portal"
+              className={`px-5 py-2 border-b text-xs font-semibold flex flex-wrap items-center gap-4 ${
+                isDark
+                  ? 'border-slate-700 bg-[#141925] text-slate-200'
+                  : 'border-slate-300 bg-slate-100 text-slate-800'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setActivePost(null);
+                  setSelectedFilter('all');
+                }}
+                className="hover:underline cursor-pointer"
+              >
+                Beranda
+              </button>
+              {site.service === 'business' && (
+                <a href="#catalog" className="hover:underline">
+                  Katalog Produk ({activeProducts.length})
+                </a>
+              )}
+              {site.service === 'blog' && (
+                <a href="#blog-feed" className="hover:underline">
+                  Artikel ({publishedPosts.length})
+                </a>
+              )}
+              {advDesign.customNavLinks.map((lnk, idx) => (
+                <a
+                  key={lnk.id || `${lnk.label}-${idx}`}
+                  href={sanitizeHref(lnk.href)}
+                  className="hover:underline"
+                >
+                  {lnk.label}
+                </a>
+              ))}
+            </nav>
+
+            {/* 2-Column or 3-Column Portal Grid */}
+            <main className="p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+              <div className="lg:col-span-3 min-w-0 space-y-4">
+                {renderCategoryOrNavSidebar(
+                  site.service === 'business'
+                    ? 'Kategori Toko'
+                    : site.service === 'blog'
+                      ? 'Rubrik & Topik'
+                      : 'Menu Direktori'
+                )}
+              </div>
+
+              <div
+                className={`${
+                  isPhpPortal3Col ? 'lg:col-span-6' : 'lg:col-span-9'
+                } min-w-0 space-y-6`}
+              >
+                {renderAdsForPlacement('header_banner')}
+                {activePost
+                  ? renderArticleView(activePost)
+                  : visibleBlocks.map((block, idx) => renderSingleBlock(block, idx))}
+                {renderTailExtras()}
+              </div>
+
+              {isPhpPortal3Col && (
+                <div className="lg:col-span-3 min-w-0">
+                  {renderRightPortalWidgets()}
+                </div>
+              )}
+            </main>
+          </div>
+        </div>
+      ) : isDocsSidebar ? (
+        /* 3. DOCS / HANDBOOK STICKY LEFT SIDEBAR SHELL */
+        <>
+          {renderStandardHeader()}
+          <main
+            className={`flex-1 ${containerWidthClass} w-full mx-auto px-5 py-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start`}
+          >
+            <div className="lg:col-span-3 min-w-0 lg:sticky lg:top-6">
+              {renderCategoryOrNavSidebar(
+                site.service === 'blog' ? 'Daftar Bab & Artikel' : 'Daftar Isi Halaman'
+              )}
+            </div>
+            <div className="lg:col-span-9 min-w-0 space-y-8 max-w-3xl">
+              {renderAdsForPlacement('header_banner')}
+              {activePost
+                ? renderArticleView(activePost)
+                : visibleBlocks.map((block, idx) => renderSingleBlock(block, idx))}
+              {renderTailExtras()}
+            </div>
+          </main>
+        </>
+      ) : isElementor ? (
+        /* 4. ELEMENTOR FULL-BLEED ALTERNATING BANDS SHELL */
+        <>
+          {renderStandardHeader()}
+          <main className="flex-1 w-full">
+            {renderAdsForPlacement('header_banner')}
+            {activePost ? (
+              <div className={`${containerWidthClass} mx-auto px-5 py-10`}>
+                {renderArticleView(activePost)}
+              </div>
+            ) : (
+              visibleBlocks.map((block, idx) => {
+                const isAltBand = idx % 2 === 1;
+                return (
+                  <div
+                    key={block.id}
+                    className={`w-full border-b ${
+                      isDark
+                        ? isAltBand
+                          ? 'bg-[#121620] border-[#1F2534]'
+                          : 'bg-[#0B0D11] border-[#1B202C]'
+                        : isAltBand
+                          ? 'bg-slate-100/80 border-slate-200/80'
+                          : 'bg-white border-slate-200/70'
+                    }`}
+                  >
+                    <div className={`${containerWidthClass} mx-auto px-5 py-10 sm:py-12`}>
+                      {renderSingleBlock(block, idx)}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+            <div className={`${containerWidthClass} mx-auto px-5 py-6 space-y-6`}>
+              {renderTailExtras()}
+            </div>
+          </main>
+        </>
+      ) : (
+        /* 5. CLASSIC / NUXT BENTO / BROADSHEET / NEO-BRUTALIST / RETRO / EDITORIAL SHELL */
+        <>
+          {renderStandardHeader()}
+          <main
+            className={`flex-1 ${containerWidthClass} w-full mx-auto px-5 ${spacingClass}`}
+          >
+            {renderAdsForPlacement('header_banner')}
+            {activePost
+              ? renderArticleView(activePost)
+              : visibleBlocks.map((block, idx) => renderSingleBlock(block, idx))}
+            {renderTailExtras()}
+          </main>
+        </>
+      )}
 
       {/* Tenant Footer */}
       <footer
         style={customSurface ? { backgroundColor: customSurface } : undefined}
-        className={`border-t mt-12 ${
+        className={`border-t mt-8 ${
           isDark
-            ? 'border-[#232732] bg-[#13161C] text-slate-400'
-            : 'border-slate-200 bg-white text-slate-500'
+            ? 'border-white/10 bg-[#0D1017] text-slate-400'
+            : isEditorialPaper
+              ? 'border-stone-300 bg-[#F4F0E8] text-stone-600'
+              : 'border-slate-200 bg-white text-slate-500'
         }`}
       >
-        <div className={`${containerWidthClass} mx-auto px-5 py-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs`}>
+        <div
+          className={`${containerWidthClass} mx-auto px-5 py-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs`}
+        >
           <div>
             <span className="font-semibold text-current">
               {advDesign.customFooterText || site.name}
@@ -1031,7 +2129,9 @@ export function TenantSiteRenderer({
             }`}
           >
             <div className="flex items-center justify-between pb-4 border-b border-current/10">
-              <h3 className="font-display text-lg font-bold">Keranjang Pesanan</h3>
+              <h3 className="font-display text-lg font-bold">
+                Keranjang Pesanan
+              </h3>
               <button
                 type="button"
                 onClick={() => setCartOpen(false)}
@@ -1051,9 +2151,12 @@ export function TenantSiteRenderer({
                     className="flex items-start justify-between gap-3 pb-3 border-b border-current/10"
                   >
                     <div className="min-w-0">
-                      <p className="text-sm font-semibold truncate">{item.product.name}</p>
+                      <p className="text-sm font-semibold truncate">
+                        {item.product.name}
+                      </p>
                       <p className="text-xs font-mono opacity-70 tabular-nums mt-0.5">
-                        {item.qty} × Rp {item.product.priceIdr.toLocaleString('id-ID')}
+                        {item.qty} × Rp{' '}
+                        {item.product.priceIdr.toLocaleString('id-ID')}
                       </p>
                     </div>
                     <button
@@ -1069,7 +2172,9 @@ export function TenantSiteRenderer({
               )}
               {checkoutDone && (
                 <div className="p-4 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-xs leading-relaxed">
-                  Pesanan simulasi berhasil dicatat. Pada produksi <span className="font-mono">{site.hostname}</span>, invoice QRIS dinamis diterbitkan otomatis melalui gateway VZ Business.
+                  Pesanan simulasi berhasil dicatat. Pada produksi{' '}
+                  <span className="font-mono">{site.hostname}</span>, invoice
+                  QRIS dinamis diterbitkan otomatis melalui gateway VZ Business.
                 </div>
               )}
             </div>
@@ -1087,8 +2192,8 @@ export function TenantSiteRenderer({
                   setCheckoutDone(true);
                   setCart([]);
                 }}
-                className={`w-full py-2.5 px-4 text-sm font-semibold text-white ${radiusClass} disabled:opacity-40 cursor-pointer`}
-                style={{ backgroundColor: accent }}
+                className={`w-full py-2.5 px-4 text-sm font-semibold ${radiusClass} disabled:opacity-40 cursor-pointer`}
+                style={{ backgroundColor: accent, color: accentTextColor }}
               >
                 Lanjut Checkout QRIS
               </button>

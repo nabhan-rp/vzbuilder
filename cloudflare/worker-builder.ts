@@ -477,7 +477,7 @@ const worker = {
       const postSlugMatch = /^\/post\/([^/]+)\/?$/.exec(url.pathname);
       const requestedPostSlug = postSlugMatch ? decodeURIComponent(postSlugMatch[1]) : undefined;
 
-      // Fast-path edge rendering when D1 or KV bindings are attached in production
+      // Fast-path edge feeds when D1 or KV bindings are attached in production
       const edgeSite = await resolveTenantFromEdge(tenantHostname, env);
       if (edgeSite) {
         if (url.pathname === '/rss.xml') {
@@ -490,16 +490,13 @@ const worker = {
             headers: { 'Content-Type': 'application/xml; charset=utf-8' },
           });
         }
-        return new Response(renderTenantHtml(edgeSite, requestedPostSlug), {
-          headers: {
-            'Content-Type': 'text/html; charset=utf-8',
-            'Cache-Control': 'public, max-age=60, s-maxage=300',
-            'X-VZ-Service': edgeSite.service,
-          },
-        });
       }
 
-      // OpenNext Next.js fallback for seeded/in-memory tenant sites (full styled storefront/blog/site).
+      // Unified 100% parity rendering: route tenant HTML pages (and /post/<slug>)
+      // directly through OpenNext `/preview/<host>` so live subdomains render the
+      // exact same multi-layout `<TenantSiteRenderer />` (Elementor, Nuxt Bento,
+      // PHP 2-3 col, Koran Broadsheet, Docs Sidebar, Neo-Brutalist, Retro, Split)
+      // plus full OpenGraph/Twitter/Favicon/JSON-LD metadata.
       // Normalize Host header to canonical builder.vz.gay so OpenNext never loops or triggers 522.
       const rewrittenUrl = new URL(request.url);
       rewrittenUrl.hostname = 'builder.vz.gay';
@@ -524,7 +521,28 @@ const worker = {
         headers: safeHeaders,
         body: request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body,
       });
-      return openNextWorker.fetch(rewrittenReq, env, ctx);
+
+      try {
+        const ssrResponse = await openNextWorker.fetch(rewrittenReq, env, ctx);
+        if (ssrResponse.status < 500 || !edgeSite) {
+          return ssrResponse;
+        }
+      } catch {
+        // Fall through to resilient static edge HTML fallback below when edgeSite exists
+      }
+
+      if (edgeSite) {
+        return new Response(renderTenantHtml(edgeSite, requestedPostSlug), {
+          headers: {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'public, max-age=60, s-maxage=300',
+            'X-VZ-Service': edgeSite.service,
+            'X-VZ-Render-Mode': 'edge-fallback',
+          },
+        });
+      }
+
+      return new Response('Tenant site temporarily unavailable.', { status: 503 });
     }
 
     // 3. Real-Time Collaborative WebSocket Room via Durable Objects (`/api/collab/ws?siteId=...&shareToken=...`)

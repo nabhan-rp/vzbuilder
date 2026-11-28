@@ -13,10 +13,10 @@
       "seoTitle": "Catatan Web Indonesia — Jurnal Publikasi & Desain Web Modern",
       "seoDescription": "Publikasi blog tentang performa web, penulisan terstruktur, dan penerbitan otomatis di Go-Blog (*.kaca.blog).",
       "theme": {
-        "accentHex": "#2563EB",
+        "accentHex": "#18181B",
         "surfaceMode": "light",
         "fontStyle": "editorial",
-        "borderRadius": "medium"
+        "borderRadius": "sharp"
       },
       "blocks": [
         {
@@ -96,11 +96,11 @@
       "rssEnabled": true,
       "monthlyViews": 14820,
       "createdAt": "2026-11-18T09:00:00.000Z",
-      "updatedAt": "2026-11-24T14:30:00.000Z",
+      "updatedAt": "2026-11-28T08:06:46.953Z",
       "publishedAt": "2026-11-18T09:15:00.000Z",
       "collabShare": {
-        "shareToken": "vze_catatan_sharedemo",
         "shareEnabled": true,
+        "shareToken": "vze_catatan_sharedemo",
         "publicAccessMode": "edit",
         "collaborators": [
           {
@@ -112,13 +112,128 @@
             "emailDeliveryStatus": "sent_brevo"
           }
         ],
-        "collabVersion": 3,
-        "updatedAt": "2026-11-24T14:30:00.000Z"
+        "collabVersion": 4,
+        "updatedAt": "2026-11-28T08:06:46.953Z"
       },
       "blogLimitConfig": {
         "mode": "unlimited_fair_use",
         "dailyFairUseLimit": 25,
         "maxTotalPosts": 50
+      },
+      "templateId": "blog-koran-broadsheet",
+      "blogSettings": {
+        "layoutStyle": "koran_broadsheet",
+        "feedLayout": "magazine",
+        "showReadingTime": true,
+        "showAuthorMeta": true,
+        "showTags": true,
+        "showRssButton": true
+      }
+    },
+    {
+      "id": "site_builder_studio",
+      "name": "Studio Ruang Karya",
+      "service": "builder",
+      "accountMode": "personal",
+      "slug": "ruangkarya",
+      "rootDomain": "orgz.top",
+      "hostname": "ruangkarya.orgz.top",
+      "status": "published",
+      "ownerEmail": "nabhan@vz.gay",
+      "seoTitle": "Studio Ruang Karya — Desain Digital & Sistem Web · ruangkarya.orgz.top",
+      "seoDescription": "Portofolio dan landing page resmi Studio Ruang Karya yang dibangun dengan VZ Web Builder (*.orgz.top).",
+      "theme": {
+        "accentHex": "#00DC82",
+        "surfaceMode": "dark",
+        "fontStyle": "modern",
+        "borderRadius": "soft"
+      },
+      "blocks": [
+        {
+          "id": "blk_rk_hero",
+          "type": "hero",
+          "visible": true,
+          "eyebrow": "ruangkarya.orgz.top · VZ Web Builder",
+          "heading": "Merancang Produk Digital yang Cepat, Jelas, dan Terukur",
+          "subheading": "Kami membantu tim independen dan bisnis menengah membangun sistem desain, landing page konversi tinggi, serta arsitektur web modern.",
+          "ctaLabel": "Lihat Paket Layanan",
+          "ctaHref": "#pricing",
+          "secondaryCtaLabel": "Diskusi Proyek",
+          "alignment": "left"
+        },
+        {
+          "id": "blk_rk_features",
+          "type": "features",
+          "visible": true,
+          "eyebrow": "Layanan Inti",
+          "heading": "Fokus Eksekusi Tanpa Kerumitan",
+          "items": [
+            {
+              "id": "rf1",
+              "title": "Desain Sistem & Antarmuka",
+              "description": "Komponen terstandar untuk aplikasi SaaS, dasbor operasional, dan halaman publik.",
+              "meta": "UI/UX"
+            },
+            {
+              "id": "rf2",
+              "title": "Pengembangan Web Modern",
+              "description": "Implementasi aplikasi web cepat dan responsif dengan skor performa tinggi.",
+              "meta": "Engineering"
+            },
+            {
+              "id": "rf3",
+              "title": "Otomasi Konten & SEO",
+              "description": "Struktur metadata terindeks penuh, sitemap dinamis, dan jadwal publikasi otomatis.",
+              "meta": "Growth"
+            }
+          ]
+        },
+        {
+          "id": "blk_rk_pricing",
+          "type": "pricing",
+          "visible": true,
+          "eyebrow": "Paket Transparan",
+          "heading": "Pilihan Kolaborasi Sesuai Skala Tim",
+          "items": [
+            {
+              "id": "rp1",
+              "title": "Sprint Landing Page",
+              "description": "Selesai dalam 7 hari kerja lengkap dengan integrasi subdomain dan SEO teknis.",
+              "meta": "Rp 3.500.000"
+            },
+            {
+              "id": "rp2",
+              "title": "Retainer Produk Digital",
+              "description": "Iterasi mingguan antarmuka, komponen desain, dan optimasi performa berkelanjutan.",
+              "meta": "Rp 8.500.000 / bln"
+            }
+          ]
+        }
+      ],
+      "posts": [],
+      "products": [],
+      "webhookEnabled": true,
+      "webhookTokenPreview": "vzb_live_***77f0",
+      "rssEnabled": true,
+      "monthlyViews": 8910,
+      "createdAt": "2026-11-12T06:00:00.000Z",
+      "updatedAt": "2026-11-28T08:07:00.559Z",
+      "publishedAt": "2026-11-12T06:45:00.000Z",
+      "templateId": "bld-nuxt-bento",
+      "builderSettings": {
+        "layoutStyle": "nuxt_bento",
+        "containerWidth": "wide",
+        "heroVariant": "centered",
+        "showSectionIndex": false,
+        "ctaStyle": "solid"
+      },
+      "collabShare": {
+        "shareEnabled": false,
+        "shareToken": "vze_sitebuilderstudio_default",
+        "publicAccessMode": "view",
+        "collaborators": [],
+        "collabVersion": 3,
+        "updatedAt": "2026-11-28T08:07:00.559Z"
       }
     },
     {
@@ -137,7 +252,7 @@
         "accentHex": "#0F766E",
         "surfaceMode": "light",
         "fontStyle": "modern",
-        "borderRadius": "medium"
+        "borderRadius": "sharp"
       },
       "blocks": [
         {
@@ -258,98 +373,25 @@
       "rssEnabled": false,
       "monthlyViews": 23450,
       "createdAt": "2026-11-15T10:00:00.000Z",
-      "updatedAt": "2026-11-24T11:20:00.000Z",
-      "publishedAt": "2026-11-15T10:30:00.000Z"
-    },
-    {
-      "id": "site_builder_studio",
-      "name": "Studio Ruang Karya",
-      "service": "builder",
-      "accountMode": "personal",
-      "slug": "ruangkarya",
-      "rootDomain": "orgz.top",
-      "hostname": "ruangkarya.orgz.top",
-      "status": "published",
-      "ownerEmail": "nabhan@vz.gay",
-      "seoTitle": "Studio Ruang Karya — Desain Digital & Sistem Web · ruangkarya.orgz.top",
-      "seoDescription": "Portofolio dan landing page resmi Studio Ruang Karya yang dibangun dengan VZ Web Builder (*.orgz.top).",
-      "theme": {
-        "accentHex": "#2563EB",
-        "surfaceMode": "light",
-        "fontStyle": "modern",
-        "borderRadius": "medium"
+      "updatedAt": "2026-11-28T07:59:00.107Z",
+      "publishedAt": "2026-11-15T10:30:00.000Z",
+      "templateId": "biz-portal-grosir",
+      "businessSettings": {
+        "layoutStyle": "marketplace_portal",
+        "catalogColumns": 2,
+        "showStockCount": true,
+        "showSku": true,
+        "buyButtonLabel": "Tambah Order",
+        "promoBanner": "Order Grosir & Reseller · Ringkasan Keranjang Live di Panel Kanan"
       },
-      "blocks": [
-        {
-          "id": "blk_rk_hero",
-          "type": "hero",
-          "visible": true,
-          "eyebrow": "ruangkarya.orgz.top · VZ Web Builder",
-          "heading": "Merancang Produk Digital yang Cepat, Jelas, dan Terukur",
-          "subheading": "Kami membantu tim independen dan bisnis menengah membangun sistem desain, landing page konversi tinggi, serta arsitektur web modern.",
-          "ctaLabel": "Lihat Paket Layanan",
-          "ctaHref": "#pricing",
-          "secondaryCtaLabel": "Diskusi Proyek",
-          "alignment": "left"
-        },
-        {
-          "id": "blk_rk_features",
-          "type": "features",
-          "visible": true,
-          "eyebrow": "Layanan Inti",
-          "heading": "Fokus Eksekusi Tanpa Kerumitan",
-          "items": [
-            {
-              "id": "rf1",
-              "title": "Desain Sistem & Antarmuka",
-              "description": "Komponen terstandar untuk aplikasi SaaS, dasbor operasional, dan halaman publik.",
-              "meta": "UI/UX"
-            },
-            {
-              "id": "rf2",
-              "title": "Pengembangan Web Modern",
-              "description": "Implementasi aplikasi web cepat dan responsif dengan skor performa tinggi.",
-              "meta": "Engineering"
-            },
-            {
-              "id": "rf3",
-              "title": "Otomasi Konten & SEO",
-              "description": "Struktur metadata terindeks penuh, sitemap dinamis, dan jadwal publikasi otomatis.",
-              "meta": "Growth"
-            }
-          ]
-        },
-        {
-          "id": "blk_rk_pricing",
-          "type": "pricing",
-          "visible": true,
-          "eyebrow": "Paket Transparan",
-          "heading": "Pilihan Kolaborasi Sesuai Skala Tim",
-          "items": [
-            {
-              "id": "rp1",
-              "title": "Sprint Landing Page",
-              "description": "Selesai dalam 7 hari kerja lengkap dengan integrasi subdomain dan SEO teknis.",
-              "meta": "Rp 3.500.000"
-            },
-            {
-              "id": "rp2",
-              "title": "Retainer Produk Digital",
-              "description": "Iterasi mingguan antarmuka, komponen desain, dan optimasi performa berkelanjutan.",
-              "meta": "Rp 8.500.000 / bln"
-            }
-          ]
-        }
-      ],
-      "posts": [],
-      "products": [],
-      "webhookEnabled": true,
-      "webhookTokenPreview": "vzb_live_***77f0",
-      "rssEnabled": true,
-      "monthlyViews": 8910,
-      "createdAt": "2026-11-12T06:00:00.000Z",
-      "updatedAt": "2026-11-23T16:40:00.000Z",
-      "publishedAt": "2026-11-12T06:45:00.000Z"
+      "collabShare": {
+        "shareEnabled": false,
+        "shareToken": "vze_sitebizkopisenja_default",
+        "publicAccessMode": "view",
+        "collaborators": [],
+        "collabVersion": 2,
+        "updatedAt": "2026-11-28T07:59:00.107Z"
+      }
     },
     {
       "id": "site_builder_kopi_pw",
@@ -1796,6 +1838,26 @@
       "device": "desktop",
       "eventType": "article_read",
       "timestamp": "2026-11-27T05:18:48.328Z"
+    },
+    {
+      "id": "evt_mx049g03_2wma",
+      "siteId": "site_blog_catatan",
+      "hostname": "catatan.kaca.blog",
+      "path": "/post/panduan-memilih-subdomain-ekosistem-vz-gay",
+      "referrer": "localhost",
+      "device": "desktop",
+      "eventType": "article_read",
+      "timestamp": "2026-11-28T07:56:26.307Z"
+    },
+    {
+      "id": "evt_mx04ctkl_hhk6",
+      "siteId": "site_biz_kopisenja",
+      "hostname": "kopisenja.jajanan.online",
+      "path": "/product/ks-gayo-250",
+      "referrer": "localhost",
+      "device": "desktop",
+      "eventType": "cart_add",
+      "timestamp": "2026-11-28T07:59:03.861Z"
     }
   ],
   "communityTemplates": [

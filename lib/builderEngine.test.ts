@@ -90,8 +90,18 @@ import {
   getTemplatesForService,
   getThemePresetsForService,
   reorderBlocks,
+  sanitizeBlogSettings,
+  sanitizeBuilderSettings,
+  sanitizeBusinessSettings,
   SITE_TEMPLATES,
 } from './templates';
+import {
+  BLOG_LAYOUT_STYLES,
+  BUILDER_LAYOUT_STYLES,
+  BUSINESS_LAYOUT_STYLES,
+  getContrastTextHex,
+  getLayoutStyleLabel,
+} from './creativeTemplates';
 import {
   buildModerationEmailPayload,
   buildReporterReceiptEmailPayload,
@@ -777,19 +787,19 @@ test('Brevo abuse mailer sanitizes HTML/headers, builds escalation + reporter re
   assert.equal(unconfigured.reporterReceiptSent, false);
 });
 
-test('expanded template catalogs provide 12 templates + 5 theme presets per service (36 total) with strict cross-service isolation', () => {
+test('expanded template catalogs provide 20 templates + 5 theme presets per service (60 total) with strict cross-service isolation', () => {
   const builderTemplates = getTemplatesForService('builder');
   const businessTemplates = getTemplatesForService('business');
   const blogTemplates = getTemplatesForService('blog');
 
-  assert.equal(builderTemplates.length, 12);
-  assert.equal(businessTemplates.length, 12);
-  assert.equal(blogTemplates.length, 12);
-  assert.equal(SITE_TEMPLATES.length, 36);
+  assert.equal(builderTemplates.length, 20);
+  assert.equal(businessTemplates.length, 20);
+  assert.equal(blogTemplates.length, 20);
+  assert.equal(SITE_TEMPLATES.length, 60);
 
   // Unique IDs across entire catalog and strict service ownership
   const allIds = new Set(SITE_TEMPLATES.map((t) => t.id));
-  assert.equal(allIds.size, 36);
+  assert.equal(allIds.size, 60);
   assert.ok(builderTemplates.every((t) => t.service === 'builder'));
   assert.ok(businessTemplates.every((t) => t.service === 'business'));
   assert.ok(blogTemplates.every((t) => t.service === 'blog'));
@@ -2029,7 +2039,145 @@ test('SEO & Brand Identity: distinct 3-domain assets, social share meta tags for
   assert.equal(readiness.checks.length, 5);
   assert.equal(readiness.score, 100);
 
-  // 6. Changelog includes v0.5.0-dev at the top
-  assert.equal(CHANGELOG_ENTRIES[0].version, 'v0.5.0-dev');
-  assert.equal(CHANGELOG_ENTRIES[0].category, 'seo');
+  // 6. Changelog includes v0.5.0-dev entry
+  const v050 = CHANGELOG_ENTRIES.find((c) => c.version === 'v0.5.0-dev');
+  assert.ok(v050);
+  assert.equal(v050.category, 'seo');
+});
+
+test('24 new creative templates enforce per-service layoutStyle isolation, safe style_only vs replace_blocks switching, and v0.6.0-dev changelog', () => {
+  // 1. Each service defines 9 distinct layout styles (classic + 8 new creative architectures)
+  assert.equal(BUILDER_LAYOUT_STYLES.length, 9);
+  assert.equal(BUSINESS_LAYOUT_STYLES.length, 9);
+  assert.equal(BLOG_LAYOUT_STYLES.length, 9);
+
+  // 2. Sanitizers strictly reject cross-service or invalid layoutStyle values
+  const badBuilder = sanitizeBuilderSettings({
+    layoutStyle: 'koran_broadsheet' as never,
+  });
+  assert.equal(badBuilder.layoutStyle, 'classic_stack');
+
+  const badBusiness = sanitizeBusinessSettings({
+    layoutStyle: 'nuxt_bento' as never,
+  });
+  assert.equal(badBusiness.layoutStyle, 'classic_stack');
+
+  const badBlog = sanitizeBlogSettings({
+    layoutStyle: 'marketplace_portal' as never,
+  });
+  assert.equal(badBlog.layoutStyle, 'classic_stack');
+
+  assert.equal(
+    sanitizeBuilderSettings({ layoutStyle: 'nuxt_bento' }).layoutStyle,
+    'nuxt_bento'
+  );
+  assert.equal(
+    sanitizeBusinessSettings({ layoutStyle: 'marketplace_portal' }).layoutStyle,
+    'marketplace_portal'
+  );
+  assert.equal(
+    sanitizeBlogSettings({ layoutStyle: 'koran_broadsheet' }).layoutStyle,
+    'koran_broadsheet'
+  );
+
+  // 3. Cross-service creative template lookups & applies are strictly rejected
+  assert.equal(findTemplateForService('blog', 'bld-nuxt-bento'), null);
+  assert.equal(findTemplateForService('builder', 'biz-portal-grosir'), null);
+  assert.equal(findTemplateForService('business', 'blog-koran-broadsheet'), null);
+
+  // 4. Safe switching: style_only preserves existing custom blocks, posts & products
+  const existingBlocks = [
+    {
+      id: 'blk_custom_1',
+      type: 'hero' as const,
+      visible: true,
+      heading: 'Judul Kustom Pengguna',
+      subheading: 'Konten asli tidak boleh hilang saat ganti gaya.',
+    },
+    {
+      id: 'blk_custom_2',
+      type: 'blog_feed' as const,
+      visible: true,
+      heading: 'Tulisan Pilihan Saya',
+    },
+  ];
+  const blogSite: SiteProject = {
+    id: 'site_creative_blog',
+    name: 'Harian Senja',
+    service: 'blog',
+    accountMode: 'personal',
+    slug: 'hariansenja',
+    rootDomain: 'kaca.blog',
+    hostname: 'hariansenja.kaca.blog',
+    status: 'published',
+    ownerEmail: 'editor@vz.gay',
+    seoTitle: 'Harian Senja',
+    seoDescription: 'Catatan harian independen.',
+    theme: {
+      accentHex: '#2563EB',
+      surfaceMode: 'light',
+      fontStyle: 'modern',
+      borderRadius: 'medium',
+    },
+    blocks: existingBlocks,
+    posts: [
+      {
+        id: 'p_keep_1',
+        slug: 'esai-pertama',
+        title: 'Esai Pertama',
+        excerpt: 'Ringkasan esai.',
+        content: 'Isi lengkap.',
+        authorName: 'Ayu',
+        tags: ['esai'],
+        status: 'published',
+        publishedAt: '2026-11-28T00:00:00.000Z',
+        scheduledAt: null,
+        source: 'manual',
+        updatedAt: '2026-11-28T00:00:00.000Z',
+      },
+    ],
+    products: [],
+    webhookEnabled: true,
+    webhookTokenPreview: 'vzb_***cr',
+    rssEnabled: true,
+    monthlyViews: 10,
+    createdAt: '2026-11-28T00:00:00.000Z',
+    updatedAt: '2026-11-28T00:00:00.000Z',
+    publishedAt: '2026-11-28T00:00:00.000Z',
+  };
+
+  // Cross-service apply rejected
+  assert.equal(applyTemplateToSite(blogSite, 'bld-elementor-agency', { mode: 'style_only' }), blogSite);
+
+  // Style-only switch updates templateId, theme, layoutStyle while preserving custom blocks & posts
+  const styledOnly = applyTemplateToSite(blogSite, 'blog-koran-broadsheet', {
+    mode: 'style_only',
+  });
+  assert.equal(styledOnly.templateId, 'blog-koran-broadsheet');
+  assert.equal(styledOnly.blogSettings?.layoutStyle, 'koran_broadsheet');
+  assert.equal(styledOnly.builderSettings, undefined);
+  assert.equal(styledOnly.businessSettings, undefined);
+  assert.equal(styledOnly.blocks[0].heading, 'Judul Kustom Pengguna');
+  assert.equal(styledOnly.posts.length, 1);
+
+  // Replace-blocks switch refreshes blocks while still preserving posts
+  const replacedBlocks = applyTemplateToSite(blogSite, 'blog-php-portal', {
+    mode: 'replace_blocks',
+  });
+  assert.equal(replacedBlocks.templateId, 'blog-php-portal');
+  assert.equal(replacedBlocks.blogSettings?.layoutStyle, 'php_portal_berita');
+  assert.notEqual(replacedBlocks.blocks[0].heading, 'Judul Kustom Pengguna');
+  assert.equal(replacedBlocks.posts.length, 1);
+
+  // Human-readable labels & WCAG contrast helper resolve cleanly
+  assert.ok(getLayoutStyleLabel('builder', 'nuxt_bento', 'id').includes('Nuxt'));
+  assert.ok(getLayoutStyleLabel('business', 'marketplace_portal', 'id').includes('3-Kolom'));
+  assert.ok(getLayoutStyleLabel('blog', 'koran_broadsheet', 'id').includes('Broadsheet'));
+  assert.equal(getContrastTextHex('#00DC82'), '#090D16');
+  assert.equal(getContrastTextHex('#22C55E'), '#090D16');
+  assert.equal(getContrastTextHex('#2563EB'), '#FFFFFF');
+  assert.equal(getContrastTextHex('#0F766E'), '#FFFFFF');
+
+  // 5. Changelog top entry is v0.6.0-dev
+  assert.equal(CHANGELOG_ENTRIES[0].version, 'v0.6.0-dev');
 });
