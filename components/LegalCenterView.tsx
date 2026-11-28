@@ -333,7 +333,8 @@ export function LegalCenterView({
 }
 
 export function ChangelogView({ lang }: { lang: Language }) {
-  const [filter, setFilter] = useState<'all' | 'builder' | 'autopost' | 'legal'>('all');
+  const [filter, setFilter] = useState<'all' | 'seo' | 'security' | 'builder' | 'autopost' | 'legal'>('all');
+  const latestVersion = CHANGELOG_ENTRIES[0]?.version ?? 'v0.5.0-dev';
   const filtered = CHANGELOG_ENTRIES.filter((entry) =>
     filter === 'all' ? true : entry.category === filter
   );
@@ -342,7 +343,7 @@ export function ChangelogView({ lang }: { lang: Language }) {
     <div className="max-w-[1000px] mx-auto px-4 sm:px-6 py-8 space-y-6">
       <div>
         <p className="font-mono text-xs text-amber-700 dark:text-amber-400">
-          v0.3.0-dev · Under Development · builder.vz.gay / business.vz.gay / go-blog.vz.gay
+          {latestVersion} · Under Development · builder.vz.gay / business.vz.gay / go-blog.vz.gay
         </p>
         <h1 className="mt-1.5 font-display text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white">
           {lang === 'id'
@@ -356,10 +357,12 @@ export function ChangelogView({ lang }: { lang: Language }) {
         </p>
       </div>
 
-      <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-[#171B24]">
+      <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-[#171B24] w-fit max-w-full">
         {(
           [
-            ['all', 'Semua'],
+            ['all', lang === 'id' ? 'Semua' : 'All'],
+            ['seo', 'SEO & Brand'],
+            ['security', lang === 'id' ? 'Keamanan & QA' : 'Security & QA'],
             ['autopost', 'Auto-Posting'],
             ['builder', 'Builder & Marketplace'],
             ['legal', 'Domain & Legal'],

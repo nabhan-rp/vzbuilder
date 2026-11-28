@@ -1,14 +1,17 @@
 import type { Metadata } from 'next';
 import { TenantSiteRenderer } from '@/components/TenantSiteRenderer';
-import { buildTenantJsonLd } from '@/lib/domainRules';
+import { buildTenantSeoMetadata } from '@/lib/seoEngine';
 import { readWorkspaceStore } from '@/lib/serverStore';
 
 export const dynamic = 'force-dynamic';
 
 export async function generateMetadata(props: {
   params: Promise<{ host: string }>;
+  searchParams: Promise<{ post?: string | string[] }>;
 }): Promise<Metadata> {
   const { host } = await props.params;
+  const search = await props.searchParams;
+  const postSlug = Array.isArray(search.post) ? search.post[0] : search.post;
   const decodedHost = decodeURIComponent(host).toLowerCase();
   const store = readWorkspaceStore();
   const site = store.sites.find(
@@ -22,25 +25,71 @@ export async function generateMetadata(props: {
     };
   }
 
+  const origin = process.env.APP_URL || `https://${site.hostname}`;
+  const seo = buildTenantSeoMetadata(site, { postSlug, origin });
+
   return {
-    title: site.seoTitle || `${site.name} · ${site.hostname}`,
-    description: site.seoDescription,
+    title: seo.title,
+    description: seo.description,
+    applicationName: seo.siteName,
     alternates: {
-      canonical: `https://${site.hostname}/`,
+      canonical: seo.canonicalUrl,
+    },
+    icons: {
+      icon: [{ url: seo.favicon.url, type: 'image/png' }],
+      shortcut: seo.favicon.url,
+      apple: [{ url: seo.favicon.url, type: 'image/png' }],
     },
     openGraph: {
-      title: site.seoTitle || site.name,
-      description: site.seoDescription,
-      url: `https://${site.hostname}/`,
-      type: 'website',
+      title: seo.title,
+      description: seo.description,
+      url: seo.canonicalUrl,
+      siteName: seo.siteName,
+      locale: seo.locale,
+      type: seo.ogType,
+      ...(seo.ogType === 'article' && seo.publishedTime
+        ? {
+            publishedTime: seo.publishedTime,
+            modifiedTime: seo.modifiedTime,
+            authors: seo.authorName ? [seo.authorName] : undefined,
+            tags: seo.tags,
+          }
+        : {}),
+      images: [
+        {
+          url: seo.ogImage.url,
+          secureUrl: seo.ogImage.url,
+          width: seo.ogImage.width,
+          height: seo.ogImage.height,
+          type: seo.ogImage.mimeType,
+          alt: seo.ogImage.alt,
+        },
+      ],
+    },
+    twitter: {
+      card: seo.twitterCard,
+      title: seo.title,
+      description: seo.description,
+      images: [
+        {
+          url: seo.ogImage.url,
+          alt: seo.ogImage.alt,
+        },
+      ],
+    },
+    other: {
+      'theme-color': seo.themeColor,
     },
   };
 }
 
 export default async function TenantPreviewPage(props: {
   params: Promise<{ host: string }>;
+  searchParams: Promise<{ post?: string | string[] }>;
 }) {
   const { host } = await props.params;
+  const search = await props.searchParams;
+  const postSlug = Array.isArray(search.post) ? search.post[0] : search.post;
   const decodedHost = decodeURIComponent(host).toLowerCase();
   const store = readWorkspaceStore();
   const site = store.sites.find(
@@ -71,14 +120,15 @@ export default async function TenantPreviewPage(props: {
     );
   }
 
-  const jsonLd = buildTenantJsonLd(site);
+  const origin = process.env.APP_URL || `https://${site.hostname}`;
+  const seo = buildTenantSeoMetadata(site, { postSlug, origin });
 
   return (
     <>
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{
-          __html: JSON.stringify(jsonLd).replace(/</g, '\\u003c'),
+          __html: JSON.stringify(seo.jsonLd).replace(/</g, '\\u003c'),
         }}
       />
       <TenantSiteRenderer site={site} />

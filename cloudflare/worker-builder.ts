@@ -9,12 +9,15 @@
 
 import openNextWorker from '../.open-next/worker.js';
 import {
-  buildTenantJsonLd,
   buildTenantRssXml,
   buildTenantSitemapXml,
   escapeXml,
   resolveIncomingHost,
 } from '../lib/domainRules';
+import {
+  buildTenantSeoMetadata,
+  renderSocialMetaHeadTags,
+} from '../lib/seoEngine';
 import type { SiteProject } from '../lib/types';
 
 interface D1PreparedStatement {
@@ -143,74 +146,120 @@ async function proxyDemoJajanan(request: Request, url: URL): Promise<Response> {
   });
 }
 
-function renderTenantHtml(site: SiteProject): string {
-  const jsonLd = JSON.stringify(buildTenantJsonLd(site)).replace(/</g, '\\u003c');
-  const title = escapeXml(site.seoTitle || site.name);
-  const desc = escapeXml(site.seoDescription || site.name);
+function renderTenantHtml(site: SiteProject, postSlug?: string): string {
+  const seo = buildTenantSeoMetadata(site, { postSlug });
+  const socialHeadTags = renderSocialMetaHeadTags(seo);
   const host = escapeXml(site.hostname);
   const accent = /^#[0-9a-fA-F]{6}$/.test(site.theme.accentHex) ? site.theme.accentHex : '#2563EB';
+  const activePost = postSlug
+    ? site.posts.find(
+        (p) => p.status === 'published' && p.slug.toLowerCase() === postSlug.toLowerCase()
+      ) ?? null
+    : null;
 
   const sectionsHtml = site.blocks
     .filter((b) => b.visible)
     .map((block) => {
       const heading = escapeXml(block.heading);
       const sub = block.subheading ? `<p class="sub">${escapeXml(block.subheading)}</p>` : '';
-      return `<section class="block"><h2>${heading}</h2>${sub}</section>`;
+      const img =
+        block.imageUrl && /^https?:\/\//i.test(block.imageUrl)
+          ? `<img class="cover" src="${escapeXml(block.imageUrl)}" alt="${heading}" loading="lazy" />`
+          : '';
+      return `<section class="block">${img}<h2>${heading}</h2>${sub}</section>`;
     })
     .join('\n');
 
   const postsHtml = site.posts
     .filter((p) => p.status === 'published')
     .slice(0, 12)
-    .map(
-      (p) =>
-        `<article class="item"><h3>${escapeXml(p.title)}</h3><p>${escapeXml(p.excerpt)}</p><time>${escapeXml(
-          (p.publishedAt ?? p.updatedAt).slice(0, 10)
-        )}</time></article>`
-    )
+    .map((p) => {
+      const cover =
+        p.imageUrl && /^https?:\/\//i.test(p.imageUrl)
+          ? `<img class="cover" src="${escapeXml(p.imageUrl)}" alt="${escapeXml(p.title)}" loading="lazy" />`
+          : '';
+      return `<article class="item">${cover}<h3><a href="/post/${encodeURIComponent(
+        p.slug
+      )}">${escapeXml(p.title)}</a></h3><p>${escapeXml(p.excerpt)}</p><time>${escapeXml(
+        (p.publishedAt ?? p.updatedAt).slice(0, 10)
+      )}</time></article>`;
+    })
     .join('\n');
 
   const productsHtml = site.products
     .filter((p) => p.status === 'active')
     .slice(0, 12)
-    .map(
-      (p) =>
-        `<article class="item"><h3>${escapeXml(p.name)}</h3><p>${escapeXml(
-          p.summary
-        )}</p><strong>Rp ${p.priceIdr.toLocaleString('id-ID')}</strong></article>`
-    )
+    .map((p) => {
+      const cover =
+        p.imageUrl && /^https?:\/\//i.test(p.imageUrl)
+          ? `<img class="cover" src="${escapeXml(p.imageUrl)}" alt="${escapeXml(p.name)}" loading="lazy" />`
+          : '';
+      return `<article class="item">${cover}<h3>${escapeXml(p.name)}</h3><p>${escapeXml(
+        p.summary
+      )}</p><strong>Rp ${p.priceIdr.toLocaleString('id-ID')}</strong></article>`;
+    })
     .join('\n');
 
+  const singlePostHtml = activePost
+    ? `<article class="block">
+        <p><a class="accent" href="/">← Kembali ke ${escapeXml(site.name)}</a></p>
+        ${
+          activePost.imageUrl && /^https?:\/\//i.test(activePost.imageUrl)
+            ? `<img class="cover" src="${escapeXml(activePost.imageUrl)}" alt="${escapeXml(
+                activePost.title
+              )}" />`
+            : ''
+        }
+        <h1>${escapeXml(activePost.title)}</h1>
+        <p class="sub">${escapeXml(activePost.excerpt || '')}</p>
+        <p class="meta">Oleh ${escapeXml(activePost.authorName)} · ${escapeXml(
+          (activePost.publishedAt ?? activePost.updatedAt).slice(0, 10)
+        )}</p>
+        <div class="article-body">${escapeXml(activePost.content).replace(/\n/g, '<br />')}</div>
+      </article>`
+    : '';
+
   return `<!doctype html>
-<html lang="id">
+<html lang="id" prefix="og: https://ogp.me/ns#">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>${title}</title>
-  <meta name="description" content="${desc}" />
-  <link rel="canonical" href="https://${host}/" />
-  <meta property="og:type" content="website" />
-  <meta property="og:title" content="${title}" />
-  <meta property="og:description" content="${desc}" />
-  <meta property="og:url" content="https://${host}/" />
-  <script type="application/ld+json">${jsonLd}</script>
+${socialHeadTags}
   <style>
-    body{font-family:system-ui,-apple-system,sans-serif;margin:0;background:#FAFAFA;color:#0F172A;line-height:1.6}
+    body{font-family:system-ui,-apple-system,sans-serif;margin:0;background:#FAFAFA;color:#0F172A;line-height:1.65}
     main{max-width:960px;margin:0 auto;padding:48px 20px}
     header{border-bottom:1px solid #E2E8F0;padding:16px 20px;background:#FFF}
-    .brand{max-width:960px;margin:0 auto;display:flex;justify-content:space-between;align-items:center;font-weight:600}
-    .accent{color:${accent}}
+    .brand{max-width:960px;margin:0 auto;display:flex;justify-content:space-between;align-items:center;font-weight:600;gap:12px}
+    .brand-left{display:flex;align-items:center;gap:10px}
+    .brand-icon{width:28px;height:28px;border-radius:7px;object-fit:cover}
+    .accent{color:${accent};text-decoration:none}
     .block{margin:0 0 36px;padding:24px;background:#FFF;border:1px solid #E2E8F0;border-radius:12px}
+    .cover{width:100%;max-height:360px;object-fit:cover;border-radius:10px;margin-bottom:16px}
     .item{padding:16px 0;border-top:1px solid #E2E8F0}
+    .item h3 a{color:#0F172A;text-decoration:none}
+    .item h3 a:hover{color:${accent}}
+    .meta{font-size:13px;color:#64748B;margin-bottom:16px}
+    .article-body{font-size:16px;color:#1E293B}
     footer{max-width:960px;margin:32px auto;padding:20px;font-size:13px;color:#64748B;border-top:1px solid #E2E8F0}
   </style>
 </head>
 <body>
-  <header><div class="brand"><span>${escapeXml(site.name)}</span><span class="accent">${host}</span></div></header>
+  <header>
+    <div class="brand">
+      <div class="brand-left">
+        <img class="brand-icon" src="${escapeXml(seo.favicon.url)}" alt="${escapeXml(site.name)}" />
+        <span>${escapeXml(site.name)}</span>
+      </div>
+      <a class="accent" href="https://${host}/">${host}</a>
+    </div>
+  </header>
   <main>
-    ${sectionsHtml}
-    ${postsHtml ? `<section class="block"><h2>Publikasi</h2>${postsHtml}</section>` : ''}
-    ${productsHtml ? `<section class="block"><h2>Katalog Produk</h2>${productsHtml}</section>` : ''}
+    ${
+      singlePostHtml ||
+      `${sectionsHtml}
+      ${postsHtml ? `<section class="block"><h2>Publikasi</h2>${postsHtml}</section>` : ''}
+      ${productsHtml ? `<section class="block"><h2>Katalog Produk</h2>${productsHtml}</section>` : ''}`
+    }
   </main>
   <footer>Diterbitkan melalui ekosistem vz.gay · PT Galeri Langkah Bahagia Yuwana (galbay) · Sponsor JajanServer</footer>
 </body>
@@ -369,15 +418,44 @@ const worker = {
       resolved.kind === 'tenant' ? resolved.hostname : customDomainMappedHostname;
 
     if (tenantHostname) {
-      // Allow Next.js static assets and API endpoints requested from tenant preview pages to pass directly to OpenNext
+      // Serve bespoke per-site PNG icon on /favicon.ico for tenant subdomains
+      if (url.pathname === '/favicon.ico') {
+        const iconUrl = new URL(request.url);
+        iconUrl.hostname = 'builder.vz.gay';
+        iconUrl.pathname = '/api/site-icon';
+        iconUrl.search = `?host=${encodeURIComponent(tenantHostname)}&size=64`;
+        const iconHeaders = new Headers(request.headers);
+        iconHeaders.set('Host', 'builder.vz.gay');
+        return openNextWorker.fetch(
+          new Request(iconUrl.toString(), { method: 'GET', headers: iconHeaders }),
+          env,
+          ctx
+        );
+      }
+
+      // Allow Next.js static assets, brand images, and API endpoints (/api/og, /api/site-icon, /api/media/*)
+      // requested from tenant domains to pass directly to OpenNext with normalized Host header.
       if (
         url.pathname.startsWith('/_next/') ||
         url.pathname.startsWith('/api/') ||
         url.pathname.startsWith('/preview/') ||
         url.pathname.startsWith('/assets/') ||
-        url.pathname === '/favicon.ico'
+        url.pathname.startsWith('/brand/')
       ) {
-        return openNextWorker.fetch(request, env, ctx);
+        const passUrl = new URL(request.url);
+        passUrl.hostname = 'builder.vz.gay';
+        const passHeaders = new Headers(request.headers);
+        passHeaders.set('Host', 'builder.vz.gay');
+        passHeaders.set('X-VZ-Tenant-Host', tenantHostname);
+        return openNextWorker.fetch(
+          new Request(passUrl.toString(), {
+            method: request.method,
+            headers: passHeaders,
+            body: request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body,
+          }),
+          env,
+          ctx
+        );
       }
 
       if (url.pathname === '/robots.txt') {
@@ -386,6 +464,9 @@ const worker = {
           { headers: { 'Content-Type': 'text/plain; charset=utf-8' } }
         );
       }
+
+      const postSlugMatch = /^\/post\/([^/]+)\/?$/.exec(url.pathname);
+      const requestedPostSlug = postSlugMatch ? decodeURIComponent(postSlugMatch[1]) : undefined;
 
       // Fast-path edge rendering when D1 or KV bindings are attached in production
       const edgeSite = await resolveTenantFromEdge(tenantHostname, env);
@@ -400,7 +481,7 @@ const worker = {
             headers: { 'Content-Type': 'application/xml; charset=utf-8' },
           });
         }
-        return new Response(renderTenantHtml(edgeSite), {
+        return new Response(renderTenantHtml(edgeSite, requestedPostSlug), {
           headers: {
             'Content-Type': 'text/html; charset=utf-8',
             'Cache-Control': 'public, max-age=60, s-maxage=300',
@@ -421,6 +502,9 @@ const worker = {
         rewrittenUrl.search = '?format=sitemap';
       } else {
         rewrittenUrl.pathname = `/preview/${encodeURIComponent(tenantHostname)}`;
+        if (requestedPostSlug) {
+          rewrittenUrl.search = `?post=${encodeURIComponent(requestedPostSlug)}`;
+        }
       }
 
       const safeHeaders = new Headers(request.headers);

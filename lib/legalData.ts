@@ -20,7 +20,7 @@ export interface ChangelogEntry {
   version: string;
   date: string;
   status: 'under_development';
-  category: 'builder' | 'autopost' | 'domains' | 'legal';
+  category: 'builder' | 'autopost' | 'domains' | 'legal' | 'seo' | 'security';
   title: Record<Language, string>;
   summary: Record<Language, string>;
   items: Record<Language, string[]>;
@@ -177,6 +177,64 @@ export const LEGAL_DOCS: Record<
 };
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
+  {
+    version: 'v0.5.0-dev',
+    date: '2026-11-27',
+    status: 'under_development',
+    category: 'seo',
+    title: {
+      id: 'Identitas Visual 3-Domain, Favicon Unik & Rich Social Share Cards (WA, Telegram, LINE, IG, FB)',
+      en: 'Distinct 3-Domain Brand Icons, Favicons & Rich Social Share Cards (WA, Telegram, LINE, IG, FB)',
+    },
+    summary: {
+      id: 'Setiap domain pembuat (builder.vz.gay, business.vz.gay, go-blog.vz.gay) dan setiap situs/artikel pengguna kini memiliki logo, favicon PNG, kartu OpenGraph, Twitter Card, serta Schema.org JSON-LD tersendiri.',
+      en: 'Each platform domain (builder.vz.gay, business.vz.gay, go-blog.vz.gay) and every user site/article now serves its own distinct logo, PNG favicon, OpenGraph card, Twitter Card, and Schema.org JSON-LD.',
+    },
+    items: {
+      id: [
+        'Logo, avatar, favicon, dan banner OpenGraph (1200×630) terpisah untuk VZ Web Builder (Cobalt), VZ Business (Emerald), dan Go-Blog (Indigo).',
+        'Meta tag lengkap (og:title, og:description, og:image, og:image:secure_url, twitter:card, Schema.org itemprop & JSON-LD BlogPosting) agar tautan situs maupun artikel blog (/post/<slug>) menampilkan judul, cuplikan, dan gambar saat dibagikan ke WhatsApp, Telegram, LINE, Instagram, dan Facebook.',
+        'Generator otomatis kartu OG PNG (/api/og) dan ikon/favicon PNG per situs (/api/site-icon) bila pengguna belum mengunggah gambar kustom.',
+        'Pratinjau langsung Social Share (WA/Telegram, FB/LINE/IG, Google Search) serta skor kesiapan SEO di tab Domain & SEO.',
+      ],
+      en: [
+        'Dedicated logos, avatars, favicons, and 1200×630 OpenGraph banners for VZ Web Builder (Cobalt), VZ Business (Emerald), and Go-Blog (Indigo).',
+        'Complete social meta tags (og:title, og:description, og:image, og:image:secure_url, twitter:card, Schema.org itemprop & BlogPosting JSON-LD) so site and article links (/post/<slug>) display title, snippet, and cover image on WhatsApp, Telegram, LINE, Instagram, and Facebook.',
+        'Automatic dynamic PNG OpenGraph card (/api/og) and per-site PNG favicon (/api/site-icon) fallback when no custom image is uploaded.',
+        'Live Social Share Preview (WA/Telegram, FB/LINE/IG, Google Search) and SEO Readiness Score inside the Domains & SEO editor tab.',
+      ],
+    },
+  },
+  {
+    version: 'v0.4.0-dev',
+    date: '2026-11-26',
+    status: 'under_development',
+    category: 'security',
+    title: {
+      id: 'Hardening Keamanan, Recycle Bin 14 Hari, Isolasi Aset & Audio, Simpan Draf, serta Responsivitas Mobile',
+      en: 'Security Hardening, 14-Day Recycle Bin, Media Isolation & Audio, Save Draft & Mobile Responsiveness',
+    },
+    summary: {
+      id: 'Perbaikan menyeluruh hasil pengujian mandiri mencakup autentikasi kolaborasi SSO, isolasi aset media, penyimpanan audio + meteran kuota R2, Recycle Bin 14 hari, dan sinkronisasi D1/KV.',
+      en: 'Comprehensive QA & security upgrade covering SSO collaboration auth, per-account media isolation, audio uploads + R2 quota meter, 14-day Recycle Bin, and D1/KV synchronization.',
+    },
+    items: {
+      id: [
+        'Tautan situs Terbit kini mengarah langsung ke subdomain live (https://<hostname>) + tombol Simpan Draf di Editor, Modal Buat Situs, dan Composer Go-Blog.',
+        'Sinkronisasi kolaborasi SSE anti cursor-jumping serta verifikasi token Auth0 SSO wajib pada halaman /edit/[token] dan API kolaborasi.',
+        'Isolasi aset media per akun SSO (Privat/Dibagikan/Publik), tab "Shared With Me", dukungan unggah Audio (MP3/WAV/OGG/M4A ≤15 MB → kompresi ≤5 MB), meteran kuota penyimpanan, serta kebijakan non-embed VZ Files (files.vz.gay).',
+        'Recycle Bin 14 hari lintas Go-Blog/Builder/Business dengan dialog konfirmasi Batal/Ya, penahanan subdomain selama masa pemulihan, dan konfirmasi ketik frasa bergaya GitHub untuk Kosongkan Recycle Bin.',
+        'Perbaikan tata letak responsif mobile (390×844), Subdomain Availability Checker (DNS + HTTP + Wildcard Baseline), dan panel Service Health.',
+      ],
+      en: [
+        'Published sites now link directly to live subdomains (https://<hostname>) alongside Save Draft actions across the Editor, Create Site modal, and Go-Blog composer.',
+        'Anti-cursor-jumping collaborative SSE sync and mandatory Auth0 SSO verification for /edit/[token] and collaboration endpoints.',
+        'Per-account media isolation (Private/Shared/Public), "Shared With Me" tab, Audio upload support (MP3/WAV/OGG/M4A ≤15 MB → ≤5 MB compressed), account storage quota meter, and VZ Files non-embed policy.',
+        '14-day Recycle Bin across Go-Blog/Builder/Business with Cancel/Confirm soft-delete, subdomain hold during recovery, and GitHub-style typed confirmation for Empty Recycle Bin.',
+        'Mobile responsive fixes (390×844), Subdomain Availability Checker (DNS + HTTP + Wildcard Baseline), and Service Health monitor.',
+      ],
+    },
+  },
   {
     version: 'v0.3.0-dev',
     date: '2026-11-25',

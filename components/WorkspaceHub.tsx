@@ -1,16 +1,14 @@
 'use client';
 
+import Image from 'next/image';
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   ExternalLink,
   Eye,
-  Globe,
   Link2,
-  PenLine,
   Plus,
   Search,
-  Store,
   Trash2,
 } from 'lucide-react';
 import { UI_COPY } from '@/lib/i18n';
@@ -164,17 +162,22 @@ export function WorkspaceHub({
             className="group text-left p-5 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] hover:border-blue-500 dark:hover:border-blue-500 transition-colors cursor-pointer"
           >
             <div className="flex items-center justify-between gap-2">
-              <div className="w-9 h-9 rounded-lg bg-slate-100 dark:bg-[#1C212E] text-blue-600 dark:text-blue-400 flex items-center justify-center">
-                <PenLine className="w-4 h-4" />
-              </div>
+              <Image
+                src={SERVICE_BRANDS.blog.logoPath}
+                alt={SERVICE_BRANDS.blog.brandName}
+                width={40}
+                height={40}
+                referrerPolicy="no-referrer"
+                className="w-10 h-10 rounded-lg object-cover ring-1 ring-black/5 dark:ring-white/10"
+              />
               <span className="font-mono text-xs text-slate-500 dark:text-slate-400">
                 go-blog.vz.gay
               </span>
             </div>
-            <h3 className="mt-3 font-display text-base font-semibold text-slate-900 dark:text-white group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
+            <h3 className="mt-3 font-display text-base font-semibold text-slate-900 dark:text-white group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
               {t.quickBlogTitle}
             </h3>
-            <p className="mt-0.5 text-xs font-medium text-blue-600 dark:text-blue-400">
+            <p className="mt-0.5 text-xs font-medium text-indigo-600 dark:text-indigo-400">
               {SERVICE_BRANDS.blog.tagline}
             </p>
             <p className="mt-1.5 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
@@ -188,9 +191,14 @@ export function WorkspaceHub({
             className="group text-left p-5 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] hover:border-blue-500 dark:hover:border-blue-500 transition-colors cursor-pointer"
           >
             <div className="flex items-center justify-between gap-2">
-              <div className="w-9 h-9 rounded-lg bg-slate-100 dark:bg-[#1C212E] text-blue-600 dark:text-blue-400 flex items-center justify-center">
-                <Globe className="w-4 h-4" />
-              </div>
+              <Image
+                src={SERVICE_BRANDS.builder.logoPath}
+                alt={SERVICE_BRANDS.builder.brandName}
+                width={40}
+                height={40}
+                referrerPolicy="no-referrer"
+                className="w-10 h-10 rounded-lg object-cover ring-1 ring-black/5 dark:ring-white/10"
+              />
               <span className="font-mono text-xs text-slate-500 dark:text-slate-400">
                 builder.vz.gay
               </span>
@@ -209,17 +217,22 @@ export function WorkspaceHub({
           <button
             type="button"
             onClick={() => onOpenCreate('business')}
-            className="group text-left p-5 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] hover:border-blue-500 dark:hover:border-blue-500 transition-colors cursor-pointer"
+            className="group text-left p-5 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] hover:border-emerald-500 dark:hover:border-emerald-500 transition-colors cursor-pointer"
           >
             <div className="flex items-center justify-between gap-2">
-              <div className="w-9 h-9 rounded-lg bg-slate-100 dark:bg-[#1C212E] text-emerald-700 dark:text-emerald-400 flex items-center justify-center">
-                <Store className="w-4 h-4" />
-              </div>
+              <Image
+                src={SERVICE_BRANDS.business.logoPath}
+                alt={SERVICE_BRANDS.business.brandName}
+                width={40}
+                height={40}
+                referrerPolicy="no-referrer"
+                className="w-10 h-10 rounded-lg object-cover ring-1 ring-black/5 dark:ring-white/10"
+              />
               <span className="font-mono text-xs text-slate-500 dark:text-slate-400">
                 business.vz.gay
               </span>
             </div>
-            <h3 className="mt-3 font-display text-base font-semibold text-slate-900 dark:text-white group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
+            <h3 className="mt-3 font-display text-base font-semibold text-slate-900 dark:text-white group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
               {t.quickBusinessTitle}
             </h3>
             <p className="mt-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">

@@ -245,6 +245,24 @@ export function BuilderShell({
   }, [authLoading, user.isAuthenticated, user.email, refreshAccountMediaAndTrash]);
 
   useEffect(() => {
+    const brand = getPortalBrandMeta(activeHost);
+    document.title = brand.pageTitle;
+    const iconHref = `${brand.faviconPngPath}&size=64`;
+    const existingIcons = document.querySelectorAll<HTMLLinkElement>('link[rel~="icon"]');
+    if (existingIcons.length > 0) {
+      existingIcons.forEach((linkEl) => {
+        linkEl.href = iconHref;
+      });
+    } else {
+      const linkEl = document.createElement('link');
+      linkEl.rel = 'icon';
+      linkEl.type = 'image/png';
+      linkEl.href = iconHref;
+      document.head.appendChild(linkEl);
+    }
+  }, [activeHost]);
+
+  useEffect(() => {
     let active = true;
     void (async () => {
       const result = await initializeAuth0Session({

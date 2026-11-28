@@ -1,5 +1,6 @@
 'use client';
 
+import Image from 'next/image';
 import {
   Activity,
   Clock,
@@ -17,6 +18,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { UI_COPY } from '@/lib/i18n';
+import { getPortalBrandMeta } from '@/lib/serviceBrand';
 import type {
   ActiveWorkspaceView,
   Language,
@@ -64,12 +66,8 @@ export function Sidebar({
 }: SidebarProps) {
   const t = UI_COPY[lang].nav;
 
-  const brandName =
-    activeHost === 'business.vz.gay'
-      ? 'VZ Business'
-      : activeHost === 'go-blog.vz.gay'
-        ? 'Go-Blog'
-        : 'VZ Builder';
+  const brandMeta = getPortalBrandMeta(activeHost);
+  const brandName = brandMeta.brandName;
 
   const navItemClass = (active: boolean) =>
     `w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
@@ -90,9 +88,14 @@ export function Sidebar({
           }}
           className="w-full flex items-center gap-3 text-left cursor-pointer"
         >
-          <div className="w-9 h-9 rounded-lg bg-blue-600 text-white font-display font-bold text-sm flex items-center justify-center shrink-0">
-            VZ
-          </div>
+          <Image
+            src={brandMeta.logoPath}
+            alt={brandMeta.brandName}
+            width={36}
+            height={36}
+            referrerPolicy="no-referrer"
+            className="w-9 h-9 rounded-lg object-cover shrink-0 ring-1 ring-black/5 dark:ring-white/10"
+          />
           <div className="min-w-0">
             <div className="font-display text-sm font-bold text-slate-900 dark:text-white truncate">
               {brandName}

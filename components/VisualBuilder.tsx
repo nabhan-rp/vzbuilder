@@ -58,6 +58,7 @@ import { MultiModeTextEditor } from './MultiModeTextEditor';
 import type { ShortlinkModalTarget } from './ShortlinkModal';
 import { SiteAdsPanel } from './SiteAdsPanel';
 import { SiteAnalyticsPanel } from './SiteAnalyticsPanel';
+import { SocialSharePreviewCard } from './SocialSharePreviewCard';
 import { SubdomainAvailabilityStatus } from './SubdomainAvailabilityStatus';
 import { TemplatesThemesPanel } from './TemplatesThemesPanel';
 import { TenantSiteRenderer } from './TenantSiteRenderer';
@@ -1822,9 +1823,14 @@ export function VisualBuilder({
               />
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  SEO Title (&lt;title&gt; &amp; og:title)
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    SEO Title (&lt;title&gt; &amp; og:title)
+                  </label>
+                  <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                    {site.seoTitle.length} / 60
+                  </span>
+                </div>
                 <input
                   type="text"
                   value={site.seoTitle}
@@ -1834,9 +1840,16 @@ export function VisualBuilder({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  SEO Description
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    {lang === 'id'
+                      ? 'SEO Description & Cuplikan Share (og:description)'
+                      : 'SEO Description & Share Snippet (og:description)'}
+                  </label>
+                  <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                    {site.seoDescription.length} / 160
+                  </span>
+                </div>
                 <textarea
                   rows={3}
                   value={site.seoDescription}
@@ -1866,6 +1879,14 @@ export function VisualBuilder({
                 </label>
               </div>
             </div>
+
+            {/* Social Share Card & Favicon/OG Image Live Preview */}
+            <SocialSharePreviewCard
+              lang={lang}
+              site={site}
+              siteMedia={media}
+              onChangeSite={onChangeSite}
+            />
 
             {/* Custom Domains & Custom Subdomains (Root/Apex + Subdomain CNAME + TXT via DoH) */}
             <CustomDomainsPanel

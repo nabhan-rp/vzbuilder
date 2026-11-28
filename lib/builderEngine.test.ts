@@ -135,6 +135,14 @@ import {
   isValidCloudflareBeaconToken,
   isValidGa4Id,
 } from './analyticsEngine';
+import {
+  buildTenantSeoMetadata,
+  evaluateSeoReadiness,
+  renderSocialMetaHeadTags,
+  resolveAbsolutePublicUrl,
+  stripMarkupForSnippet,
+} from './seoEngine';
+import { CHANGELOG_ENTRIES } from './legalData';
 import type { SiteMediaAsset, SiteProject, WorkspaceStoreData } from './types';
 
 test('subdomain rules enforce strict 3-way exclusivity: blog -> .kaca.blog only, marketplace -> .jajanan.online only, personal builder -> .orgz.top & .kopi.pw only', () => {
@@ -1879,11 +1887,149 @@ test('QA Audit Fix: Audio upload gatekeeper, magic-byte validation, VZ Files non
   assert.equal(recycledHold.canProceed, false);
 });
 
+test('SEO & Brand Identity: distinct 3-domain assets, social share meta tags for sites & posts, readiness score, and v0.5.0-dev changelog', () => {
+  // 1. All 3 platform maker domains must have unique logos, favicons, OG banners, and accents
+  const hosts = ['builder.vz.gay', 'business.vz.gay', 'go-blog.vz.gay'] as const;
+  const logoPaths = new Set(hosts.map((h) => PORTAL_BRANDS[h].logoPath));
+  const faviconPaths = new Set(hosts.map((h) => PORTAL_BRANDS[h].faviconPngPath));
+  const ogPaths = new Set(hosts.map((h) => PORTAL_BRANDS[h].ogImagePath));
+  const accents = new Set(hosts.map((h) => PORTAL_BRANDS[h].accentHex));
+  assert.equal(logoPaths.size, 3);
+  assert.equal(faviconPaths.size, 3);
+  assert.equal(ogPaths.size, 3);
+  assert.equal(accents.size, 3);
 
+  // 2. Public URL resolver rejects data:/javascript:/blob: and resolves relative media paths
+  assert.equal(
+    resolveAbsolutePublicUrl('/api/media/med_01', 'https://catatan.kaca.blog'),
+    'https://catatan.kaca.blog/api/media/med_01'
+  );
+  assert.equal(
+    resolveAbsolutePublicUrl('data:image/png;base64,AAAA', 'https://catatan.kaca.blog'),
+    null
+  );
+  assert.equal(
+    resolveAbsolutePublicUrl('javascript:alert(1)', 'https://catatan.kaca.blog'),
+    null
+  );
+  assert.equal(
+    resolveAbsolutePublicUrl('blob:https://catatan.kaca.blog/123', 'https://catatan.kaca.blog'),
+    null
+  );
 
+  // 3. Markup stripper produces clean social snippet within maxLength
+  const snippet = stripMarkupForSnippet(
+    '## Halo **Dunia**!\nKunjungi [Situs Kami](https://catatan.kaca.blog) dan lihat <b>artikel</b> menarik ini.',
+    70
+  );
+  assert.ok(!snippet.includes('**'));
+  assert.ok(!snippet.includes('<b>'));
+  assert.ok(snippet.includes('Halo Dunia!'));
+  assert.ok(snippet.length <= 70);
 
+  // 4. Tenant site & Go-Blog article SEO metadata + social head tags
+  const blogSite: SiteProject = {
+    id: 'site_seo_1',
+    name: 'Catatan Kopi & Kode',
+    service: 'blog',
+    accountMode: 'personal',
+    slug: 'kopikode',
+    rootDomain: 'kaca.blog',
+    hostname: 'kopikode.kaca.blog',
+    status: 'published',
+    ownerEmail: 'author@vz.gay',
+    seoTitle: 'Catatan Kopi & Kode — Blog Teknologi Indonesia',
+    seoDescription:
+      'Tulisan mendalam seputar pengembangan web modern, edge computing, dan ritual menyeduh kopi Nusantara.',
+    theme: {
+      accentHex: '#4F46E5',
+      surfaceMode: 'light',
+      fontStyle: 'editorial',
+      borderRadius: 'medium',
+    },
+    advancedDesign: {
+      fontScale: 'normal',
+      sectionSpacing: 'comfortable',
+      customNavLinks: [],
+      customFooterText: '',
+      faviconUrl: '/api/media/med_fav_1',
+      ogImageUrl: '/api/media/med_og_1',
+    },
+    blocks: [],
+    posts: [
+      {
+        id: 'post_seo_1',
+        slug: 'optimasi-seo-whatsapp-telegram',
+        title: 'Cara Membuat Preview Link WhatsApp & Telegram Tampil Rapi',
+        excerpt: 'Panduan lengkap OpenGraph, Twitter Card, dan rasio 1200x630 agar gambar tampil sempurna.',
+        content: 'Isi artikel lengkap mengenai OpenGraph dan Schema.org.',
+        imageUrl: 'https://cdn.example.com/posts/og-guide.jpg',
+        authorName: 'Raka Pratama',
+        tags: ['seo', 'opengraph', 'whatsapp'],
+        status: 'published',
+        publishedAt: '2026-11-27T08:00:00.000Z',
+        scheduledAt: null,
+        source: 'manual',
+        updatedAt: '2026-11-27T09:00:00.000Z',
+      },
+    ],
+    products: [],
+    webhookEnabled: true,
+    webhookTokenPreview: 'vzb_***seo',
+    rssEnabled: true,
+    monthlyViews: 500,
+    createdAt: '2026-11-25T00:00:00.000Z',
+    updatedAt: '2026-11-27T09:00:00.000Z',
+    publishedAt: '2026-11-25T00:00:00.000Z',
+  };
 
+  // Site homepage metadata uses custom OG image & favicon
+  const homeMeta = buildTenantSeoMetadata(blogSite);
+  assert.equal(homeMeta.ogType, 'website');
+  assert.equal(homeMeta.ogImage.source, 'custom_og');
+  assert.equal(homeMeta.ogImage.url, 'https://kopikode.kaca.blog/api/media/med_og_1');
+  assert.equal(homeMeta.favicon.source, 'custom_favicon');
+  assert.equal(homeMeta.favicon.url, 'https://kopikode.kaca.blog/api/media/med_fav_1');
 
+  // Specific article metadata overrides OG image with post cover and emits BlogPosting JSON-LD
+  const postMeta = buildTenantSeoMetadata(blogSite, {
+    postSlug: 'optimasi-seo-whatsapp-telegram',
+  });
+  assert.equal(postMeta.ogType, 'article');
+  assert.equal(postMeta.ogImage.source, 'post_cover');
+  assert.equal(postMeta.ogImage.url, 'https://cdn.example.com/posts/og-guide.jpg');
+  assert.equal(postMeta.ogImage.mimeType, 'image/jpeg');
+  assert.equal(postMeta.canonicalUrl, 'https://kopikode.kaca.blog/post/optimasi-seo-whatsapp-telegram');
+  assert.equal(postMeta.jsonLd['@type'], 'BlogPosting');
 
+  const headHtml = renderSocialMetaHeadTags(postMeta);
+  assert.ok(headHtml.includes('property="og:title"'));
+  assert.ok(headHtml.includes('property="og:description"'));
+  assert.ok(headHtml.includes('property="og:image"'));
+  assert.ok(headHtml.includes('property="og:image:secure_url"'));
+  assert.ok(headHtml.includes('name="twitter:card" content="summary_large_image"'));
+  assert.ok(headHtml.includes('itemprop="image"'));
+  assert.ok(headHtml.includes('rel="icon"'));
+  assert.ok(headHtml.includes('property="article:published_time"'));
 
+  // Dynamic fallback when no custom OG/favicon/content images are set
+  const bareSite: SiteProject = {
+    ...blogSite,
+    advancedDesign: undefined,
+    posts: [],
+  };
+  const fallbackMeta = buildTenantSeoMetadata(bareSite);
+  assert.equal(fallbackMeta.ogImage.source, 'dynamic_og');
+  assert.ok(fallbackMeta.ogImage.url.includes('/api/og?host=kopikode.kaca.blog'));
+  assert.equal(fallbackMeta.favicon.source, 'dynamic_site_icon');
+  assert.ok(fallbackMeta.favicon.url.includes('/api/site-icon?host=kopikode.kaca.blog'));
 
+  // 5. SEO readiness checklist returns 0-100 score and 5 checks
+  const readiness = evaluateSeoReadiness(blogSite);
+  assert.equal(readiness.checks.length, 5);
+  assert.equal(readiness.score, 100);
+
+  // 6. Changelog includes v0.5.0-dev at the top
+  assert.equal(CHANGELOG_ENTRIES[0].version, 'v0.5.0-dev');
+  assert.equal(CHANGELOG_ENTRIES[0].category, 'seo');
+});

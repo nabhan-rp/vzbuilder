@@ -1,7 +1,8 @@
 'use client';
 
+import Image from 'next/image';
 import { useEffect, useState } from 'react';
-import { Globe, Lock, PenLine, Store, X } from 'lucide-react';
+import { Lock, X } from 'lucide-react';
 import {
   getAllowedDomainsForService,
   sanitizeSlug,
@@ -237,11 +238,11 @@ export function CreateSiteModal({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               {(
                 [
-                  { id: 'blog', label: 'Go-Blog', host: 'go-blog.vz.gay', Icon: PenLine },
-                  { id: 'builder', label: 'Web Builder', host: 'builder.vz.gay', Icon: Globe },
-                  { id: 'business', label: 'Marketplace', host: 'business.vz.gay', Icon: Store },
+                  { id: 'blog', label: 'Go-Blog', host: 'go-blog.vz.gay' },
+                  { id: 'builder', label: 'Web Builder', host: 'builder.vz.gay' },
+                  { id: 'business', label: 'Marketplace', host: 'business.vz.gay' },
                 ] as const
-              ).map(({ id, label, host, Icon }) => {
+              ).map(({ id, label, host }) => {
                 const active = service === id;
                 const brand = SERVICE_BRANDS[id];
                 return (
@@ -255,10 +256,13 @@ export function CreateSiteModal({
                         : 'border-slate-200 dark:border-[#2A303E] hover:border-slate-300 dark:hover:border-[#394154]'
                     }`}
                   >
-                    <Icon
-                      className={`w-4 h-4 ${
-                        active ? 'text-blue-600 dark:text-blue-400' : 'text-slate-500'
-                      }`}
+                    <Image
+                      src={brand.logoPath}
+                      alt={brand.brandName}
+                      width={28}
+                      height={28}
+                      referrerPolicy="no-referrer"
+                      className="w-7 h-7 rounded-lg object-cover border border-slate-200/80 dark:border-white/10"
                     />
                     <div className="mt-2 text-xs font-semibold text-slate-900 dark:text-white">
                       {label}
