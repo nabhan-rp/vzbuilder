@@ -10,8 +10,8 @@ import {
 } from '@/lib/domainRules';
 import { buildSoftDeleteMetadata } from '@/lib/recycleBin';
 import {
+  hydrateWorkspaceStoreFromEdge,
   listAllClaimedHostnames,
-  readWorkspaceStore,
   removeSiteFromCloudflareEdge,
   syncSiteToCloudflareEdge,
   writeWorkspaceStore,
@@ -39,7 +39,7 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   const { id } = await context.params;
-  const store = readWorkspaceStore();
+  const store = await hydrateWorkspaceStoreFromEdge();
   const site = store.sites.find((s) => s.id === id);
   if (!site) {
     return NextResponse.json({ error: 'Situs tidak ditemukan.' }, { status: 404 });
@@ -53,7 +53,7 @@ export async function PATCH(
 ) {
   try {
     const { id } = await context.params;
-    const store = readWorkspaceStore();
+    const store = await hydrateWorkspaceStoreFromEdge();
     const index = store.sites.findIndex((s) => s.id === id && !s.deletedAt);
     if (index === -1) {
       return NextResponse.json({ error: 'Situs tidak ditemukan.' }, { status: 404 });
@@ -331,7 +331,7 @@ export async function DELETE(
 
   const { id } = await context.params;
   const permanent = req.nextUrl.searchParams.get('permanent') === 'true';
-  const store = readWorkspaceStore();
+  const store = await hydrateWorkspaceStoreFromEdge();
   const index = store.sites.findIndex((s) => s.id === id);
   if (index === -1) {
     return NextResponse.json({ error: 'Situs tidak ditemukan.' }, { status: 404 });

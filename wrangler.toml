@@ -15,16 +15,14 @@ service = "vzbuilder"
 
 # Non-conflicting routes owned directly by `vzbuilder`:
 # - Canonical 3-in-1 portal hosts are more specific than `*.vz.gay/*` (on vz-wildcard-proxy), so Cloudflare allows both cleanly.
-# - `*.jajanan.online/*` is owned directly by `vzbuilder` (with `demo.jajanan.online` transparently proxied to jajananonline.pages.dev).
-# - Shared wildcards (`*.kaca.blog/*`, `*.kopi.pw/*` on `vz-wildcard-proxy`, and `*.orgz.top/*` on `wiyataxlms`)
-#   are NOT declared here to avoid Cloudflare Worker route collisions; they forward traffic to `vzbuilder` via Service Binding (`VZ_BUILDER`).
+# - All 4 tenant wildcards (`*.kaca.blog/*`, `*.kopi.pw/*`, `*.orgz.top/*`, `*.jajanan.online/*`)
+#   are owned by `vz-wildcard-proxy` and forwarded to `vzbuilder` via Service Binding (`VZ_BUILDER`),
+#   avoiding any Cloudflare Worker route collision during `wrangler deploy`.
 routes = [
   # Canonical 3-in-1 Portal Subdomains
   { pattern = "builder.vz.gay/*", zone_name = "vz.gay" },
   { pattern = "business.vz.gay/*", zone_name = "vz.gay" },
-  { pattern = "go-blog.vz.gay/*", zone_name = "vz.gay" },
-  # Dedicated SaaS Marketplace Wildcard Domain
-  { pattern = "*.jajanan.online/*", zone_name = "jajanan.online" }
+  { pattern = "go-blog.vz.gay/*", zone_name = "vz.gay" }
 ]
 
 # Cloudflare Cron Triggers — executes scheduled Auto-Posting every 5 minutes
@@ -53,7 +51,7 @@ COMPANY_BRAND = "galbay"
 # Production Bindings (fill IDs after running `npx wrangler d1 create` / `kv namespace create` / `r2 bucket create`):
  [[d1_databases]]
  binding = "BUILDER_DB"
- database_name = "vzbuilder_db"
+ database_name = "vzbuilder-db"
  database_id = "31edc659-3bc4-490b-ac77-13bb749e7fc8"
 
  [[kv_namespaces]]

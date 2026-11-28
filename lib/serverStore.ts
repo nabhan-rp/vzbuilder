@@ -975,3 +975,276 @@ export async function purgeExpiredRecycleBinOnServer(
     purgedMediaIds: Array.from(expiredMediaIds),
   };
 }
+
+function safeJsonParse<T>(raw: unknown, fallback: T): T {
+  if (typeof raw !== 'string' || !raw.trim()) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+async function assembleSiteFromD1Row(
+  db: CloudflareD1Like,
+  row: Record<string, unknown>
+): Promise<SiteProject | null> {
+  if (typeof row.payload_json === 'string' && row.payload_json.length > 20) {
+    const full = safeJsonParse<SiteProject | null>(row.payload_json, null);
+    if (full && full.id && full.hostname) {
+      return {
+        ...full,
+        status: (row.status as SiteProject['status']) || full.status,
+        deletedAt:
+          typeof row.deleted_at === 'string' && row.deleted_at
+            ? row.deleted_at
+            : full.deletedAt ?? null,
+        purgeAt:
+          typeof row.purge_at === 'string' && row.purge_at
+            ? row.purge_at
+            : full.purgeAt ?? null,
+        deletedBy:
+          typeof row.deleted_by === 'string' && row.deleted_by
+            ? row.deleted_by
+            : full.deletedBy ?? null,
+      };
+    }
+  }
+
+  const siteId = String(row.id || '');
+  const hostname = String(row.hostname || '').trim().toLowerCase();
+  if (!siteId || !hostname) return null;
+
+  const [postsRes, productsRes] = await Promise.all([
+    db
+      .prepare(
+        'SELECT id, slug, title, excerpt, content, author_name, tags_json, status, source, published_at, scheduled_at, updated_at FROM blog_posts WHERE site_id = ? ORDER BY updated_at DESC LIMIT 50'
+      )
+      .bind(siteId)
+      .all<Record<string, unknown>>()
+      .catch(() => ({ results: [] })),
+    db
+      .prepare(
+        'SELECT id, sku, name, category, price_idr, stock, summary, checkout_url, qris_note, status, featured, published_at FROM marketplace_products WHERE site_id = ? ORDER BY published_at DESC LIMIT 50'
+      )
+      .bind(siteId)
+      .all<Record<string, unknown>>()
+      .catch(() => ({ results: [] })),
+  ]);
+
+  return {
+    id: siteId,
+    name: String(row.name || hostname),
+    service: (row.service as SiteProject['service']) || 'builder',
+    accountMode: (row.account_mode as SiteProject['accountMode']) || 'personal',
+    slug: String(row.slug || hostname.split('.')[0] || 'site'),
+    rootDomain: (row.root_domain as SiteProject['rootDomain']) || 'kaca.blog',
+    hostname,
+    status: row.status === 'draft' ? 'draft' : 'published',
+    ownerEmail: String(row.owner_email || 'owner@vz.gay'),
+    seoTitle: String(row.seo_title || row.name || hostname),
+    seoDescription: String(row.seo_description || ''),
+    theme: safeJsonParse(row.theme_json, {
+      accentHex: '#2563EB',
+      surfaceMode: 'light' as const,
+      fontStyle: 'modern' as const,
+      borderRadius: 'medium' as const,
+    }),
+    blocks: safeJsonParse(row.blocks_json, []),
+    posts: postsRes.results.map((p) => ({
+      id: String(p.id),
+      slug: String(p.slug),
+      title: String(p.title),
+      excerpt: String(p.excerpt || ''),
+      content: String(p.content || ''),
+      authorName: String(p.author_name || 'Redaksi'),
+      tags: safeJsonParse<string[]>(p.tags_json, []),
+      status: (p.status as SiteProject['posts'][number]['status']) || 'published',
+      publishedAt: p.published_at ? String(p.published_at) : null,
+      scheduledAt: p.scheduled_at ? String(p.scheduled_at) : null,
+      source: (p.source as SiteProject['posts'][number]['source']) || 'manual',
+      updatedAt: String(p.updated_at || new Date().toISOString()),
+    })),
+    products: productsRes.results.map((p) => ({
+      id: String(p.id),
+      sku: String(p.sku || ''),
+      name: String(p.name),
+      category: String(p.category || 'General'),
+      priceIdr: Number(p.price_idr || 0),
+      stock: Number(p.stock || 0),
+      summary: String(p.summary || ''),
+      checkoutUrl: String(p.checkout_url || ''),
+      qrisNote: String(p.qris_note || ''),
+      status: (p.status as SiteProject['products'][number]['status']) || 'active',
+      featured: Boolean(p.featured),
+      publishedAt: String(p.published_at || new Date().toISOString()),
+    })),
+    webhookEnabled: Boolean(row.webhook_enabled),
+    webhookTokenPreview: 'vzb_***edge',
+    rssEnabled: Boolean(row.rss_enabled),
+    monthlyViews: Number(row.monthly_views || 0),
+    createdAt: String(row.created_at || new Date().toISOString()),
+    updatedAt: String(row.updated_at || new Date().toISOString()),
+    publishedAt: row.published_at ? String(row.published_at) : null,
+    deletedAt: typeof row.deleted_at === 'string' && row.deleted_at ? row.deleted_at : null,
+    purgeAt: typeof row.purge_at === 'string' && row.purge_at ? row.purge_at : null,
+    deletedBy: typeof row.deleted_by === 'string' && row.deleted_by ? row.deleted_by : null,
+  };
+}
+
+/**
+ * Hydrates workspace sites from Cloudflare D1 (BUILDER_DB) and KV (TENANT_ROUTING_KV)
+ * into the current Worker isolate so sites created or edited on any edge isolate remain
+ * consistent across GET /api/sites, PATCH /api/sites/[id], and /preview/[host].
+ */
+export async function hydrateWorkspaceStoreFromEdge(): Promise<WorkspaceStoreData> {
+  const store = readWorkspaceStore();
+  const { kv, db } = await getCloudflareBindings();
+  if (!kv && !db) return store;
+
+  const byId = new Map<string, SiteProject>();
+  const byHost = new Map<string, string>();
+  for (const s of store.sites) {
+    byId.set(s.id, s);
+    byHost.set(s.hostname.trim().toLowerCase(), s.id);
+  }
+
+  const mergeSite = (incoming: SiteProject | null) => {
+    if (!incoming || !incoming.id || !incoming.hostname) return;
+    const hostKey = incoming.hostname.trim().toLowerCase();
+    const existingId = byId.has(incoming.id) ? incoming.id : byHost.get(hostKey);
+    const existing = existingId ? byId.get(existingId) : undefined;
+    if (!existing) {
+      byId.set(incoming.id, incoming);
+      byHost.set(hostKey, incoming.id);
+      return;
+    }
+    const existingTime = Date.parse(existing.updatedAt || existing.createdAt || '1970-01-01');
+    const incomingTime = Date.parse(incoming.updatedAt || incoming.createdAt || '1970-01-01');
+    if (incomingTime >= existingTime) {
+      byId.delete(existing.id);
+      byId.set(incoming.id, incoming);
+      byHost.set(hostKey, incoming.id);
+    }
+  };
+
+  if (db) {
+    try {
+      let rows: Record<string, unknown>[] = [];
+      try {
+        const res = await db
+          .prepare(
+            'SELECT id, name, service, account_mode, slug, root_domain, hostname, status, owner_email, seo_title, seo_description, theme_json, blocks_json, payload_json, webhook_enabled, rss_enabled, monthly_views, created_at, updated_at, published_at, deleted_at, purge_at, deleted_by FROM sites ORDER BY updated_at DESC LIMIT 200'
+          )
+          .all<Record<string, unknown>>();
+        rows = res.results;
+      } catch {
+        const res = await db
+          .prepare(
+            'SELECT id, name, service, account_mode, slug, root_domain, hostname, status, owner_email, seo_title, seo_description, theme_json, blocks_json, webhook_enabled, rss_enabled, monthly_views, created_at, updated_at, published_at FROM sites ORDER BY updated_at DESC LIMIT 200'
+          )
+          .all<Record<string, unknown>>();
+        rows = res.results;
+      }
+
+      for (const row of rows) {
+        const assembled = await assembleSiteFromD1Row(db, row);
+        mergeSite(assembled);
+      }
+    } catch {
+      // Non-fatal if D1 table is still uninitialized
+    }
+  }
+
+  if (kv) {
+    try {
+      const list = await kv.list({ prefix: 'site:', limit: 200 });
+      const missingKeys = list.keys.filter((k) => {
+        const h = k.name.slice('site:'.length).trim().toLowerCase();
+        return h && !byHost.has(h);
+      });
+      await Promise.all(
+        missingKeys.slice(0, 40).map(async (k) => {
+          const cached = (await kv.get(k.name, 'json')) as SiteProject | null;
+          mergeSite(cached);
+        })
+      );
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  const mergedSites = Array.from(byId.values()).sort(
+    (a, b) => Date.parse(b.updatedAt || b.createdAt) - Date.parse(a.updatedAt || a.createdAt)
+  );
+  const nextStore: WorkspaceStoreData = {
+    ...store,
+    sites: mergedSites,
+  };
+  globalThis.__vzBuilderMemoryStore = cloneStore(nextStore);
+  return nextStore;
+}
+
+/**
+ * Fast-path edge-aware lookup by hostname for /preview/[host], /api/og, /api/site-icon,
+ * and /api/tenant/[host] so newly published sites resolve instantly across all Worker isolates.
+ */
+export async function findSiteByHostnameFromEdge(
+  hostname: string,
+  options: { includeDeleted?: boolean } = {}
+): Promise<SiteProject | null> {
+  const normalized = hostname.trim().toLowerCase();
+  if (!normalized) return null;
+
+  const { kv, db } = await getCloudflareBindings();
+
+  if (kv) {
+    try {
+      const cached = (await kv.get(`site:${normalized}`, 'json')) as SiteProject | null;
+      if (cached && cached.hostname && (options.includeDeleted || !cached.deletedAt)) {
+        return cached;
+      }
+    } catch {
+      // Fall through to D1 / local store
+    }
+  }
+
+  if (db) {
+    try {
+      let row: Record<string, unknown> | null = null;
+      try {
+        row = await db
+          .prepare(
+            'SELECT id, name, service, account_mode, slug, root_domain, hostname, status, owner_email, seo_title, seo_description, theme_json, blocks_json, payload_json, webhook_enabled, rss_enabled, monthly_views, created_at, updated_at, published_at, deleted_at, purge_at, deleted_by FROM sites WHERE hostname = ?'
+          )
+          .bind(normalized)
+          .first<Record<string, unknown>>();
+      } catch {
+        row = await db
+          .prepare(
+            'SELECT id, name, service, account_mode, slug, root_domain, hostname, status, owner_email, seo_title, seo_description, theme_json, blocks_json, webhook_enabled, rss_enabled, monthly_views, created_at, updated_at, published_at FROM sites WHERE hostname = ?'
+          )
+          .bind(normalized)
+          .first<Record<string, unknown>>();
+      }
+      if (row) {
+        const site = await assembleSiteFromD1Row(db, row);
+        if (site && (options.includeDeleted || !site.deletedAt)) {
+          return site;
+        }
+      }
+    } catch {
+      // Fall through to local/memory store
+    }
+  }
+
+  const store = readWorkspaceStore();
+  return (
+    store.sites.find(
+      (s) =>
+        (options.includeDeleted || !s.deletedAt) &&
+        s.hostname.trim().toLowerCase() === normalized
+    ) ?? null
+  );
+}
+

@@ -4,7 +4,7 @@ import {
   buildTenantRssXml,
   buildTenantSitemapXml,
 } from '@/lib/domainRules';
-import { readWorkspaceStore } from '@/lib/serverStore';
+import { findSiteByHostnameFromEdge } from '@/lib/serverStore';
 
 export async function GET(
   req: NextRequest,
@@ -12,8 +12,7 @@ export async function GET(
 ) {
   const { host } = await context.params;
   const normalizedHost = decodeURIComponent(host).toLowerCase().trim();
-  const store = readWorkspaceStore();
-  const site = store.sites.find((s) => s.hostname.toLowerCase() === normalizedHost);
+  const site = await findSiteByHostnameFromEdge(normalizedHost);
 
   if (!site) {
     return NextResponse.json(

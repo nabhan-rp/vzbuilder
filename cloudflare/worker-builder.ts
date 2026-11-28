@@ -95,9 +95,18 @@ function resolveEffectiveHostname(request: Request, url: URL): string {
   const forwardedRaw =
     request.headers.get('X-Original-Host') ?? request.headers.get('X-Forwarded-Host');
 
-  if (proxyOrigin && TRUSTED_PROXY_ORIGINS.has(proxyOrigin) && forwardedRaw) {
+  // If the incoming URL itself already carries a recognized tenant host (normal Service Binding behavior),
+  // prefer it unless a trusted proxy explicitly forwards a different recognized ecosystem host.
+  const directCheck = resolveIncomingHost(directHost);
+  if (forwardedRaw) {
     const candidate = forwardedRaw.split(',')[0].trim().toLowerCase().split(':')[0];
-    if (candidate && /^[a-z0-9.-]+$/.test(candidate)) {
+    const isTrustedProxy = Boolean(proxyOrigin && TRUSTED_PROXY_ORIGINS.has(proxyOrigin));
+    const isInternalHop =
+      directHost.endsWith('.workers.dev') ||
+      directHost === 'builder.vz.gay' ||
+      directCheck.kind === 'tenant';
+
+    if (candidate && /^[a-z0-9.-]+$/.test(candidate) && (isTrustedProxy || isInternalHop)) {
       const check = resolveIncomingHost(candidate);
       if (
         check.kind === 'tenant' ||

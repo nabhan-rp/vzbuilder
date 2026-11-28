@@ -1,6 +1,6 @@
 import { ImageResponse } from 'next/og';
 import { NextRequest } from 'next/server';
-import { readWorkspaceStore } from '@/lib/serverStore';
+import { findSiteByHostnameFromEdge } from '@/lib/serverStore';
 import { getServiceBrandMeta } from '@/lib/serviceBrand';
 import type { ServiceType } from '@/lib/types';
 
@@ -39,10 +39,7 @@ export async function GET(req: NextRequest) {
       dotColor = '#F59E0B';
     }
   } else if (hostParam) {
-    const store = readWorkspaceStore();
-    const site = store.sites.find(
-      (s) => !s.deletedAt && s.hostname.toLowerCase() === hostParam
-    );
+    const site = await findSiteByHostnameFromEdge(hostParam);
     if (site) {
       service = site.service;
       const cleanWords = site.name

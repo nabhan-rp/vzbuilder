@@ -15,9 +15,9 @@ import {
 } from '@/lib/legalConsent';
 import { filterActiveSites, filterTrashedSites } from '@/lib/recycleBin';
 import {
+  hydrateWorkspaceStoreFromEdge,
   listAllClaimedHostnames,
   purgeExpiredRecycleBinOnServer,
-  readWorkspaceStore,
   syncSiteToCloudflareEdge,
   writeWorkspaceStore,
 } from '@/lib/serverStore';
@@ -149,7 +149,7 @@ function createDefaultBlocks(
 
 export async function GET() {
   await purgeExpiredRecycleBinOnServer();
-  const store = readWorkspaceStore();
+  const store = await hydrateWorkspaceStoreFromEdge();
   const activeSites = filterActiveSites(store.sites);
   const trashedSites = filterTrashedSites(store.sites);
   return NextResponse.json(
@@ -215,7 +215,7 @@ export async function POST(req: NextRequest) {
         ? (body.rootDomain as WildcardRootDomain)
         : rules.defaultDomain;
 
-    const store = readWorkspaceStore();
+    const store = await hydrateWorkspaceStoreFromEdge();
     const { activeHostnames, recycledHostnames } = await listAllClaimedHostnames();
     const allClaimed = [...activeHostnames, ...recycledHostnames];
 
