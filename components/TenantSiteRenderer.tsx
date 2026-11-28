@@ -22,6 +22,10 @@ import {
 import { sanitizeHref, sanitizeMediaImageUrl } from '@/lib/domainRules';
 import { getContrastTextHex } from '@/lib/creativeTemplates';
 import {
+  parseSafeMarkdownBlocks,
+  type InlineMarkdownToken,
+} from '@/lib/safeMarkdown';
+import {
   DEFAULT_ADVANCED_DESIGN,
   resolveBlogSettings,
   resolveBuilderSettings,
@@ -52,6 +56,68 @@ interface TenantSiteRendererProps {
   onExitPreview?: () => void;
 }
 
+function renderInlineMarkdownNodes(tokens: InlineMarkdownToken[]) {
+  return tokens.map((tok, i) => {
+    switch (tok.type) {
+      case 'text':
+        return <span key={i}>{tok.text}</span>;
+      case 'bold':
+        return (
+          <strong key={i} className="font-semibold">
+            {tok.text}
+          </strong>
+        );
+      case 'italic':
+        return (
+          <em key={i} className="italic">
+            {tok.text}
+          </em>
+        );
+      case 'strike':
+        return (
+          <del key={i} className="line-through opacity-75">
+            {tok.text}
+          </del>
+        );
+      case 'code':
+        return (
+          <code
+            key={i}
+            className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800/80 font-mono text-[0.88em]"
+          >
+            {tok.text}
+          </code>
+        );
+      case 'link': {
+        const isExternal = /^https?:\/\//i.test(tok.href);
+        return (
+          <a
+            key={i}
+            href={tok.href}
+            target={isExternal ? '_blank' : undefined}
+            rel={isExternal ? 'noopener noreferrer' : undefined}
+            className="underline decoration-current/60 underline-offset-2 hover:opacity-80"
+          >
+            {tok.label}
+          </a>
+        );
+      }
+      case 'image':
+        return (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            key={i}
+            src={tok.src}
+            alt={tok.alt}
+            loading="lazy"
+            referrerPolicy="no-referrer"
+            className="my-3 block max-w-full max-h-[480px] rounded-xl border border-slate-200/80 dark:border-slate-700/60 object-contain"
+          />
+        );
+    }
+  });
+}
+
 function SimpleSafeMarkdown({
   text,
   dropCap = false,
@@ -59,58 +125,129 @@ function SimpleSafeMarkdown({
   text: string;
   dropCap?: boolean;
 }) {
-  const lines = text.split('\n');
-  const firstParagraphIndex = lines.findIndex((line) => {
-    const t = line.trim();
-    return (
-      t.length > 0 &&
-      !t.startsWith('### ') &&
-      !t.startsWith('## ') &&
-      !t.startsWith('- ')
-    );
-  });
+  const blocks = parseSafeMarkdownBlocks(text);
+  const firstParagraphIndex = blocks.findIndex((b) => b.type === 'paragraph');
+
   return (
-    <div className="space-y-3 text-sm sm:text-base leading-relaxed">
-      {lines.map((line, idx) => {
-        const trimmed = line.trim();
-        if (!trimmed) return null;
-        if (trimmed.startsWith('### ')) {
-          return (
-            <h4 key={idx} className="font-display text-base font-semibold pt-2">
-              {trimmed.slice(4)}
-            </h4>
-          );
-        }
-        if (trimmed.startsWith('## ')) {
-          return (
-            <h3 key={idx} className="font-display text-lg font-bold pt-3">
-              {trimmed.slice(3)}
-            </h3>
-          );
-        }
-        if (trimmed.startsWith('- ')) {
-          return (
-            <div key={idx} className="flex items-start gap-2 pl-2">
-              <span aria-hidden="true" className="opacity-60">
-                •
-              </span>
-              <span>{trimmed.slice(2)}</span>
-            </div>
-          );
-        }
-        const applyDropCap = dropCap && idx === firstParagraphIndex;
-        return (
-          <p
-            key={idx}
-            className={
-              applyDropCap
-                ? 'first-letter:float-left first-letter:mr-2.5 first-letter:font-display first-letter:text-4xl first-letter:font-bold first-letter:leading-none'
-                : undefined
+    <div className="space-y-4 text-sm sm:text-base leading-relaxed">
+      {blocks.map((block, idx) => {
+        switch (block.type) {
+          case 'heading': {
+            if (block.level === 1) {
+              return (
+                <h2 key={idx} className="font-display text-xl font-bold pt-3">
+                  {renderInlineMarkdownNodes(block.tokens)}
+                </h2>
+              );
             }
-          >
-            {trimmed}
-          </p>
-        );
+            if (block.level === 2) {
+              return (
+                <h3 key={idx} className="font-display text-lg font-bold pt-3">
+                  {renderInlineMarkdownNodes(block.tokens)}
+                </h3>
+              );
+            }
+            return (
+              <h4 key={idx} className="font-display text-base font-semibold pt-2">
+                {renderInlineMarkdownNodes(block.tokens)}
+              </h4>
+            );
+          }
+          case 'image':
+            return (
+              <figure key={idx} className="my-4 space-y-1.5">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={block.src}
+                  alt={block.alt}
+                  loading="lazy"
+                  referrerPolicy="no-referrer"
+                  className="w-full max-h-[520px] rounded-xl border border-slate-200/80 dark:border-slate-700/60 object-contain bg-slate-50 dark:bg-slate-900/40"
+                />
+                {block.alt && block.alt !== 'Media' && (
+                  <figcaption className="text-xs opacity-70">{block.alt}</figcaption>
+                )}
+              </figure>
+            );
+          case 'blockquote':
+            return (
+              <blockquote
+                key={idx}
+                className="pl-4 py-1 border-l-3 border-current/40 italic opacity-90"
+              >
+                {renderInlineMarkdownNodes(block.tokens)}
+              </blockquote>
+            );
+          case 'unordered_list':
+            return (
+              <ul key={idx} className="space-y-1.5 pl-4 list-disc">
+                {block.items.map((item, li) => (
+                  <li key={li}>{renderInlineMarkdownNodes(item)}</li>
+                ))}
+              </ul>
+            );
+          case 'ordered_list':
+            return (
+              <ol key={idx} className="space-y-1.5 pl-5 list-decimal">
+                {block.items.map((item, li) => (
+                  <li key={li}>{renderInlineMarkdownNodes(item.tokens)}</li>
+                ))}
+              </ol>
+            );
+          case 'code':
+            return (
+              <pre
+                key={idx}
+                className="p-3.5 rounded-xl bg-slate-900 text-slate-100 font-mono text-xs overflow-x-auto leading-relaxed"
+              >
+                <code>{block.code}</code>
+              </pre>
+            );
+          case 'table':
+            return (
+              <div key={idx} className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-700/60">
+                <table className="w-full text-left text-xs sm:text-sm border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 dark:border-slate-700/60 bg-slate-50/70 dark:bg-slate-800/40">
+                      {block.headers.map((cell, ci) => (
+                        <th key={ci} className="px-3 py-2 font-semibold">
+                          {renderInlineMarkdownNodes(cell)}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {block.rows.map((row, ri) => (
+                      <tr key={ri} className="border-b last:border-b-0 border-slate-200/70 dark:border-slate-700/40">
+                        {row.map((cell, ci) => (
+                          <td key={ci} className="px-3 py-2">
+                            {renderInlineMarkdownNodes(cell)}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
+          case 'hr':
+            return <hr key={idx} className="border-slate-200 dark:border-slate-700/60 my-4" />;
+          case 'paragraph': {
+            const applyDropCap = dropCap && idx === firstParagraphIndex;
+            return (
+              <p
+                key={idx}
+                className={
+                  applyDropCap
+                    ? 'first-letter:float-left first-letter:mr-2.5 first-letter:font-display first-letter:text-4xl first-letter:font-bold first-letter:leading-none'
+                    : undefined
+                }
+              >
+                {renderInlineMarkdownNodes(block.tokens)}
+              </p>
+            );
+          }
+        }
       })}
     </div>
   );

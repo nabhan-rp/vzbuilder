@@ -150,11 +150,31 @@ function createDefaultBlocks(
   ];
 }
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   await purgeExpiredRecycleBinOnServer();
-  const store = await hydrateWorkspaceStoreFromEdge();
-  const activeSites = filterActiveSites(store.sites);
-  const trashedSites = filterTrashedSites(store.sites);
+  const actor = await resolveRequestActor(req);
+  if (!actor.authenticated || !actor.email) {
+    return NextResponse.json(
+      { error: 'Autentikasi akun SSO diperlukan untuk memuat daftar situs.' },
+      { status: 401, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
+
+  const store = await hydrateWorkspaceStoreFromEdge(actor.email);
+  const actorEmail = actor.email.trim().toLowerCase();
+  const visibleSites = actor.isLocalPreviewFallback
+    ? store.sites
+    : store.sites.filter(
+        (s) =>
+          s.ownerEmail.trim().toLowerCase() === actorEmail ||
+          Boolean(
+            s.collabShare?.collaborators?.some(
+              (c) => c.email.trim().toLowerCase() === actorEmail
+            )
+          )
+      );
+  const activeSites = filterActiveSites(visibleSites);
+  const trashedSites = filterTrashedSites(visibleSites);
   return NextResponse.json(
     {
       sites: activeSites,
@@ -169,6 +189,12 @@ export async function POST(req: NextRequest) {
   try {
     await purgeExpiredRecycleBinOnServer();
     const actor = await resolveRequestActor(req);
+    if (!actor.authenticated || !actor.email) {
+      return NextResponse.json(
+        { error: 'Autentikasi akun SSO diperlukan untuk membuat situs baru.' },
+        { status: 401 }
+      );
+    }
     const body = (await req.json()) as {
       name?: unknown;
       service?: unknown;
@@ -435,6 +461,17 @@ export async function POST(req: NextRequest) {
       deletedBy: null,
     };
 
+    const edgeSync = await syncSiteToCloudflareEdge(newSite);
+    if (edgeSync.cloudRequired && !edgeSync.persisted) {
+      return NextResponse.json(
+        {
+          error:
+            'Gagal menyimpan situs baru ke database cloud (Cloudflare D1 & KV). Silakan coba lagi.',
+        },
+        { status: 503 }
+      );
+    }
+
     store.sites.unshift(newSite);
     const consentEmail = normalizeConsentEmail(ownerEmail);
     const consentRecord = isValidConsentEmail(consentEmail)
@@ -453,7 +490,6 @@ export async function POST(req: NextRequest) {
     }
 
     writeWorkspaceStore(store);
-    const edgeSync = await syncSiteToCloudflareEdge(newSite);
 
     return NextResponse.json(
       { site: newSite, legalConsent: consentRecord, availabilityWarning, edgeSync },

@@ -128,6 +128,7 @@ export function BuilderShell({
   const [mediaFolders, setMediaFolders] = useState<MediaFolder[]>(
     initialData.mediaFolders ?? []
   );
+  const [mediaSessionVersion, setMediaSessionVersion] = useState<number>(0);
   const mediaSyncEpochRef = useRef<number>(0);
   const [shortlinks, setShortlinks] = useState<ShortlinkEntry[]>(
     initialData.shortlinks ?? []
@@ -243,11 +244,42 @@ export function BuilderShell({
 
   useEffect(() => {
     if (authLoading) return;
+    let active = true;
     const timer = window.setTimeout(() => {
-      void refreshAccountMediaAndTrash();
+      void (async () => {
+        try {
+          const headers = await getAuthHeaders();
+          if (user.isAuthenticated || !auth0ClientId) {
+            const sessionRes = await fetch('/api/auth/session', {
+              method: 'POST',
+              headers,
+              credentials: 'same-origin',
+              cache: 'no-store',
+            });
+            if (active && sessionRes.ok) {
+              setMediaSessionVersion((v) => v + 1);
+            }
+          }
+        } catch {
+          // Ignore transient offline errors
+        }
+        if (active) {
+          await refreshAccountMediaAndTrash();
+        }
+      })();
     }, 0);
-    return () => window.clearTimeout(timer);
-  }, [authLoading, user.isAuthenticated, user.email, refreshAccountMediaAndTrash]);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [
+    authLoading,
+    user.isAuthenticated,
+    user.email,
+    auth0ClientId,
+    getAuthHeaders,
+    refreshAccountMediaAndTrash,
+  ]);
 
   useEffect(() => {
     const brand = getPortalBrandMeta(activeHost);
@@ -472,7 +504,7 @@ export function BuilderShell({
     updated: SiteProject,
     targetStatus: SiteStatus = 'published',
     collabClientId?: string
-  ) => {
+  ): Promise<boolean> => {
     const isDraft = targetStatus === 'draft';
     if (isDraft) {
       setSavingDraft(true);
@@ -504,7 +536,7 @@ export function BuilderShell({
       };
       if (!res.ok || !data.site) {
         showToast(data.error ?? 'Gagal menyimpan situs.');
-        return;
+        return false;
       }
       setSites((prev) => prev.map((s) => (s.id === data.site!.id ? data.site! : s)));
       if (isDraft) {
@@ -520,6 +552,10 @@ export function BuilderShell({
             : `Dipublikasikan ke https://${data.site.hostname}`
         );
       }
+      return true;
+    } catch {
+      showToast('Kesalahan jaringan saat menyimpan perubahan situs.');
+      return false;
     } finally {
       if (isDraft) {
         setSavingDraft(false);
@@ -720,6 +756,7 @@ export function BuilderShell({
 
           {activeView === 'assets' && (
             <MediaLibraryPanel
+              key={`workspace-media-${mediaSessionVersion}`}
               lang={lang}
               mode="workspace"
               media={media}
@@ -1035,7 +1072,12 @@ export function BuilderShell({
         onSignOut={() => {
           setAuthBusy(true);
           setAuthError(null);
-          void logoutFromAuth0({ domain: auth0Domain, clientId: auth0ClientId })
+          void fetch('/api/auth/session', {
+            method: 'DELETE',
+            credentials: 'same-origin',
+          })
+            .catch(() => {})
+            .then(() => logoutFromAuth0({ domain: auth0Domain, clientId: auth0ClientId }))
             .then(() => {
               setUser({
                 isAuthenticated: false,

@@ -178,6 +178,36 @@ export const LEGAL_DOCS: Record<
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: 'v0.7.3-dev',
+    date: '2026-11-28',
+    status: 'under_development',
+    category: 'security',
+    title: {
+      id: 'Perbaikan Preview Media Privat (Cookie HttpOnly), Edit Draf Blog & Produk, Render Gambar Markdown, serta Publikasi Konsisten D1',
+      en: 'Private Media Preview (HttpOnly Cookie), Blog Draft & Product Editing, Markdown Image Rendering & D1-Consistent Publishing',
+    },
+    summary: {
+      id: 'Menuntaskan bug 403 pada pratinjau aset milik sendiri, menambahkan fitur edit penuh untuk draf/artikel blog & produk marketplace, mendukung render gambar Markdown/HTML di situs live & Worker fallback, menghilangkan stale cache publikasi, serta memperketat isolasi akses API situs.',
+      en: 'Resolved 403 errors on owner media thumbnails/new-tab opens, added full editing for blog drafts/posts and marketplace products, enabled Markdown image rendering across live sites and Worker fallback, eliminated stale KV publishing lag via D1-first freshness checks, and tightened site API access isolation.',
+    },
+    items: {
+      id: [
+        'Sesi baca media privat via cookie HttpOnly bertanda tangan HMAC-SHA256 (/api/auth/session) untuk permintaan GET/HEAD agar thumbnail Manajer Aset dan Open in New Tab milik pemilik langsung tampil tanpa 403, sambil tetap mewajibkan Bearer token pada seluruh operasi ubah/hapus.',
+        'Editor Blog & Produk Marketplace kini mendukung mode Edit penuh untuk draf maupun item terbit (mengisi judul, slug unik, ringkasan, sampul, konten/harga/stok ke form editor), tombol Batal Edit, pratinjau artikel langsung, serta banner peringatan otomatis jika situs masih berstatus DRAF.',
+        'Parser Markdown aman terpadu (/lib/safeMarkdown.ts) kini merender gambar ![alt](/api/media/...), tabel, blok kode, heading, dan tautan aman secara konsisten di Split Preview Studio, halaman publik situs tenant, maupun Cloudflare Edge Worker fallback.',
+        'Pembacaan tenant publik kini membandingkan timestamp D1 dan KV (mengambil data terbaru, auto-migrate kolom payload_json, dan menghapus cache stale s-maxage=300) agar artikel yang baru diterbitkan langsung tampil di subdomain *.kaca.blog / *.orgz.top / *.kopi.pw / *.jajanan.online.',
+        'Hardening keamanan & audit: isolasi ketat daftar situs per akun SSO di GET /api/sites, penyaringan data internal pada GET /api/sites/[id], pemblokiran akses publik terhadap aset privat yang hanya tertaut di draf blog, serta deteksi Self-Audit untuk slug ganda dan situs masih draf.',
+      ],
+      en: [
+        'Signed HMAC-SHA256 HttpOnly session cookie (/api/auth/session) for read-only GET/HEAD media access so owner thumbnails and new-tab opens load without 403 while keeping all mutations strictly Bearer-authenticated.',
+        'Full Edit mode for Blog drafts/posts and Marketplace products (populating form fields, unique slug guards, Cancel Edit, direct article preview, fail-closed save rollback, and draft-site warning banners with one-click publish).',
+        'Unified safe Markdown renderer (/lib/safeMarkdown.ts) rendering embedded ![alt](/api/media/...) images, tables, code fences, headings, and sanitized links across Studio Split Preview, tenant SSR, and Cloudflare Worker fallback.',
+        'Freshness-first D1 vs KV tenant resolution with automatic D1 column migration and no stale 300s edge cache so newly published articles appear immediately on live subdomains.',
+        'Security & audit hardening: strict per-account scoping on GET /api/sites, private field stripping on public GET /api/sites/[id], blocking public leaks of private media linked only in blog drafts, and Self-Audit checks for duplicate slugs and unpublished draft sites.',
+      ],
+    },
+  },
+  {
     version: 'v0.7.2-dev',
     date: '2026-11-28',
     status: 'under_development',

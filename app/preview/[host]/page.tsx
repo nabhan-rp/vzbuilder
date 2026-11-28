@@ -1,10 +1,20 @@
 import type { Metadata } from 'next';
+import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
 import { TenantSiteRenderer } from '@/components/TenantSiteRenderer';
 import { buildTenantSeoMetadata } from '@/lib/seoEngine';
 import { findSiteByHostnameFromEdge } from '@/lib/serverStore';
 
 export const dynamic = 'force-dynamic';
+
+async function loadTenantForPreview(decodedHost: string) {
+  const reqHeaders = await headers();
+  const isPublicSubdomainTraffic = Boolean(reqHeaders.get('x-vz-tenant-host'));
+  return findSiteByHostnameFromEdge(decodedHost, {
+    includeDeleted: false,
+    includeDrafts: !isPublicSubdomainTraffic,
+  });
+}
 
 export async function generateMetadata(props: {
   params: Promise<{ host: string }>;
@@ -14,7 +24,7 @@ export async function generateMetadata(props: {
   const search = await props.searchParams;
   const postSlug = Array.isArray(search.post) ? search.post[0] : search.post;
   const decodedHost = decodeURIComponent(host).toLowerCase();
-  const site = await findSiteByHostnameFromEdge(decodedHost);
+  const site = await loadTenantForPreview(decodedHost);
 
   if (!site) {
     return {
@@ -93,7 +103,7 @@ export default async function TenantPreviewPage(props: {
   const search = await props.searchParams;
   const postSlug = Array.isArray(search.post) ? search.post[0] : search.post;
   const decodedHost = decodeURIComponent(host).toLowerCase();
-  const site = await findSiteByHostnameFromEdge(decodedHost);
+  const site = await loadTenantForPreview(decodedHost);
 
   if (!site) {
     notFound();

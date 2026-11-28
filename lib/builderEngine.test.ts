@@ -66,6 +66,7 @@ import {
   detectSafePdfMagicMime,
   findMediaByIdFromEdge,
   hydrateMediaStoreFromEdge,
+  pickNewestSiteCandidate,
   readMediaBinary,
   resetIsolateMemoryStoreForTests,
   saveMediaBinary,
@@ -134,8 +135,17 @@ import { isValidAbuseTicketId } from './abuseStore';
 import {
   DEFAULT_ABUSE_OWNER_EMAIL,
   extractBearerToken,
+  extractCookieValue,
   isVerifiedOwnerProfile,
+  MEDIA_SESSION_COOKIE_NAME,
+  signSessionCookieValue,
+  verifySessionCookieValue,
 } from './auth0ServerAuth';
+import {
+  ensureUniquePostSlug,
+  parseSafeMarkdownBlocks,
+  renderSafeMarkdownToHtml,
+} from './safeMarkdown';
 import {
   buildSandboxedAdSrcDoc,
   buildSandboxedCodeSrcDoc,
@@ -2918,13 +2928,216 @@ test('v0.7.2-dev: Dual-Sync D1 auto-init + KV fallback persists uploaded media, 
     );
     assert.equal(await readMediaBinary(testAssetId), null);
 
-    // 6. Top changelog entry is v0.7.2-dev
-    assert.equal(CHANGELOG_ENTRIES[0].version, 'v0.7.2-dev');
+    // 6. Changelog retains v0.7.2-dev history
+    assert.ok(CHANGELOG_ENTRIES.some((entry) => entry.version === 'v0.7.2-dev'));
   } finally {
     setCloudflareBindingsOverrideForTests(null);
     resetIsolateMemoryStoreForTests();
   }
 });
+
+test('v0.7.3-dev: signed HttpOnly media session cookies, safe Markdown image rendering, unique post slugs, D1 freshness, and Self-Audit', () => {
+  // 1. Signed HttpOnly session cookie round-trip, tamper rejection, expiry rejection, cookie parsing
+  const secret = 'test-signing-secret-32bytes-minimum-value';
+  const nowMs = Date.parse('2026-11-28T12:00:00.000Z');
+  const signed = signSessionCookieValue(
+    {
+      email: 'Creator@VZ.gay',
+      name: 'Creator User',
+    },
+    secret,
+    nowMs,
+    3600_000
+  );
+  assert.ok(signed.includes('.'));
+
+  const verified = verifySessionCookieValue(signed, secret, nowMs + 60_000);
+  assert.ok(verified);
+  assert.equal(verified?.email, 'creator@vz.gay');
+  assert.equal(verified?.name, 'Creator User');
+
+  // Tampered signature or payload must fail closed
+  const [payloadPart, sigPart] = signed.split('.');
+  const tamperedSig = `${payloadPart}.${sigPart.slice(0, -1)}${sigPart.endsWith('a') ? 'b' : 'a'}`;
+  assert.equal(verifySessionCookieValue(tamperedSig, secret, nowMs + 60_000), null);
+  assert.equal(verifySessionCookieValue(signed, 'wrong-secret', nowMs + 60_000), null);
+
+  // Expired token must fail closed
+  assert.equal(verifySessionCookieValue(signed, secret, nowMs + 4_000_000), null);
+
+  // Cookie header extraction
+  const cookieHeader = `foo=bar; ${MEDIA_SESSION_COOKIE_NAME}=${encodeURIComponent(signed)}; theme=dark`;
+  assert.equal(extractCookieValue(cookieHeader, MEDIA_SESSION_COOKIE_NAME), signed);
+  assert.equal(extractCookieValue(cookieHeader, 'missing_cookie'), null);
+
+  // 2. Safe Markdown block parsing & XSS-resistant HTML rendering (with embedded /api/media/ images)
+  const markdownSample = [
+    '## Judul Artikel',
+    '',
+    '![Foto Produk](/api/media/med_abc123)',
+    '',
+    'Paragraf dengan **tebal**, *miring*, ~~coret~~, `kode`, dan [tautan](https://kaca.blog) plus [jahat](javascript:alert(1)).',
+    '',
+    '![XSS](javascript:alert(1))',
+    '',
+    '<script>alert("xss")</script>',
+    '',
+    '| Kolom A | Kolom B |',
+    '| --- | --- |',
+    '| Nilai 1 | Nilai 2 |',
+  ].join('\n');
+
+  const blocks = parseSafeMarkdownBlocks(markdownSample);
+  assert.ok(blocks.some((b) => b.type === 'heading' && b.level === 2));
+  assert.ok(
+    blocks.some(
+      (b) => b.type === 'image' && b.src === '/api/media/med_abc123' && b.alt === 'Foto Produk'
+    ),
+    'Embedded /api/media/ image must parse into a dedicated image block'
+  );
+  assert.ok(blocks.some((b) => b.type === 'table' && b.headers.length === 2));
+
+  const renderedHtml = renderSafeMarkdownToHtml(markdownSample);
+  assert.ok(renderedHtml.includes('<img src="/api/media/med_abc123" alt="Foto Produk"'));
+  assert.ok(renderedHtml.includes('<strong>tebal</strong>'));
+  assert.ok(renderedHtml.includes('<em>miring</em>'));
+  assert.ok(renderedHtml.includes('<del>coret</del>'));
+  assert.ok(renderedHtml.includes('<a href="https://kaca.blog/"'));
+  assert.ok(!renderedHtml.includes('javascript:alert(1)'), 'javascript: links/images must be stripped');
+  assert.ok(!renderedHtml.includes('<script>alert("xss")</script>'), 'raw script tags must be escaped');
+  assert.ok(renderedHtml.includes('&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;'));
+
+  // 3. Unique post slug deduplication (new posts vs editing existing post)
+  const existingPosts = [
+    { id: 'p_1', slug: 'diary-hari-senin' },
+    { id: 'p_2', slug: 'diary-hari-senin-2' },
+  ];
+  assert.equal(ensureUniquePostSlug('Diary Hari Senin', existingPosts), 'diary-hari-senin-3');
+  assert.equal(
+    ensureUniquePostSlug('diary-hari-senin', existingPosts, 'p_1'),
+    'diary-hari-senin',
+    'Editing an existing post should preserve its own slug'
+  );
+
+  // 4. D1 vs KV freshness resolution (strongly consistent D1 beats stale KV cache)
+  const baseSite: SiteProject = {
+    id: 'site_fresh_1',
+    name: 'Catatan Labubu',
+    service: 'blog',
+    accountMode: 'personal',
+    slug: 'catatanlabubu',
+    rootDomain: 'kaca.blog',
+    hostname: 'catatanlabubu.kaca.blog',
+    status: 'published',
+    ownerEmail: 'creator@vz.gay',
+    seoTitle: 'Catatan Labubu',
+    seoDescription: 'Blog catatan harian dan dokumentasi foto.',
+    theme: { accentHex: '#2563EB', surfaceMode: 'light', fontStyle: 'editorial', borderRadius: 'medium' },
+    blocks: [
+      {
+        id: 'blk_1',
+        type: 'blog_feed',
+        title: 'Artikel Terbaru',
+        subtitle: 'Catatan',
+        visible: true,
+      },
+    ],
+    posts: [
+      {
+        id: 'p_1',
+        slug: 'halo',
+        title: 'Halo',
+        excerpt: 'Ringkas',
+        content: 'Isi 1',
+        authorName: 'Creator',
+        tags: [],
+        status: 'published',
+        publishedAt: '2026-11-28T09:00:00.000Z',
+        scheduledAt: null,
+        source: 'manual',
+        updatedAt: '2026-11-28T09:00:00.000Z',
+      },
+    ],
+    products: [],
+    webhookEnabled: false,
+    webhookTokenPreview: 'vzb_***1',
+    rssEnabled: true,
+    monthlyViews: 0,
+    createdAt: '2026-11-28T08:00:00.000Z',
+    updatedAt: '2026-11-28T09:00:00.000Z',
+    publishedAt: '2026-11-28T08:00:00.000Z',
+  };
+
+  const newerD1Site: SiteProject = {
+    ...baseSite,
+    posts: [
+      ...baseSite.posts,
+      {
+        id: 'p_2',
+        slug: 'postingan-baru',
+        title: 'Postingan Baru',
+        excerpt: 'Baru terbit',
+        content: '![Gambar](/api/media/med_1)',
+        authorName: 'Creator',
+        tags: [],
+        status: 'published',
+        publishedAt: '2026-11-28T10:00:00.000Z',
+        scheduledAt: null,
+        source: 'manual',
+        updatedAt: '2026-11-28T10:00:00.000Z',
+      },
+    ],
+    updatedAt: '2026-11-28T10:00:00.000Z',
+  };
+
+  const pickedD1 = pickNewestSiteCandidate(newerD1Site, baseSite);
+  assert.equal(pickedD1?.posts.length, 2, 'Fresher D1 snapshot must beat stale KV snapshot');
+  assert.equal(pickNewestSiteCandidate(baseSite, newerD1Site)?.posts.length, 2);
+  assert.equal(pickNewestSiteCandidate(null, baseSite)?.id, baseSite.id);
+
+  // 5. Self-Audit catches draft site with published posts, duplicate slugs, and skips hidden blocks in DIY pure code mode
+  const draftSiteWithLiveAndDupes: SiteProject = {
+    ...newerD1Site,
+    status: 'draft',
+    posts: [
+      newerD1Site.posts[0],
+      { ...newerD1Site.posts[1], slug: 'halo' },
+    ],
+  };
+  const auditIssues = runSiteSelfAudit(draftSiteWithLiveAndDupes, []);
+  assert.ok(
+    auditIssues.some((i) => i.id === 'audit_site_draft_with_live_content'),
+    'Self-Audit must warn when a draft site has published posts'
+  );
+  assert.ok(
+    auditIssues.some((i) => i.id === 'audit_duplicate_post_slugs' && i.severity === 'error'),
+    'Self-Audit must flag duplicate post slugs as an error'
+  );
+
+  const pureCodeDiySite: SiteProject = {
+    ...baseSite,
+    blocks: [],
+    customCode: {
+      enabled: true,
+      fullPageMode: true,
+      placement: 'bottom',
+      html: '<main><h1>Pure DIY</h1></main>',
+      css: 'main { padding: 24px; }',
+      js: '',
+      headMeta: '',
+    },
+  };
+  const diyAudit = runSiteSelfAudit(pureCodeDiySite, []);
+  assert.equal(
+    diyAudit.some((i) => i.id === 'audit_blocks_hidden'),
+    false,
+    'Pure Code DIY full-page site should not emit false audit_blocks_hidden error'
+  );
+
+  // 6. Top changelog entry is v0.7.3-dev
+  assert.equal(CHANGELOG_ENTRIES[0].version, 'v0.7.3-dev');
+});
+
 
 
 

@@ -13,8 +13,12 @@ interface CachedUserinfoEntry {
   expiresAt: number;
 }
 
+export const MEDIA_SESSION_COOKIE_NAME = 'vz_builder_session';
+const MEDIA_SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
+
 declare global {
   var __vzBuilderAuth0UserinfoCache: Map<string, CachedUserinfoEntry> | undefined;
+  var __vzBuilderEphemeralSessionSecret: string | undefined;
 }
 
 function getUserinfoCache(): Map<string, CachedUserinfoEntry> {
@@ -22,6 +26,203 @@ function getUserinfoCache(): Map<string, CachedUserinfoEntry> {
     globalThis.__vzBuilderAuth0UserinfoCache = new Map<string, CachedUserinfoEntry>();
   }
   return globalThis.__vzBuilderAuth0UserinfoCache;
+}
+
+async function resolveSessionSigningKey(): Promise<string> {
+  let cfEnv: Record<string, unknown> | undefined;
+  try {
+    const cf = await import('@opennextjs/cloudflare');
+    if (typeof cf.getCloudflareContext === 'function') {
+      const ctx = await cf.getCloudflareContext({ async: true });
+      cfEnv = ctx?.env as Record<string, unknown> | undefined;
+    }
+  } catch {
+    // Running outside Cloudflare Workers runtime
+  }
+
+  const pick = (key: string): string => {
+    const cfVal = cfEnv?.[key];
+    if (typeof cfVal === 'string' && cfVal.trim()) return cfVal.trim();
+    const procVal = process.env[key];
+    if (typeof procVal === 'string' && procVal.trim()) return procVal.trim();
+    return '';
+  };
+
+  // Prefer dedicated SESSION_COOKIE_SECRET; otherwise derive deterministically from existing
+  // server-only Worker secrets so multi-isolate Workers verify cookies consistently without hardcoding.
+  const explicit = pick('SESSION_COOKIE_SECRET');
+  if (explicit) {
+    return crypto.createHash('sha256').update(`vz-session-v1:${explicit}`).digest('hex');
+  }
+
+  const derivedSeed =
+    pick('AUTOPOST_WEBHOOK_SECRET') ||
+    pick('BREVO_API_KEY') ||
+    pick('GEMINI_API_KEY');
+  if (derivedSeed && derivedSeed !== 'YOUR_RANDOM_WEBHOOK_SECRET' && derivedSeed !== 'MY_GEMINI_API_KEY') {
+    return crypto.createHash('sha256').update(`vz-session-derived-v1:${derivedSeed}`).digest('hex');
+  }
+
+  if (!globalThis.__vzBuilderEphemeralSessionSecret) {
+    globalThis.__vzBuilderEphemeralSessionSecret = crypto.randomBytes(32).toString('hex');
+  }
+  return globalThis.__vzBuilderEphemeralSessionSecret;
+}
+
+export interface SignedSessionPayload {
+  email: string;
+  name: string;
+  exp: number;
+  v: 1;
+}
+
+export function signSessionCookieValue(
+  payload: { email: string; name: string },
+  secret: string,
+  nowMs: number = Date.now(),
+  ttlMs: number = MEDIA_SESSION_TTL_MS
+): string {
+  const normalizedEmail = payload.email.trim().toLowerCase();
+  const body: SignedSessionPayload = {
+    email: normalizedEmail,
+    name: (payload.name || normalizedEmail.split('@')[0] || 'User').trim().slice(0, 80),
+    exp: nowMs + ttlMs,
+    v: 1,
+  };
+  const encoded = Buffer.from(JSON.stringify(body), 'utf8').toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', secret)
+    .update(encoded)
+    .digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+export function verifySessionCookieValue(
+  rawCookieValue: string | null | undefined,
+  secret: string,
+  nowMs: number = Date.now()
+): { email: string; name: string } | null {
+  if (!rawCookieValue || !secret) return null;
+  const parts = rawCookieValue.trim().split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, providedSig] = parts;
+  if (!encoded || !providedSig || encoded.length > 2048 || providedSig.length > 128) {
+    return null;
+  }
+
+  const expectedSig = crypto
+    .createHmac('sha256', secret)
+    .update(encoded)
+    .digest('base64url');
+
+  const providedBuf = Buffer.from(providedSig, 'utf8');
+  const expectedBuf = Buffer.from(expectedSig, 'utf8');
+  if (
+    providedBuf.length !== expectedBuf.length ||
+    !crypto.timingSafeEqual(providedBuf, expectedBuf)
+  ) {
+    return null;
+  }
+
+  try {
+    const decoded = JSON.parse(
+      Buffer.from(encoded, 'base64url').toString('utf8')
+    ) as Partial<SignedSessionPayload>;
+    if (
+      decoded.v !== 1 ||
+      typeof decoded.email !== 'string' ||
+      !decoded.email.includes('@') ||
+      typeof decoded.exp !== 'number' ||
+      decoded.exp <= nowMs
+    ) {
+      return null;
+    }
+    return {
+      email: decoded.email.trim().toLowerCase(),
+      name:
+        typeof decoded.name === 'string' && decoded.name.trim()
+          ? decoded.name.trim()
+          : decoded.email.split('@')[0] || 'User',
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function extractCookieValue(
+  cookieHeader: string | null | undefined,
+  cookieName: string
+): string | null {
+  if (!cookieHeader) return null;
+  const segments = cookieHeader.split(';');
+  for (const segment of segments) {
+    const eqIndex = segment.indexOf('=');
+    if (eqIndex <= 0) continue;
+    const key = segment.slice(0, eqIndex).trim();
+    if (key === cookieName) {
+      return decodeURIComponent(segment.slice(eqIndex + 1).trim());
+    }
+  }
+  return null;
+}
+
+export async function createSignedMediaSessionCookieValue(payload: {
+  email: string;
+  name: string;
+}): Promise<string> {
+  const secret = await resolveSessionSigningKey();
+  return signSessionCookieValue(payload, secret);
+}
+
+export async function verifyMediaSessionFromRequest(
+  req: NextRequest
+): Promise<{ email: string; name: string } | null> {
+  const raw =
+    req.cookies?.get(MEDIA_SESSION_COOKIE_NAME)?.value ??
+    extractCookieValue(req.headers.get('cookie'), MEDIA_SESSION_COOKIE_NAME);
+  if (!raw) return null;
+  const secret = await resolveSessionSigningKey();
+  return verifySessionCookieValue(raw, secret);
+}
+
+export function buildMediaSessionSetCookieHeader(
+  cookieValue: string,
+  req: NextRequest
+): string {
+  const host = req.headers.get('x-forwarded-host') || req.headers.get('host');
+  const proto = (req.headers.get('x-forwarded-proto') || '').split(',')[0].trim().toLowerCase();
+  const isPlainLocalHttp = isLocalPreviewHost(host) && proto !== 'https' && req.nextUrl.protocol !== 'https:';
+  const maxAgeSec = Math.floor(MEDIA_SESSION_TTL_MS / 1000);
+  if (isPlainLocalHttp) {
+    return `${MEDIA_SESSION_COOKIE_NAME}=${encodeURIComponent(cookieValue)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}`;
+  }
+  return `${MEDIA_SESSION_COOKIE_NAME}=${encodeURIComponent(cookieValue)}; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${maxAgeSec}`;
+}
+
+export function buildMediaSessionClearCookieHeader(req: NextRequest): string {
+  const host = req.headers.get('x-forwarded-host') || req.headers.get('host');
+  const proto = (req.headers.get('x-forwarded-proto') || '').split(',')[0].trim().toLowerCase();
+  const isPlainLocalHttp = isLocalPreviewHost(host) && proto !== 'https' && req.nextUrl.protocol !== 'https:';
+  if (isPlainLocalHttp) {
+    return `${MEDIA_SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
+  }
+  return `${MEDIA_SESSION_COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0`;
+}
+
+export function isSameOriginRequest(req: NextRequest): boolean {
+  const origin = req.headers.get('origin');
+  if (!origin) return true;
+  const expectedHost = (req.headers.get('x-forwarded-host') || req.headers.get('host') || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  if (!expectedHost) return false;
+  try {
+    const parsedOrigin = new URL(origin);
+    return parsedOrigin.host.toLowerCase() === expectedHost;
+  } catch {
+    return false;
+  }
 }
 
 export function extractBearerToken(authHeader: string | null): string | null {
@@ -214,13 +415,15 @@ export interface ResolvedRequestActor {
  * Resolves the caller's identity securely:
  * 1) If an Authorization: Bearer token is present, ALWAYS verify it against Auth0 /userinfo.
  *    If the token is invalid, reject (authenticated: false).
- * 2) If NO Bearer token is present AND Auth0 is NOT configured on localhost preview,
+ * 2) For read-only requests (GET/HEAD) without Authorization header (such as <img>, <audio>,
+ *    or "Open in New Tab" on private /api/media/[id]), verify the HMAC-signed HttpOnly session cookie.
+ *    State-mutating methods (POST/PUT/PATCH/DELETE) never rely on cookies alone (prevents CSRF).
+ * 3) If NO Bearer token or cookie is present AND Auth0 is NOT configured on localhost preview,
  *    allow local workspace email header (`x-vz-actor-email`) strictly for local dev preview.
- * 3) On production hosts (*.vz.gay), NEVER trust spoofable headers or query params without Auth0 Bearer!
  */
 export async function resolveRequestActor(
   req: NextRequest,
-  options: { allowLocalhostFallback?: boolean } = {}
+  options: { allowLocalhostFallback?: boolean; allowReadOnlyCookie?: boolean } = {}
 ): Promise<ResolvedRequestActor> {
   const authHeader = req.headers.get('authorization');
   if (authHeader) {
@@ -241,6 +444,21 @@ export async function resolveRequestActor(
       verifiedByAuth0: true,
       isLocalPreviewFallback: false,
     };
+  }
+
+  const method = (req.method || 'GET').toUpperCase();
+  const isReadOnlyMethod = method === 'GET' || method === 'HEAD';
+  if (options.allowReadOnlyCookie !== false && isReadOnlyMethod) {
+    const cookieActor = await verifyMediaSessionFromRequest(req);
+    if (cookieActor) {
+      return {
+        authenticated: true,
+        email: cookieActor.email,
+        name: cookieActor.name,
+        verifiedByAuth0: true,
+        isLocalPreviewFallback: false,
+      };
+    }
   }
 
   const host = req.headers.get('x-forwarded-host') || req.headers.get('host');

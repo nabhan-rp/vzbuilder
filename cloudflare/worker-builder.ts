@@ -13,7 +13,9 @@ import {
   buildTenantSitemapXml,
   escapeXml,
   resolveIncomingHost,
+  sanitizeMediaImageUrl,
 } from '../lib/domainRules';
+import { renderSafeMarkdownToHtml } from '../lib/safeMarkdown';
 import {
   buildTenantSeoMetadata,
   renderSocialMetaHeadTags,
@@ -171,11 +173,12 @@ function renderTenantHtml(site: SiteProject, postSlug?: string): string {
     .map((block) => {
       const heading = escapeXml(block.heading);
       const sub = block.subheading ? `<p class="sub">${escapeXml(block.subheading)}</p>` : '';
-      const img =
-        block.imageUrl && /^https?:\/\//i.test(block.imageUrl)
-          ? `<img class="cover" src="${escapeXml(block.imageUrl)}" alt="${heading}" loading="lazy" />`
-          : '';
-      return `<section class="block">${img}<h2>${heading}</h2>${sub}</section>`;
+      const safeBlockImg = sanitizeMediaImageUrl(block.imageUrl);
+      const img = safeBlockImg
+        ? `<img class="cover" src="${escapeXml(safeBlockImg)}" alt="${heading}" loading="lazy" />`
+        : '';
+      const bodyHtml = block.body ? `<div class="article-body">${renderSafeMarkdownToHtml(block.body)}</div>` : '';
+      return `<section class="block">${img}<h2>${heading}</h2>${sub}${bodyHtml}</section>`;
     })
     .join('\n');
 
@@ -183,10 +186,10 @@ function renderTenantHtml(site: SiteProject, postSlug?: string): string {
     .filter((p) => p.status === 'published')
     .slice(0, 12)
     .map((p) => {
-      const cover =
-        p.imageUrl && /^https?:\/\//i.test(p.imageUrl)
-          ? `<img class="cover" src="${escapeXml(p.imageUrl)}" alt="${escapeXml(p.title)}" loading="lazy" />`
-          : '';
+      const safePostImg = sanitizeMediaImageUrl(p.imageUrl);
+      const cover = safePostImg
+        ? `<img class="cover" src="${escapeXml(safePostImg)}" alt="${escapeXml(p.title)}" loading="lazy" />`
+        : '';
       return `<article class="item">${cover}<h3><a href="/post/${encodeURIComponent(
         p.slug
       )}">${escapeXml(p.title)}</a></h3><p>${escapeXml(p.excerpt)}</p><time>${escapeXml(
@@ -199,22 +202,23 @@ function renderTenantHtml(site: SiteProject, postSlug?: string): string {
     .filter((p) => p.status === 'active')
     .slice(0, 12)
     .map((p) => {
-      const cover =
-        p.imageUrl && /^https?:\/\//i.test(p.imageUrl)
-          ? `<img class="cover" src="${escapeXml(p.imageUrl)}" alt="${escapeXml(p.name)}" loading="lazy" />`
-          : '';
+      const safeProdImg = sanitizeMediaImageUrl(p.imageUrl);
+      const cover = safeProdImg
+        ? `<img class="cover" src="${escapeXml(safeProdImg)}" alt="${escapeXml(p.name)}" loading="lazy" />`
+        : '';
       return `<article class="item">${cover}<h3>${escapeXml(p.name)}</h3><p>${escapeXml(
         p.summary
       )}</p><strong>Rp ${p.priceIdr.toLocaleString('id-ID')}</strong></article>`;
     })
     .join('\n');
 
+  const activePostCover = activePost ? sanitizeMediaImageUrl(activePost.imageUrl) : null;
   const singlePostHtml = activePost
     ? `<article class="block">
         <p><a class="accent" href="/">← Kembali ke ${escapeXml(site.name)}</a></p>
         ${
-          activePost.imageUrl && /^https?:\/\//i.test(activePost.imageUrl)
-            ? `<img class="cover" src="${escapeXml(activePost.imageUrl)}" alt="${escapeXml(
+          activePostCover
+            ? `<img class="cover" src="${escapeXml(activePostCover)}" alt="${escapeXml(
                 activePost.title
               )}" />`
             : ''
@@ -224,7 +228,7 @@ function renderTenantHtml(site: SiteProject, postSlug?: string): string {
         <p class="meta">Oleh ${escapeXml(activePost.authorName)} · ${escapeXml(
           (activePost.publishedAt ?? activePost.updatedAt).slice(0, 10)
         )}</p>
-        <div class="article-body">${escapeXml(activePost.content).replace(/\n/g, '<br />')}</div>
+        <div class="article-body">${renderSafeMarkdownToHtml(activePost.content)}</div>
       </article>`
     : '';
 
@@ -298,116 +302,169 @@ ${socialHeadTags}
 </html>`;
 }
 
+function siteUpdatedMs(site: SiteProject | null): number {
+  if (!site) return 0;
+  const ts = Date.parse(site.updatedAt || site.publishedAt || site.createdAt || '1970-01-01');
+  return Number.isFinite(ts) ? ts : 0;
+}
+
 async function resolveTenantFromEdge(
   hostname: string,
   env: WorkerEnv
 ): Promise<SiteProject | null> {
-  if (env.TENANT_ROUTING_KV) {
-    const cached = (await env.TENANT_ROUTING_KV.get(`site:${hostname}`, 'json')) as SiteProject | null;
-    if (cached && cached.hostname && cached.status === 'published' && !cached.deletedAt) {
-      return cached;
-    }
-  }
-
+  let d1Site: SiteProject | null = null;
   if (env.BUILDER_DB) {
-    let row: Record<string, unknown> | null = null;
     try {
-      row = await env.BUILDER_DB.prepare(
-        'SELECT id, name, service, account_mode, slug, root_domain, hostname, status, owner_email, seo_title, seo_description, theme_json, blocks_json, payload_json, webhook_enabled, rss_enabled, monthly_views, created_at, updated_at, published_at, deleted_at FROM sites WHERE hostname = ? AND status = ? AND (deleted_at IS NULL OR deleted_at = \'\')'
-      )
-        .bind(hostname, 'published')
-        .first<Record<string, unknown>>();
-    } catch {
-      row = await env.BUILDER_DB.prepare(
-        'SELECT id, name, service, account_mode, slug, root_domain, hostname, status, owner_email, seo_title, seo_description, theme_json, blocks_json, webhook_enabled, rss_enabled, monthly_views, created_at, updated_at, published_at FROM sites WHERE hostname = ? AND status = ?'
-      )
-        .bind(hostname, 'published')
-        .first<Record<string, unknown>>();
-    }
-
-    if (row) {
-      if (row.payload_json && typeof row.payload_json === 'string' && row.payload_json.length > 20) {
-        try {
-          const fullSite = JSON.parse(row.payload_json) as SiteProject;
-          if (fullSite && fullSite.hostname && fullSite.status === 'published' && !fullSite.deletedAt) {
-            return fullSite;
-          }
-        } catch {
-          // Fall through to structured column assembly
-        }
+      let row: Record<string, unknown> | null = null;
+      try {
+        row = await env.BUILDER_DB.prepare(
+          'SELECT id, name, service, account_mode, slug, root_domain, hostname, status, owner_email, seo_title, seo_description, theme_json, blocks_json, payload_json, webhook_enabled, rss_enabled, monthly_views, created_at, updated_at, published_at, deleted_at FROM sites WHERE hostname = ?'
+        )
+          .bind(hostname)
+          .first<Record<string, unknown>>();
+      } catch {
+        row = await env.BUILDER_DB.prepare(
+          'SELECT id, name, service, account_mode, slug, root_domain, hostname, status, owner_email, seo_title, seo_description, theme_json, blocks_json, webhook_enabled, rss_enabled, monthly_views, created_at, updated_at, published_at FROM sites WHERE hostname = ?'
+        )
+          .bind(hostname)
+          .first<Record<string, unknown>>();
       }
 
-      const siteId = String(row.id);
-      const [postsRes, productsRes] = await Promise.all([
-        env.BUILDER_DB.prepare(
-          'SELECT id, slug, title, excerpt, content, author_name, tags_json, status, source, published_at, scheduled_at, updated_at FROM blog_posts WHERE site_id = ? AND status = ? ORDER BY published_at DESC LIMIT 30'
-        )
-          .bind(siteId, 'published')
-          .all<Record<string, unknown>>()
-          .catch(() => ({ results: [] })),
-        env.BUILDER_DB.prepare(
-          'SELECT id, sku, name, category, price_idr, stock, summary, checkout_url, qris_note, status, featured, published_at FROM marketplace_products WHERE site_id = ? AND status = ? ORDER BY published_at DESC LIMIT 30'
-        )
-          .bind(siteId, 'active')
-          .all<Record<string, unknown>>()
-          .catch(() => ({ results: [] })),
-      ]);
+      if (row) {
+        if (row.payload_json && typeof row.payload_json === 'string' && row.payload_json.length > 20) {
+          try {
+            const fullSite = JSON.parse(row.payload_json) as SiteProject;
+            if (fullSite && fullSite.hostname) {
+              d1Site = {
+                ...fullSite,
+                status: row.status === 'draft' ? 'draft' : fullSite.status,
+                deletedAt:
+                  typeof row.deleted_at === 'string' && row.deleted_at
+                    ? row.deleted_at
+                    : fullSite.deletedAt ?? null,
+              };
+            }
+          } catch {
+            // Fall through to structured column assembly
+          }
+        }
 
-      const site: SiteProject = {
-        id: siteId,
-        name: String(row.name),
-        service: row.service as SiteProject['service'],
-        accountMode: row.account_mode as SiteProject['accountMode'],
-        slug: String(row.slug),
-        rootDomain: row.root_domain as SiteProject['rootDomain'],
-        hostname: String(row.hostname),
-        status: 'published',
-        ownerEmail: String(row.owner_email),
-        seoTitle: String(row.seo_title),
-        seoDescription: String(row.seo_description),
-        theme: JSON.parse(String(row.theme_json || '{}')),
-        blocks: JSON.parse(String(row.blocks_json || '[]')),
-        posts: postsRes.results.map((p) => ({
-          id: String(p.id),
-          slug: String(p.slug),
-          title: String(p.title),
-          excerpt: String(p.excerpt || ''),
-          content: String(p.content || ''),
-          authorName: String(p.author_name || 'Redaksi'),
-          tags: JSON.parse(String(p.tags_json || '[]')),
-          status: 'published',
-          publishedAt: p.published_at ? String(p.published_at) : null,
-          scheduledAt: p.scheduled_at ? String(p.scheduled_at) : null,
-          source: (p.source as SiteProject['posts'][number]['source']) || 'manual',
-          updatedAt: String(p.updated_at || new Date().toISOString()),
-        })),
-        products: productsRes.results.map((p) => ({
-          id: String(p.id),
-          sku: String(p.sku || ''),
-          name: String(p.name),
-          category: String(p.category || 'General'),
-          priceIdr: Number(p.price_idr || 0),
-          stock: Number(p.stock || 0),
-          summary: String(p.summary || ''),
-          checkoutUrl: String(p.checkout_url || ''),
-          qrisNote: String(p.qris_note || ''),
-          status: 'active',
-          featured: Boolean(p.featured),
-          publishedAt: String(p.published_at || new Date().toISOString()),
-        })),
-        webhookEnabled: Boolean(row.webhook_enabled),
-        webhookTokenPreview: 'vzb_***edge',
-        rssEnabled: Boolean(row.rss_enabled),
-        monthlyViews: Number(row.monthly_views || 0),
-        createdAt: String(row.created_at),
-        updatedAt: String(row.updated_at),
-        publishedAt: row.published_at ? String(row.published_at) : null,
-      };
-      return site;
+        if (!d1Site) {
+          const siteId = String(row.id);
+          const [postsRes, productsRes] = await Promise.all([
+            env.BUILDER_DB.prepare(
+              'SELECT id, slug, title, excerpt, content, image_url, short_url, author_name, tags_json, status, source, published_at, scheduled_at, updated_at FROM blog_posts WHERE site_id = ? AND status = ? ORDER BY published_at DESC LIMIT 30'
+            )
+              .bind(siteId, 'published')
+              .all<Record<string, unknown>>()
+              .catch(() =>
+                env.BUILDER_DB!.prepare(
+                  'SELECT id, slug, title, excerpt, content, author_name, tags_json, status, source, published_at, scheduled_at, updated_at FROM blog_posts WHERE site_id = ? AND status = ? ORDER BY published_at DESC LIMIT 30'
+                )
+                  .bind(siteId, 'published')
+                  .all<Record<string, unknown>>()
+                  .catch(() => ({ results: [] }))
+              ),
+            env.BUILDER_DB.prepare(
+              'SELECT id, sku, name, category, price_idr, stock, summary, image_url, short_url, checkout_url, qris_note, status, featured, published_at FROM marketplace_products WHERE site_id = ? AND status = ? ORDER BY published_at DESC LIMIT 30'
+            )
+              .bind(siteId, 'active')
+              .all<Record<string, unknown>>()
+              .catch(() =>
+                env.BUILDER_DB!.prepare(
+                  'SELECT id, sku, name, category, price_idr, stock, summary, checkout_url, qris_note, status, featured, published_at FROM marketplace_products WHERE site_id = ? AND status = ? ORDER BY published_at DESC LIMIT 30'
+                )
+                  .bind(siteId, 'active')
+                  .all<Record<string, unknown>>()
+                  .catch(() => ({ results: [] }))
+              ),
+          ]);
+
+          d1Site = {
+            id: siteId,
+            name: String(row.name),
+            service: row.service as SiteProject['service'],
+            accountMode: row.account_mode as SiteProject['accountMode'],
+            slug: String(row.slug),
+            rootDomain: row.root_domain as SiteProject['rootDomain'],
+            hostname: String(row.hostname),
+            status: row.status === 'draft' ? 'draft' : 'published',
+            ownerEmail: String(row.owner_email),
+            seoTitle: String(row.seo_title),
+            seoDescription: String(row.seo_description),
+            theme: JSON.parse(String(row.theme_json || '{}')),
+            blocks: JSON.parse(String(row.blocks_json || '[]')),
+            posts: postsRes.results.map((p) => ({
+              id: String(p.id),
+              slug: String(p.slug),
+              title: String(p.title),
+              excerpt: String(p.excerpt || ''),
+              content: String(p.content || ''),
+              imageUrl: typeof p.image_url === 'string' && p.image_url ? p.image_url : undefined,
+              shortUrl: typeof p.short_url === 'string' && p.short_url ? p.short_url : undefined,
+              authorName: String(p.author_name || 'Redaksi'),
+              tags: JSON.parse(String(p.tags_json || '[]')),
+              status: 'published',
+              publishedAt: p.published_at ? String(p.published_at) : null,
+              scheduledAt: p.scheduled_at ? String(p.scheduled_at) : null,
+              source: (p.source as SiteProject['posts'][number]['source']) || 'manual',
+              updatedAt: String(p.updated_at || new Date().toISOString()),
+            })),
+            products: productsRes.results.map((p) => ({
+              id: String(p.id),
+              sku: String(p.sku || ''),
+              name: String(p.name),
+              category: String(p.category || 'General'),
+              priceIdr: Number(p.price_idr || 0),
+              stock: Number(p.stock || 0),
+              summary: String(p.summary || ''),
+              imageUrl: typeof p.image_url === 'string' && p.image_url ? p.image_url : undefined,
+              shortUrl: typeof p.short_url === 'string' && p.short_url ? p.short_url : undefined,
+              checkoutUrl: String(p.checkout_url || ''),
+              qrisNote: String(p.qris_note || ''),
+              status: 'active',
+              featured: Boolean(p.featured),
+              publishedAt: String(p.published_at || new Date().toISOString()),
+            })),
+            webhookEnabled: Boolean(row.webhook_enabled),
+            webhookTokenPreview: 'vzb_***edge',
+            rssEnabled: Boolean(row.rss_enabled),
+            monthlyViews: Number(row.monthly_views || 0),
+            createdAt: String(row.created_at),
+            updatedAt: String(row.updated_at),
+            publishedAt: row.published_at ? String(row.published_at) : null,
+            deletedAt: typeof row.deleted_at === 'string' && row.deleted_at ? row.deleted_at : null,
+          };
+        }
+      }
+    } catch {
+      // Fall through to KV
     }
   }
 
-  return null;
+  let kvSite: SiteProject | null = null;
+  if (env.TENANT_ROUTING_KV) {
+    try {
+      const cached = (await env.TENANT_ROUTING_KV.get(`site:${hostname}`, 'json')) as SiteProject | null;
+      if (cached && cached.hostname) {
+        kvSite = cached;
+      }
+    } catch {
+      // Ignore KV errors
+    }
+  }
+
+  const winner =
+    d1Site && kvSite
+      ? siteUpdatedMs(d1Site) >= siteUpdatedMs(kvSite)
+        ? d1Site
+        : kvSite
+      : d1Site ?? kvSite;
+
+  if (!winner || winner.status !== 'published' || winner.deletedAt) {
+    return null;
+  }
+  return winner;
 }
 
 const worker = {
@@ -566,6 +623,7 @@ const worker = {
 
           if (edgeSite && ssrResponse.status >= 200 && ssrResponse.status < 400) {
             responseHeaders.set('X-VZ-Tenant-Status', 'active');
+            responseHeaders.set('Cache-Control', 'public, max-age=0, must-revalidate');
             return new Response(ssrResponse.body, {
               status: ssrResponse.status,
               statusText: ssrResponse.statusText,
@@ -583,7 +641,7 @@ const worker = {
         return new Response(renderTenantHtml(edgeSite, requestedPostSlug), {
           headers: {
             'Content-Type': 'text/html; charset=utf-8',
-            'Cache-Control': 'public, max-age=60, s-maxage=300',
+            'Cache-Control': 'public, max-age=0, must-revalidate',
             'X-VZ-Service': edgeSite.service,
             'X-VZ-Render-Mode': 'edge-fallback',
             'X-VZ-Tenant-Status': 'active',
@@ -607,11 +665,13 @@ const worker = {
     }
 
     // 3. Real-Time Collaborative WebSocket Room via Durable Objects (`/api/collab/ws?siteId=...&shareToken=...`)
-    //    Enforce presence of shareToken or Authorization header so anonymous strangers cannot join rooms blindly.
+    //    Enforce presence of shareToken, Authorization header, or signed session cookie.
     if (url.pathname === '/api/collab/ws' && env.COLLAB_ROOM_DO) {
       const siteId = url.searchParams.get('siteId')?.trim() || '';
       const shareToken = url.searchParams.get('shareToken')?.trim() || '';
-      const hasAuth = Boolean(request.headers.get('authorization'));
+      const hasAuth =
+        Boolean(request.headers.get('authorization')) ||
+        Boolean(request.headers.get('cookie')?.includes('vz_builder_session='));
       if (!siteId || (!shareToken && !hasAuth)) {
         return new Response(
           JSON.stringify({ error: 'Token kolaborasi atau autentikasi diperlukan untuk koneksi WebSocket.' }),

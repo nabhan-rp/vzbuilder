@@ -672,6 +672,55 @@ export async function deleteMediaBinary(rawId: string): Promise<void> {
   }
 }
 
+declare global {
+  var __vzBuilderSitesSchemaReady: boolean | undefined;
+}
+
+async function ensureCloudflareSitesColumns(db: CloudflareD1Like): Promise<void> {
+  if (globalThis.__vzBuilderSitesSchemaReady) return;
+  const alterStatements = [
+    'ALTER TABLE sites ADD COLUMN payload_json TEXT',
+    'ALTER TABLE sites ADD COLUMN deleted_at TEXT',
+    'ALTER TABLE sites ADD COLUMN purge_at TEXT',
+    'ALTER TABLE sites ADD COLUMN deleted_by TEXT',
+    'ALTER TABLE blog_posts ADD COLUMN image_url TEXT',
+    'ALTER TABLE blog_posts ADD COLUMN short_url TEXT',
+    'ALTER TABLE marketplace_products ADD COLUMN image_url TEXT',
+    'ALTER TABLE marketplace_products ADD COLUMN short_url TEXT',
+  ];
+  for (const sql of alterStatements) {
+    try {
+      await db.prepare(sql).run();
+    } catch {
+      // Column already exists or table not yet created
+    }
+  }
+  globalThis.__vzBuilderSitesSchemaReady = true;
+}
+
+export function siteTimestampMs(site: SiteProject | null | undefined): number {
+  if (!site) return 0;
+  const raw = site.updatedAt || site.publishedAt || site.createdAt || '1970-01-01';
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+/**
+ * Picks the freshest site snapshot between strongly-consistent D1 (`primary`)
+ * and eventually-consistent KV (`secondary`). On equal timestamps, prefers `primary` (D1).
+ */
+export function pickNewestSiteCandidate(
+  primary: SiteProject | null,
+  secondary: SiteProject | null
+): SiteProject | null {
+  if (primary && !secondary) return primary;
+  if (!primary && secondary) return secondary;
+  if (!primary && !secondary) return null;
+  const primaryTs = siteTimestampMs(primary);
+  const secondaryTs = siteTimestampMs(secondary);
+  return primaryTs >= secondaryTs ? primary : secondary;
+}
+
 /**
  * Persists site state to Cloudflare TENANT_ROUTING_KV and BUILDER_DB (D1) so all
  * wildcard subdomains (*.kaca.blog, *.jajanan.online, *.orgz.top, *.kopi.pw)
@@ -680,8 +729,14 @@ export async function deleteMediaBinary(rawId: string): Promise<void> {
 export async function syncSiteToCloudflareEdge(
   site: SiteProject,
   previousHostname?: string | null
-): Promise<{ kvSynced: boolean; d1Synced: boolean }> {
+): Promise<{
+  kvSynced: boolean;
+  d1Synced: boolean;
+  cloudRequired: boolean;
+  persisted: boolean;
+}> {
   const { kv, db } = await getCloudflareBindings();
+  const cloudRequired = Boolean(kv || db);
   let kvSynced = false;
   let d1Synced = false;
   const host = site.hostname.trim().toLowerCase();
@@ -738,6 +793,7 @@ export async function syncSiteToCloudflareEdge(
 
   if (db) {
     try {
+      await ensureCloudflareSitesColumns(db);
       await db
         .prepare(
           `INSERT INTO sites (
@@ -788,7 +844,7 @@ export async function syncSiteToCloudflareEdge(
         )
         .run();
 
-      // Update optional soft-delete columns if schema migration has been applied
+      // Update full JSON payload & soft-delete columns (auto-migrated above)
       try {
         await db
           .prepare('UPDATE sites SET payload_json = ?, deleted_at = ?, purge_at = ?, deleted_by = ? WHERE id = ?')
@@ -801,60 +857,114 @@ export async function syncSiteToCloudflareEdge(
           )
           .run();
       } catch {
-        // Older D1 tables without deleted_at columns still work via KV + base columns
+        // Fallback for read-only schemas where ALTER TABLE is blocked
       }
 
       // Keep blog_posts and marketplace_products in sync in D1
       await db.prepare('DELETE FROM blog_posts WHERE site_id = ?').bind(site.id).run();
       for (const post of site.posts.slice(0, 100)) {
-        await db
-          .prepare(
-            `INSERT OR REPLACE INTO blog_posts
-              (id, site_id, slug, title, excerpt, content, author_name, tags_json, status, source, published_at, scheduled_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-          )
-          .bind(
-            post.id,
-            site.id,
-            post.slug,
-            post.title,
-            post.excerpt,
-            post.content,
-            post.authorName,
-            JSON.stringify(post.tags ?? []),
-            post.status,
-            post.source,
-            post.publishedAt,
-            post.scheduledAt,
-            post.updatedAt
-          )
-          .run();
+        try {
+          await db
+            .prepare(
+              `INSERT OR REPLACE INTO blog_posts
+                (id, site_id, slug, title, excerpt, content, image_url, short_url, author_name, tags_json, status, source, published_at, scheduled_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            )
+            .bind(
+              post.id,
+              site.id,
+              post.slug,
+              post.title,
+              post.excerpt,
+              post.content,
+              post.imageUrl ?? null,
+              post.shortUrl ?? null,
+              post.authorName,
+              JSON.stringify(post.tags ?? []),
+              post.status,
+              post.source,
+              post.publishedAt,
+              post.scheduledAt,
+              post.updatedAt
+            )
+            .run();
+        } catch {
+          await db
+            .prepare(
+              `INSERT OR REPLACE INTO blog_posts
+                (id, site_id, slug, title, excerpt, content, author_name, tags_json, status, source, published_at, scheduled_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            )
+            .bind(
+              post.id,
+              site.id,
+              post.slug,
+              post.title,
+              post.excerpt,
+              post.content,
+              post.authorName,
+              JSON.stringify(post.tags ?? []),
+              post.status,
+              post.source,
+              post.publishedAt,
+              post.scheduledAt,
+              post.updatedAt
+            )
+            .run();
+        }
       }
 
       await db.prepare('DELETE FROM marketplace_products WHERE site_id = ?').bind(site.id).run();
       for (const product of site.products.slice(0, 100)) {
-        await db
-          .prepare(
-            `INSERT OR REPLACE INTO marketplace_products
-              (id, site_id, sku, name, category, price_idr, stock, summary, checkout_url, qris_note, status, featured, published_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-          )
-          .bind(
-            product.id,
-            site.id,
-            product.sku,
-            product.name,
-            product.category,
-            product.priceIdr,
-            product.stock,
-            product.summary,
-            product.checkoutUrl,
-            product.qrisNote,
-            product.status,
-            product.featured ? 1 : 0,
-            product.publishedAt
-          )
-          .run();
+        try {
+          await db
+            .prepare(
+              `INSERT OR REPLACE INTO marketplace_products
+                (id, site_id, sku, name, category, price_idr, stock, summary, image_url, short_url, checkout_url, qris_note, status, featured, published_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            )
+            .bind(
+              product.id,
+              site.id,
+              product.sku,
+              product.name,
+              product.category,
+              product.priceIdr,
+              product.stock,
+              product.summary,
+              product.imageUrl ?? null,
+              product.shortUrl ?? null,
+              product.checkoutUrl,
+              product.qrisNote,
+              product.status,
+              product.featured ? 1 : 0,
+              product.publishedAt
+            )
+            .run();
+        } catch {
+          await db
+            .prepare(
+              `INSERT OR REPLACE INTO marketplace_products
+                (id, site_id, sku, name, category, price_idr, stock, summary, checkout_url, qris_note, status, featured, published_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            )
+            .bind(
+              product.id,
+              site.id,
+              product.sku,
+              product.name,
+              product.category,
+              product.priceIdr,
+              product.stock,
+              product.summary,
+              product.checkoutUrl,
+              product.qrisNote,
+              product.status,
+              product.featured ? 1 : 0,
+              product.publishedAt
+            )
+            .run();
+        }
       }
 
       d1Synced = true;
@@ -863,7 +973,12 @@ export async function syncSiteToCloudflareEdge(
     }
   }
 
-  return { kvSynced, d1Synced };
+  return {
+    kvSynced,
+    d1Synced,
+    cloudRequired,
+    persisted: kvSynced || d1Synced,
+  };
 }
 
 /**
@@ -1335,18 +1450,34 @@ async function assembleSiteFromD1Row(
   const [postsRes, productsRes] = await Promise.all([
     db
       .prepare(
-        'SELECT id, slug, title, excerpt, content, author_name, tags_json, status, source, published_at, scheduled_at, updated_at FROM blog_posts WHERE site_id = ? ORDER BY updated_at DESC LIMIT 50'
+        'SELECT id, slug, title, excerpt, content, image_url, short_url, author_name, tags_json, status, source, published_at, scheduled_at, updated_at FROM blog_posts WHERE site_id = ? ORDER BY updated_at DESC LIMIT 50'
       )
       .bind(siteId)
       .all<Record<string, unknown>>()
-      .catch(() => ({ results: [] })),
+      .catch(() =>
+        db
+          .prepare(
+            'SELECT id, slug, title, excerpt, content, author_name, tags_json, status, source, published_at, scheduled_at, updated_at FROM blog_posts WHERE site_id = ? ORDER BY updated_at DESC LIMIT 50'
+          )
+          .bind(siteId)
+          .all<Record<string, unknown>>()
+          .catch(() => ({ results: [] }))
+      ),
     db
       .prepare(
-        'SELECT id, sku, name, category, price_idr, stock, summary, checkout_url, qris_note, status, featured, published_at FROM marketplace_products WHERE site_id = ? ORDER BY published_at DESC LIMIT 50'
+        'SELECT id, sku, name, category, price_idr, stock, summary, image_url, short_url, checkout_url, qris_note, status, featured, published_at FROM marketplace_products WHERE site_id = ? ORDER BY published_at DESC LIMIT 50'
       )
       .bind(siteId)
       .all<Record<string, unknown>>()
-      .catch(() => ({ results: [] })),
+      .catch(() =>
+        db
+          .prepare(
+            'SELECT id, sku, name, category, price_idr, stock, summary, checkout_url, qris_note, status, featured, published_at FROM marketplace_products WHERE site_id = ? ORDER BY published_at DESC LIMIT 50'
+          )
+          .bind(siteId)
+          .all<Record<string, unknown>>()
+          .catch(() => ({ results: [] }))
+      ),
   ]);
 
   return {
@@ -1374,6 +1505,8 @@ async function assembleSiteFromD1Row(
       title: String(p.title),
       excerpt: String(p.excerpt || ''),
       content: String(p.content || ''),
+      imageUrl: typeof p.image_url === 'string' && p.image_url ? p.image_url : undefined,
+      shortUrl: typeof p.short_url === 'string' && p.short_url ? p.short_url : undefined,
       authorName: String(p.author_name || 'Redaksi'),
       tags: safeJsonParse<string[]>(p.tags_json, []),
       status: (p.status as SiteProject['posts'][number]['status']) || 'published',
@@ -1390,6 +1523,8 @@ async function assembleSiteFromD1Row(
       priceIdr: Number(p.price_idr || 0),
       stock: Number(p.stock || 0),
       summary: String(p.summary || ''),
+      imageUrl: typeof p.image_url === 'string' && p.image_url ? p.image_url : undefined,
+      shortUrl: typeof p.short_url === 'string' && p.short_url ? p.short_url : undefined,
       checkoutUrl: String(p.checkout_url || ''),
       qrisNote: String(p.qris_note || ''),
       status: (p.status as SiteProject['products'][number]['status']) || 'active',
@@ -1674,6 +1809,7 @@ export async function hydrateWorkspaceStoreFromEdge(
 
   if (db) {
     try {
+      await ensureCloudflareSitesColumns(db);
       let rows: Record<string, unknown>[] = [];
       try {
         const res = await db
@@ -1703,12 +1839,8 @@ export async function hydrateWorkspaceStoreFromEdge(
   if (kv) {
     try {
       const list = await kv.list({ prefix: 'site:', limit: 200 });
-      const missingKeys = list.keys.filter((k) => {
-        const h = k.name.slice('site:'.length).trim().toLowerCase();
-        return h && !byHost.has(h);
-      });
       await Promise.all(
-        missingKeys.slice(0, 40).map(async (k) => {
+        list.keys.slice(0, 60).map(async (k) => {
           const cached = (await kv.get(k.name, 'json')) as SiteProject | null;
           mergeSite(cached);
         })
@@ -1730,31 +1862,25 @@ export async function hydrateWorkspaceStoreFromEdge(
 }
 
 /**
- * Fast-path edge-aware lookup by hostname for /preview/[host], /api/og, /api/site-icon,
- * and /api/tenant/[host] so newly published sites resolve instantly across all Worker isolates.
+ * Strongly-consistent edge-aware lookup by hostname for /preview/[host], /api/og,
+ * /api/site-icon, and /api/tenant/[host]. Reads D1 (strongly consistent) AND KV
+ * and always prefers the freshest updatedAt snapshot so newly published articles
+ * appear immediately without waiting for Cloudflare KV's 60s edge cache TTL.
  */
 export async function findSiteByHostnameFromEdge(
   hostname: string,
-  options: { includeDeleted?: boolean } = {}
+  options: { includeDeleted?: boolean; includeDrafts?: boolean } = {}
 ): Promise<SiteProject | null> {
   const normalized = hostname.trim().toLowerCase();
   if (!normalized) return null;
+  const allowDrafts = options.includeDrafts !== false;
 
   const { kv, db } = await getCloudflareBindings();
 
-  if (kv) {
-    try {
-      const cached = (await kv.get(`site:${normalized}`, 'json')) as SiteProject | null;
-      if (cached && cached.hostname && (options.includeDeleted || !cached.deletedAt)) {
-        return cached;
-      }
-    } catch {
-      // Fall through to D1 / local store
-    }
-  }
-
+  let d1Site: SiteProject | null = null;
   if (db) {
     try {
+      await ensureCloudflareSitesColumns(db);
       let row: Record<string, unknown> | null = null;
       try {
         row = await db
@@ -1772,23 +1898,56 @@ export async function findSiteByHostnameFromEdge(
           .first<Record<string, unknown>>();
       }
       if (row) {
-        const site = await assembleSiteFromD1Row(db, row);
-        if (site && (options.includeDeleted || !site.deletedAt)) {
-          return site;
-        }
+        d1Site = await assembleSiteFromD1Row(db, row);
       }
     } catch {
-      // Fall through to local/memory store
+      // Fall through to KV / local store
     }
   }
 
+  let kvSite: SiteProject | null = null;
+  if (kv) {
+    try {
+      const cached = (await kv.get(`site:${normalized}`, 'json')) as SiteProject | null;
+      if (cached && cached.hostname) {
+        kvSite = cached;
+      }
+    } catch {
+      // Fall through to local store
+    }
+  }
+
+  const cloudWinner = pickNewestSiteCandidate(d1Site, kvSite);
+  if (cloudWinner) {
+    // Auto-heal stale KV cache when strongly consistent D1 has newer published data
+    if (
+      kv &&
+      d1Site &&
+      cloudWinner === d1Site &&
+      siteTimestampMs(d1Site) > siteTimestampMs(kvSite)
+    ) {
+      try {
+        if (d1Site.status === 'published' && !d1Site.deletedAt) {
+          await kv.put(`site:${normalized}`, JSON.stringify(d1Site));
+        } else {
+          await kv.delete(`site:${normalized}`);
+        }
+      } catch {
+        // Non-fatal
+      }
+    }
+
+    if (!options.includeDeleted && cloudWinner.deletedAt) return null;
+    if (!allowDrafts && cloudWinner.status !== 'published') return null;
+    return cloudWinner;
+  }
+
   const store = readWorkspaceStore();
-  return (
-    store.sites.find(
-      (s) =>
-        (options.includeDeleted || !s.deletedAt) &&
-        s.hostname.trim().toLowerCase() === normalized
-    ) ?? null
-  );
+  const localMatch =
+    store.sites.find((s) => s.hostname.trim().toLowerCase() === normalized) ?? null;
+  if (!localMatch) return null;
+  if (!options.includeDeleted && localMatch.deletedAt) return null;
+  if (!allowDrafts && localMatch.status !== 'published') return null;
+  return localMatch;
 }
 

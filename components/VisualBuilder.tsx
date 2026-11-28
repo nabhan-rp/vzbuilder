@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   BarChart3,
@@ -19,6 +20,7 @@ import {
   Lock,
   Megaphone,
   Monitor,
+  Pencil,
   Plus,
   Settings,
   ShoppingBag,
@@ -26,6 +28,7 @@ import {
   Tablet,
   Trash2,
   Users,
+  X,
 } from 'lucide-react';
 import { mergeRemoteSiteSnapshot } from '@/lib/collabSync';
 import {
@@ -34,6 +37,7 @@ import {
   getEffectiveBlogLimitConfig,
   sanitizeSlug,
 } from '@/lib/domainRules';
+import { ensureUniquePostSlug } from '@/lib/safeMarkdown';
 import {
   duplicateBlockAt,
   reorderBlocks,
@@ -94,7 +98,7 @@ interface VisualBuilderProps {
     updated: SiteProject,
     targetStatus?: SiteStatus,
     collabClientId?: string
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   onSchedulePost: (site: SiteProject, title: string, content: string, isProduct: boolean) => void;
   onOpenShortlink: (target: ShortlinkModalTarget) => void;
   onNotify: (message: string) => void;
@@ -386,15 +390,19 @@ export function VisualBuilder({
   const [draggedBlockIndex, setDraggedBlockIndex] = useState<number | null>(null);
   const [dragOverBlockIndex, setDragOverBlockIndex] = useState<number | null>(null);
 
-  // Blog Post Composer state
+  // Blog Post Composer & Editor state
+  const [editingPostId, setEditingPostId] = useState<string | null>(null);
   const [postTitle, setPostTitle] = useState('');
+  const [postSlug, setPostSlug] = useState('');
   const [postExcerpt, setPostExcerpt] = useState('');
   const [postContent, setPostContent] = useState('');
   const [postImageUrl, setPostImageUrl] = useState('');
   const [postTags, setPostTags] = useState('go-blog, artikel');
   const [postError, setPostError] = useState<string | null>(null);
+  const [postSaving, setPostSaving] = useState(false);
 
-  // Marketplace Product Composer state
+  // Marketplace Product Composer & Editor state
+  const [editingProductId, setEditingProductId] = useState<string | null>(null);
   const [prodName, setProdName] = useState('');
   const [prodSku, setProdSku] = useState('');
   const [prodCategory, setProdCategory] = useState('Produk Baru');
@@ -402,6 +410,8 @@ export function VisualBuilder({
   const [prodStock, setProdStock] = useState('25');
   const [prodImageUrl, setProdImageUrl] = useState('');
   const [prodSummary, setProdSummary] = useState('');
+  const [prodError, setProdError] = useState<string | null>(null);
+  const [prodSaving, setProdSaving] = useState(false);
 
   const selectedBlock =
     site.blocks.find((b) => b.id === selectedBlockId) ?? site.blocks[0] ?? null;
@@ -464,6 +474,28 @@ export function VisualBuilder({
     );
   };
 
+  const startEditPost = (post: BlogPost) => {
+    setEditingPostId(post.id);
+    setPostTitle(post.title);
+    setPostSlug(post.slug);
+    setPostExcerpt(post.excerpt || '');
+    setPostContent(post.content || '');
+    setPostImageUrl(post.imageUrl || '');
+    setPostTags((post.tags ?? []).join(', '));
+    setPostError(null);
+  };
+
+  const cancelEditPost = () => {
+    setEditingPostId(null);
+    setPostTitle('');
+    setPostSlug('');
+    setPostExcerpt('');
+    setPostContent('');
+    setPostImageUrl('');
+    setPostTags('go-blog, artikel');
+    setPostError(null);
+  };
+
   const submitBlogPost = async (targetPostStatus: 'published' | 'draft') => {
     if (readOnly) {
       applyGuardedSiteChange(site);
@@ -477,26 +509,53 @@ export function VisualBuilder({
 
     const nowMs = getCurrentTimestampMs();
     const nowIso = new Date(nowMs).toISOString();
-    const newPost: BlogPost = {
-      id: `post_${nowMs}`,
-      slug: sanitizeSlug(postTitle) || `post-${nowMs}`,
-      title: postTitle.trim(),
-      excerpt: postExcerpt.trim() || postContent.trim().slice(0, 150),
-      content: postContent.trim(),
-      imageUrl: postImageUrl.trim() || undefined,
-      authorName: site.ownerEmail.split('@')[0] || 'author',
-      tags: postTags
-        .split(',')
-        .map((t) => t.trim())
-        .filter(Boolean),
-      status: targetPostStatus,
-      publishedAt: targetPostStatus === 'published' ? nowIso : null,
-      scheduledAt: null,
-      source: 'manual',
-      updatedAt: nowIso,
-    };
+    const existingPost = editingPostId
+      ? site.posts.find((p) => p.id === editingPostId) ?? null
+      : null;
 
-    const nextPosts = [newPost, ...site.posts];
+    const desiredSlug = postSlug.trim() || postTitle.trim();
+    const uniqueSlug = ensureUniquePostSlug(desiredSlug, site.posts, existingPost?.id);
+    const parsedTags = postTags
+      .split(',')
+      .map((t) => t.trim())
+      .filter(Boolean);
+
+    const savedPost: BlogPost = existingPost
+      ? {
+          ...existingPost,
+          slug: uniqueSlug,
+          title: postTitle.trim(),
+          excerpt: postExcerpt.trim() || postContent.trim().slice(0, 150),
+          content: postContent.trim(),
+          imageUrl: postImageUrl.trim() || undefined,
+          tags: parsedTags,
+          status: targetPostStatus,
+          publishedAt:
+            targetPostStatus === 'published'
+              ? existingPost.publishedAt ?? nowIso
+              : existingPost.publishedAt,
+          updatedAt: nowIso,
+        }
+      : {
+          id: `post_${nowMs}`,
+          slug: uniqueSlug,
+          title: postTitle.trim(),
+          excerpt: postExcerpt.trim() || postContent.trim().slice(0, 150),
+          content: postContent.trim(),
+          imageUrl: postImageUrl.trim() || undefined,
+          authorName: site.ownerEmail.split('@')[0] || 'author',
+          tags: parsedTags,
+          status: targetPostStatus,
+          publishedAt: targetPostStatus === 'published' ? nowIso : null,
+          scheduledAt: null,
+          source: 'manual',
+          updatedAt: nowIso,
+        };
+
+    const nextPosts = existingPost
+      ? site.posts.map((p) => (p.id === existingPost.id ? savedPost : p))
+      : [savedPost, ...site.posts];
+
     if (targetPostStatus === 'published') {
       const check = evaluateBlogPostQuota({ site, nextPosts, nowIso });
       if (!check.allowed) {
@@ -505,15 +564,33 @@ export function VisualBuilder({
       }
     }
 
+    const previousSite = site;
     const updated: SiteProject = { ...site, posts: nextPosts };
-    onChangeSite(updated);
-    await onSaveSite(updated, site.status, clientIdRef.current);
-    setPostTitle('');
-    setPostExcerpt('');
-    setPostContent('');
-    setPostImageUrl('');
-    if (targetPostStatus === 'draft') {
-      onNotify(`Draf artikel "${newPost.title}" tersimpan.`);
+    setPostSaving(true);
+    try {
+      onChangeSite(updated);
+      const savedOk = await onSaveSite(updated, site.status, clientIdRef.current);
+      if (!savedOk) {
+        onChangeSite(previousSite);
+        setPostError(
+          'Gagal menyimpan artikel ke server. Periksa sesi login atau koneksi Anda lalu coba simpan ulang.'
+        );
+        return;
+      }
+      cancelEditPost();
+      if (targetPostStatus === 'draft') {
+        onNotify(
+          existingPost
+            ? `Perubahan draf "${savedPost.title}" tersimpan.`
+            : `Draf artikel "${savedPost.title}" tersimpan.`
+        );
+      } else if (site.status === 'draft') {
+        onNotify(
+          `Artikel "${savedPost.title}" ditandai TERBIT, tetapi situs ${site.hostname} masih berstatus DRAF. Klik "Publikasikan" agar tampil publik.`
+        );
+      }
+    } finally {
+      setPostSaving(false);
     }
   };
 
@@ -522,37 +599,98 @@ export function VisualBuilder({
     await submitBlogPost('published');
   };
 
+  const startEditProduct = (prod: MarketplaceProduct) => {
+    setEditingProductId(prod.id);
+    setProdName(prod.name);
+    setProdSku(prod.sku);
+    setProdCategory(prod.category);
+    setProdPrice(String(prod.priceIdr));
+    setProdStock(String(prod.stock));
+    setProdImageUrl(prod.imageUrl || '');
+    setProdSummary(prod.summary || '');
+    setProdError(null);
+  };
+
+  const cancelEditProduct = () => {
+    setEditingProductId(null);
+    setProdName('');
+    setProdSku('');
+    setProdCategory('Produk Baru');
+    setProdPrice('75000');
+    setProdStock('25');
+    setProdImageUrl('');
+    setProdSummary('');
+    setProdError(null);
+  };
+
   const handleAddProduct = async (e: React.FormEvent) => {
     e.preventDefault();
     if (readOnly) {
       applyGuardedSiteChange(site);
       return;
     }
-    if (prodName.trim().length < 2) return;
+    setProdError(null);
+    if (prodName.trim().length < 2) {
+      setProdError('Nama produk minimal 2 karakter.');
+      return;
+    }
     const nowMs = getCurrentTimestampMs();
     const nowIso = new Date(nowMs).toISOString();
-    const newProduct: MarketplaceProduct = {
-      id: `prod_${nowMs}`,
-      sku: prodSku.trim().toUpperCase() || generateFallbackSku(),
-      name: prodName.trim(),
-      category: prodCategory.trim() || 'Umum',
-      priceIdr: Math.max(0, Number(prodPrice) || 0),
-      stock: Math.max(0, Number(prodStock) || 0),
-      summary: prodSummary.trim() || `Tersedia di ${site.hostname}.`,
-      imageUrl: prodImageUrl.trim() || undefined,
-      checkoutUrl: `https://${site.hostname}/#checkout`,
-      qrisNote: 'QRIS Dinamis · VZ Business SaaS',
-      status: 'active',
-      featured: true,
-      publishedAt: nowIso,
-    };
-    const updated: SiteProject = { ...site, products: [newProduct, ...site.products] };
-    onChangeSite(updated);
-    await onSaveSite(updated);
-    setProdName('');
-    setProdSku('');
-    setProdSummary('');
-    setProdImageUrl('');
+    const existingProd = editingProductId
+      ? site.products.find((p) => p.id === editingProductId) ?? null
+      : null;
+
+    const savedProduct: MarketplaceProduct = existingProd
+      ? {
+          ...existingProd,
+          sku: prodSku.trim().toUpperCase() || existingProd.sku,
+          name: prodName.trim(),
+          category: prodCategory.trim() || 'Umum',
+          priceIdr: Math.max(0, Number(prodPrice) || 0),
+          stock: Math.max(0, Number(prodStock) || 0),
+          summary: prodSummary.trim() || `Tersedia di ${site.hostname}.`,
+          imageUrl: prodImageUrl.trim() || undefined,
+        }
+      : {
+          id: `prod_${nowMs}`,
+          sku: prodSku.trim().toUpperCase() || generateFallbackSku(),
+          name: prodName.trim(),
+          category: prodCategory.trim() || 'Umum',
+          priceIdr: Math.max(0, Number(prodPrice) || 0),
+          stock: Math.max(0, Number(prodStock) || 0),
+          summary: prodSummary.trim() || `Tersedia di ${site.hostname}.`,
+          imageUrl: prodImageUrl.trim() || undefined,
+          checkoutUrl: `https://${site.hostname}/#checkout`,
+          qrisNote: 'QRIS Dinamis · VZ Business SaaS',
+          status: 'active',
+          featured: true,
+          publishedAt: nowIso,
+        };
+
+    const nextProducts = existingProd
+      ? site.products.map((p) => (p.id === existingProd.id ? savedProduct : p))
+      : [savedProduct, ...site.products];
+
+    const previousSite = site;
+    const updated: SiteProject = { ...site, products: nextProducts };
+    setProdSaving(true);
+    try {
+      onChangeSite(updated);
+      const savedOk = await onSaveSite(updated, site.status, clientIdRef.current);
+      if (!savedOk) {
+        onChangeSite(previousSite);
+        setProdError(
+          'Gagal menyimpan produk ke server. Periksa sesi login atau koneksi Anda lalu coba lagi.'
+        );
+        return;
+      }
+      cancelEditProduct();
+      if (existingProd) {
+        onNotify(`Perubahan produk "${savedProduct.name}" tersimpan.`);
+      }
+    } finally {
+      setProdSaving(false);
+    }
   };
 
   const frameWidthClass =
@@ -1355,14 +1493,56 @@ export function VisualBuilder({
               </button>
             </div>
 
+            {site.status === 'draft' && (
+              <div
+                role="status"
+                className="p-3.5 rounded-xl border border-amber-300 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/30 flex flex-wrap items-center justify-between gap-3"
+              >
+                <div className="flex items-start gap-2 min-w-0">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <p className="text-xs text-amber-900 dark:text-amber-200 leading-relaxed">
+                    Situs <span className="font-mono font-semibold">{site.hostname}</span> masih berstatus{' '}
+                    <strong>DRAF</strong>. Artikel berstatus TERBIT baru akan tampil di subdomain live setelah situs dipublikasikan.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void onSaveSite(site, 'published', clientIdRef.current)}
+                  className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Publikasikan Situs Sekarang
+                </button>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
               <form
                 onSubmit={handleAddBlogPost}
-                className="lg:col-span-5 p-5 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] space-y-3 self-start"
+                className={`lg:col-span-5 p-5 rounded-xl bg-white dark:bg-[#13161C] border ${
+                  editingPostId
+                    ? 'border-blue-500 dark:border-blue-500/80 ring-1 ring-blue-500/20'
+                    : 'border-slate-200 dark:border-[#232732]'
+                } space-y-3 self-start`}
               >
-                <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
-                  Tulis Artikel Baru ({site.hostname})
-                </h3>
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-display text-base font-bold text-slate-900 dark:text-white truncate">
+                    {editingPostId
+                      ? lang === 'id'
+                        ? `Edit Artikel (${site.hostname})`
+                        : `Edit Post (${site.hostname})`
+                      : `Tulis Artikel Baru (${site.hostname})`}
+                  </h3>
+                  {editingPostId && (
+                    <button
+                      type="button"
+                      onClick={cancelEditPost}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-[#2A303E] text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#1E2330] shrink-0 cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                      <span>Batal Edit</span>
+                    </button>
+                  )}
+                </div>
                 <input
                   type="text"
                   required
@@ -1371,6 +1551,19 @@ export function VisualBuilder({
                   placeholder="Judul artikel..."
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
                 />
+                {editingPostId && (
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-mono text-[11px] text-slate-500 shrink-0">/post/</span>
+                    <input
+                      type="text"
+                      aria-label="Slug URL artikel"
+                      value={postSlug}
+                      onChange={(e) => setPostSlug(e.target.value)}
+                      placeholder="slug-artikel"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-xs text-slate-900 dark:text-white"
+                    />
+                  </div>
+                )}
                 <input
                   type="text"
                   value={postExcerpt}
@@ -1397,6 +1590,10 @@ export function VisualBuilder({
                       className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
                     >
                       <option value="">Tanpa gambar sampul</option>
+                      {postImageUrl &&
+                        !media.some((m) => m.url === postImageUrl) && (
+                          <option value={postImageUrl}>{postImageUrl}</option>
+                        )}
                       {media.map((m) => (
                         <option key={m.id} value={m.url}>
                           {m.filename} · {m.folderPath || '/'} ({m.mimeType.replace('image/', '').toUpperCase()})
@@ -1418,7 +1615,7 @@ export function VisualBuilder({
                   label={lang === 'id' ? 'Konten Artikel (Visual / MD / HTML)' : 'Article Content (Visual / MD / HTML)'}
                   value={postContent}
                   onChange={setPostContent}
-                  placeholder="Isi artikel (mendukung Markdown, tabel, blok kode, dan HTML)..."
+                  placeholder="Isi artikel (mendukung Markdown, gambar, tabel, blok kode, dan HTML)..."
                   minRows={7}
                   mediaAssets={media}
                 />
@@ -1442,32 +1639,50 @@ export function VisualBuilder({
                 <div className="flex flex-wrap gap-2 pt-1">
                   <button
                     type="button"
+                    disabled={postSaving}
                     onClick={() => void submitBlogPost('draft')}
-                    className="py-2 px-3 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/25 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-950/40 text-xs font-semibold cursor-pointer"
+                    className="py-2 px-3 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/25 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-950/40 disabled:opacity-50 text-xs font-semibold cursor-pointer"
                   >
-                    {lang === 'id' ? 'Simpan Draf' : 'Save Draft'}
+                    {editingPostId
+                      ? lang === 'id'
+                        ? 'Simpan sbg Draf'
+                        : 'Save as Draft'
+                      : lang === 'id'
+                        ? 'Simpan Draf'
+                        : 'Save Draft'}
                   </button>
                   <button
                     type="submit"
-                    className="flex-1 py-2 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
+                    disabled={postSaving}
+                    className="flex-1 py-2 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
                   >
-                    {lang === 'id' ? 'Terbitkan Langsung' : 'Publish Now'}
+                    {postSaving
+                      ? lang === 'id'
+                        ? 'Menyimpan...'
+                        : 'Saving...'
+                      : editingPostId
+                        ? lang === 'id'
+                          ? 'Simpan & Terbitkan'
+                          : 'Save & Publish'
+                        : lang === 'id'
+                          ? 'Terbitkan Langsung'
+                          : 'Publish Now'}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (postTitle.trim().length >= 3 && postContent.trim().length >= 5) {
-                        onSchedulePost(site, postTitle.trim(), postContent.trim(), false);
-                        setPostTitle('');
-                        setPostExcerpt('');
-                        setPostContent('');
-                        setPostImageUrl('');
-                      }
-                    }}
-                    className="py-2 px-3 rounded-lg border border-slate-200 dark:border-[#2A303E] text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1E2330] cursor-pointer"
-                  >
-                    Kirim ke Auto-Post
-                  </button>
+                  {!editingPostId && (
+                    <button
+                      type="button"
+                      disabled={postSaving}
+                      onClick={() => {
+                        if (postTitle.trim().length >= 3 && postContent.trim().length >= 5) {
+                          onSchedulePost(site, postTitle.trim(), postContent.trim(), false);
+                          cancelEditPost();
+                        }
+                      }}
+                      className="py-2 px-3 rounded-lg border border-slate-200 dark:border-[#2A303E] text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1E2330] disabled:opacity-50 cursor-pointer"
+                    >
+                      Kirim ke Auto-Post
+                    </button>
+                  )}
                 </div>
               </form>
 
@@ -1490,105 +1705,153 @@ export function VisualBuilder({
                     Belum ada artikel. Gunakan formulir di samping atau jalankan Auto-Post Terjadwal.
                   </div>
                 ) : (
-                  site.posts.map((post) => (
-                    <div
-                      key={post.id}
-                      className="p-4 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] flex items-start justify-between gap-4"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                          <span
-                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${
-                              post.status === 'draft'
-                                ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
-                                : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
-                            }`}
+                  site.posts.map((post) => {
+                    const isBeingEdited = editingPostId === post.id;
+                    return (
+                      <div
+                        key={post.id}
+                        className={`p-4 rounded-xl bg-white dark:bg-[#13161C] border transition-colors flex flex-col sm:flex-row sm:items-start justify-between gap-3 ${
+                          isBeingEdited
+                            ? 'border-blue-500 dark:border-blue-500/80 bg-blue-50/40 dark:bg-blue-950/20'
+                            : 'border-slate-200 dark:border-[#232732]'
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                post.status === 'draft'
+                                  ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                                  : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                              }`}
+                            >
+                              {post.status === 'draft' ? 'DRAF' : 'TERBIT'}
+                            </span>
+                            {isBeingEdited && (
+                              <span className="px-1.5 py-0.5 rounded bg-blue-600 text-white text-[10px] font-bold uppercase">
+                                SEDANG DIEDIT
+                              </span>
+                            )}
+                            <span>
+                              /{post.slug} · {post.source} · {(post.publishedAt ?? post.updatedAt).slice(0, 10)}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => startEditPost(post)}
+                            className="mt-1 text-left font-display text-sm font-semibold text-slate-900 dark:text-white hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer block"
                           >
-                            {post.status === 'draft' ? 'DRAF' : 'TERBIT'}
-                          </span>
-                          <span>
-                            /{post.slug} · {post.source} · {(post.publishedAt ?? post.updatedAt).slice(0, 10)}
-                          </span>
+                            {post.title}
+                          </button>
+                          <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 line-clamp-2">
+                            {post.excerpt}
+                          </p>
+                          <div className="mt-1.5 flex flex-wrap items-center gap-3">
+                            {post.status === 'published' && (
+                              <a
+                                href={`/preview/${encodeURIComponent(site.hostname)}?post=${encodeURIComponent(post.slug)}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 font-mono text-[11px] text-blue-600 dark:text-blue-400 hover:underline"
+                              >
+                                <span>Pratinjau Artikel</span>
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                            )}
+                            {post.shortUrl && (
+                              <a
+                                href={post.shortUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 font-mono text-[11px] text-emerald-700 dark:text-emerald-400 hover:underline"
+                              >
+                                <span>{post.shortUrl}</span>
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                            )}
+                          </div>
                         </div>
-                        <h4 className="mt-1 font-display text-sm font-semibold text-slate-900 dark:text-white">
-                          {post.title}
-                        </h4>
-                        <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 line-clamp-2">
-                          {post.excerpt}
-                        </p>
-                        {post.shortUrl && (
-                          <a
-                            href={post.shortUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="mt-1.5 inline-flex items-center gap-1 font-mono text-[11px] text-emerald-700 dark:text-emerald-400 hover:underline"
+                        <div className="flex flex-wrap items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => startEditPost(post)}
+                            aria-label={`Edit artikel ${post.title}`}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-blue-200 dark:border-blue-800/70 bg-blue-50/70 dark:bg-blue-950/30 text-[11px] font-medium text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-950/50 cursor-pointer"
                           >
-                            <span>{post.shortUrl}</span>
-                            <ExternalLink className="w-3 h-3" />
-                          </a>
-                        )}
+                            <Pencil className="w-3 h-3" />
+                            <span>Edit</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const nextStatus: 'published' | 'draft' =
+                                post.status === 'draft' ? 'published' : 'draft';
+                              const nowIso = new Date().toISOString();
+                              const previousSite = site;
+                              const updated: SiteProject = {
+                                ...site,
+                                posts: site.posts.map((p) =>
+                                  p.id === post.id
+                                    ? {
+                                        ...p,
+                                        status: nextStatus,
+                                        publishedAt: nextStatus === 'published' ? p.publishedAt ?? nowIso : p.publishedAt,
+                                        updatedAt: nowIso,
+                                      }
+                                    : p
+                                ),
+                              };
+                              onChangeSite(updated);
+                              const ok = await onSaveSite(updated, site.status, clientIdRef.current);
+                              if (!ok) {
+                                onChangeSite(previousSite);
+                              }
+                            }}
+                            className="px-2 py-1 rounded-md border border-slate-200 dark:border-[#2A303E] text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1E2330] cursor-pointer"
+                          >
+                            {post.status === 'draft' ? 'Terbitkan' : 'Jadikan Draf'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenShortlink({
+                                targetUrl: `https://${site.hostname}/post/${encodeURIComponent(post.slug)}`,
+                                title: post.title,
+                                siteId: site.id,
+                                postId: post.id,
+                                existingShortUrl: post.shortUrl,
+                              })
+                            }
+                            aria-label={`Pendekkan URL imy.li untuk artikel ${post.title}`}
+                            className="p-1.5 text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/30 rounded-lg cursor-pointer"
+                          >
+                            <Link2 className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const previousSite = site;
+                              const updated = {
+                                ...site,
+                                posts: site.posts.filter((p) => p.id !== post.id),
+                              };
+                              onChangeSite(updated);
+                              const ok = await onSaveSite(updated, site.status, clientIdRef.current);
+                              if (!ok) {
+                                onChangeSite(previousSite);
+                              } else if (editingPostId === post.id) {
+                                cancelEditPost();
+                              }
+                            }}
+                            aria-label={`Hapus artikel ${post.title}`}
+                            className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-lg cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const nextStatus: 'published' | 'draft' =
-                              post.status === 'draft' ? 'published' : 'draft';
-                            const nowIso = new Date().toISOString();
-                            const updated: SiteProject = {
-                              ...site,
-                              posts: site.posts.map((p) =>
-                                p.id === post.id
-                                  ? {
-                                      ...p,
-                                      status: nextStatus,
-                                      publishedAt: nextStatus === 'published' ? nowIso : p.publishedAt,
-                                      updatedAt: nowIso,
-                                    }
-                                  : p
-                              ),
-                            };
-                            onChangeSite(updated);
-                            await onSaveSite(updated, site.status, clientIdRef.current);
-                          }}
-                          className="px-2 py-1 rounded-md border border-slate-200 dark:border-[#2A303E] text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1E2330] cursor-pointer"
-                        >
-                          {post.status === 'draft' ? 'Terbitkan' : 'Jadikan Draf'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onOpenShortlink({
-                              targetUrl: `https://${site.hostname}/post/${encodeURIComponent(post.slug)}`,
-                              title: post.title,
-                              siteId: site.id,
-                              postId: post.id,
-                              existingShortUrl: post.shortUrl,
-                            })
-                          }
-                          aria-label={`Pendekkan URL imy.li untuk artikel ${post.title}`}
-                          className="p-1.5 text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/30 rounded-lg cursor-pointer"
-                        >
-                          <Link2 className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const updated = {
-                              ...site,
-                              posts: site.posts.filter((p) => p.id !== post.id),
-                            };
-                            onChangeSite(updated);
-                            await onSaveSite(updated, site.status, clientIdRef.current);
-                          }}
-                          aria-label={`Hapus artikel ${post.title}`}
-                          className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-lg cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             </div>
@@ -1599,187 +1862,303 @@ export function VisualBuilder({
       {/* STUDIO TAB 5: VZ BUSINESS MARKETPLACE PRODUCTS */}
       {studioTab === 'products' && (
         <div className="flex-1 overflow-y-auto p-6">
-          <div className="max-w-5xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <form
-              onSubmit={handleAddProduct}
-              className="lg:col-span-5 p-5 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] space-y-3 self-start"
-            >
-              <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
-                Tambah Produk Etalase ({site.hostname})
-              </h3>
-              <input
-                type="text"
-                required
-                value={prodName}
-                onChange={(e) => setProdName(e.target.value)}
-                placeholder="Nama produk..."
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
-              />
-              <div className="grid grid-cols-2 gap-2">
-                <input
-                  type="text"
-                  value={prodSku}
-                  onChange={(e) => setProdSku(e.target.value)}
-                  placeholder="SKU (opsional)"
-                  className="px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-xs text-slate-900 dark:text-white"
-                />
-                <input
-                  type="text"
-                  value={prodCategory}
-                  onChange={(e) => setProdCategory(e.target.value)}
-                  placeholder="Kategori"
-                  className="px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <input
-                  type="number"
-                  min={0}
-                  value={prodPrice}
-                  onChange={(e) => setProdPrice(e.target.value)}
-                  placeholder="Harga (IDR)"
-                  className="px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-xs text-slate-900 dark:text-white"
-                />
-                <input
-                  type="number"
-                  min={0}
-                  value={prodStock}
-                  onChange={(e) => setProdStock(e.target.value)}
-                  placeholder="Stok"
-                  className="px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-xs text-slate-900 dark:text-white"
-                />
-              </div>
-              <div className="space-y-1">
-                <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-                  <span>Foto Produk (opsional)</span>
-                  <button
-                    type="button"
-                    onClick={() => setStudioTab('media')}
-                    className="text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
-                  >
-                    Unggah WebP/AVIF
-                  </button>
+          <div className="max-w-5xl mx-auto space-y-4">
+            {site.status === 'draft' && (
+              <div
+                role="status"
+                className="p-3.5 rounded-xl border border-amber-300 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/30 flex flex-wrap items-center justify-between gap-3"
+              >
+                <div className="flex items-start gap-2 min-w-0">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <p className="text-xs text-amber-900 dark:text-amber-200 leading-relaxed">
+                    Etalase <span className="font-mono font-semibold">{site.hostname}</span> masih berstatus{' '}
+                    <strong>DRAF</strong>. Publikasikan situs agar katalog produk tampil di subdomain live.
+                  </p>
                 </div>
-                {media.length > 0 ? (
-                  <select
-                    aria-label="Pilih foto produk"
-                    value={prodImageUrl}
-                    onChange={(e) => setProdImageUrl(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
-                  >
-                    <option value="">Tanpa foto produk</option>
-                    {media.map((m) => (
-                      <option key={m.id} value={m.url}>
-                        {m.filename} · {m.folderPath || '/'} ({m.mimeType.replace('image/', '').toUpperCase()})
-                      </option>
-                    ))}
-                  </select>
-                ) : (
+                <button
+                  type="button"
+                  onClick={() => void onSaveSite(site, 'published', clientIdRef.current)}
+                  className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Publikasikan Etalase Sekarang
+                </button>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              <form
+                onSubmit={handleAddProduct}
+                className={`lg:col-span-5 p-5 rounded-xl bg-white dark:bg-[#13161C] border ${
+                  editingProductId
+                    ? 'border-emerald-500 dark:border-emerald-500/80 ring-1 ring-emerald-500/20'
+                    : 'border-slate-200 dark:border-[#232732]'
+                } space-y-3 self-start`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-display text-base font-bold text-slate-900 dark:text-white truncate">
+                    {editingProductId
+                      ? `Edit Produk (${site.hostname})`
+                      : `Tambah Produk Etalase (${site.hostname})`}
+                  </h3>
+                  {editingProductId && (
+                    <button
+                      type="button"
+                      onClick={cancelEditProduct}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-[#2A303E] text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#1E2330] shrink-0 cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                      <span>Batal Edit</span>
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="text"
+                  required
+                  value={prodName}
+                  onChange={(e) => setProdName(e.target.value)}
+                  placeholder="Nama produk..."
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
+                />
+                <div className="grid grid-cols-2 gap-2">
                   <input
                     type="text"
-                    value={prodImageUrl}
-                    onChange={(e) => setProdImageUrl(e.target.value)}
-                    placeholder="URL foto https://... atau unggah di tab Aset & Media"
-                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-xs text-slate-900 dark:text-white"
+                    value={prodSku}
+                    onChange={(e) => setProdSku(e.target.value)}
+                    placeholder="SKU (opsional)"
+                    className="px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-xs text-slate-900 dark:text-white"
                   />
+                  <input
+                    type="text"
+                    value={prodCategory}
+                    onChange={(e) => setProdCategory(e.target.value)}
+                    placeholder="Kategori"
+                    className="px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="number"
+                    min={0}
+                    value={prodPrice}
+                    onChange={(e) => setProdPrice(e.target.value)}
+                    placeholder="Harga (IDR)"
+                    className="px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-xs text-slate-900 dark:text-white"
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    value={prodStock}
+                    onChange={(e) => setProdStock(e.target.value)}
+                    placeholder="Stok"
+                    className="px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-xs text-slate-900 dark:text-white"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                    <span>Foto Produk (opsional)</span>
+                    <button
+                      type="button"
+                      onClick={() => setStudioTab('media')}
+                      className="text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                    >
+                      Unggah WebP/AVIF
+                    </button>
+                  </div>
+                  {media.length > 0 ? (
+                    <select
+                      aria-label="Pilih foto produk"
+                      value={prodImageUrl}
+                      onChange={(e) => setProdImageUrl(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
+                    >
+                      <option value="">Tanpa foto produk</option>
+                      {prodImageUrl &&
+                        !media.some((m) => m.url === prodImageUrl) && (
+                          <option value={prodImageUrl}>{prodImageUrl}</option>
+                        )}
+                      {media.map((m) => (
+                        <option key={m.id} value={m.url}>
+                          {m.filename} · {m.folderPath || '/'} ({m.mimeType.replace('image/', '').toUpperCase()})
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      value={prodImageUrl}
+                      onChange={(e) => setProdImageUrl(e.target.value)}
+                      placeholder="URL foto https://... atau unggah di tab Aset & Media"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-xs text-slate-900 dark:text-white"
+                    />
+                  )}
+                </div>
+                <MultiModeTextEditor
+                  lang={lang}
+                  label={lang === 'id' ? 'Deskripsi Produk (Visual / MD / HTML)' : 'Product Description (Visual / MD / HTML)'}
+                  value={prodSummary}
+                  onChange={setProdSummary}
+                  placeholder="Deskripsi produk, spesifikasi, dan info pengiriman..."
+                  minRows={4}
+                  mediaAssets={media}
+                />
+                {prodError && (
+                  <div
+                    role="alert"
+                    className="p-2.5 rounded-lg border border-red-300 dark:border-red-900/60 bg-red-50 dark:bg-red-950/30 text-xs text-red-700 dark:text-red-300"
+                  >
+                    {prodError}
+                  </div>
+                )}
+                <button
+                  type="submit"
+                  disabled={prodSaving}
+                  className="w-full py-2 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+                >
+                  {prodSaving
+                    ? 'Menyimpan...'
+                    : editingProductId
+                      ? 'Simpan Perubahan Produk'
+                      : 'Tambahkan ke Etalase'}
+                </button>
+              </form>
+
+              <div className="lg:col-span-7 space-y-3">
+                <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                  Katalog Produk ({site.products.length})
+                </h3>
+                {site.products.length === 0 ? (
+                  <div className="p-6 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] text-xs text-slate-500">
+                    Belum ada produk di etalase ini.
+                  </div>
+                ) : (
+                  site.products.map((prod) => {
+                    const isEditingProd = editingProductId === prod.id;
+                    return (
+                      <div
+                        key={prod.id}
+                        className={`p-4 rounded-xl bg-white dark:bg-[#13161C] border flex flex-col sm:flex-row sm:items-start justify-between gap-3 ${
+                          isEditingProd
+                            ? 'border-emerald-500 dark:border-emerald-500/80 bg-emerald-50/40 dark:bg-emerald-950/20'
+                            : 'border-slate-200 dark:border-[#232732]'
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                prod.status === 'archived'
+                                  ? 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                                  : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                              }`}
+                            >
+                              {prod.status === 'archived' ? 'ARSIP' : 'AKTIF'}
+                            </span>
+                            <span>
+                              {prod.sku} · {prod.category} · Stok {prod.stock}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => startEditProduct(prod)}
+                            className="mt-1 text-left font-display text-sm font-semibold text-slate-900 dark:text-white hover:text-emerald-700 dark:hover:text-emerald-400 cursor-pointer block"
+                          >
+                            {prod.name}
+                          </button>
+                          <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 line-clamp-2">
+                            {prod.summary}
+                          </p>
+                          <div className="mt-2 flex flex-wrap items-center gap-3">
+                            <span className="font-mono text-xs font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                              Rp {prod.priceIdr.toLocaleString('id-ID')}
+                            </span>
+                            {prod.shortUrl && (
+                              <a
+                                href={prod.shortUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 font-mono text-[11px] text-blue-600 dark:text-blue-400 hover:underline"
+                              >
+                                <span>{prod.shortUrl}</span>
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                            )}
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => startEditProduct(prod)}
+                            aria-label={`Edit produk ${prod.name}`}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/50 cursor-pointer"
+                          >
+                            <Pencil className="w-3 h-3" />
+                            <span>Edit</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const previousSite = site;
+                              const nextStatus: 'active' | 'archived' =
+                                prod.status === 'active' ? 'archived' : 'active';
+                              const updated: SiteProject = {
+                                ...site,
+                                products: site.products.map((p) =>
+                                  p.id === prod.id ? { ...p, status: nextStatus } : p
+                                ),
+                              };
+                              onChangeSite(updated);
+                              const ok = await onSaveSite(updated, site.status, clientIdRef.current);
+                              if (!ok) onChangeSite(previousSite);
+                            }}
+                            className="px-2 py-1 rounded-md border border-slate-200 dark:border-[#2A303E] text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1E2330] cursor-pointer"
+                          >
+                            {prod.status === 'active' ? 'Arsipkan' : 'Aktifkan'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenShortlink({
+                                targetUrl: `https://${site.hostname}/product/${encodeURIComponent(
+                                  prod.sku.toLowerCase()
+                                )}`,
+                                title: prod.name,
+                                siteId: site.id,
+                                productId: prod.id,
+                                existingShortUrl: prod.shortUrl,
+                              })
+                            }
+                            aria-label={`Pendekkan URL imy.li untuk produk ${prod.name}`}
+                            className="p-1.5 text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/30 rounded-lg cursor-pointer"
+                          >
+                            <Link2 className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const previousSite = site;
+                              const updated = {
+                                ...site,
+                                products: site.products.filter((p) => p.id !== prod.id),
+                              };
+                              onChangeSite(updated);
+                              const ok = await onSaveSite(updated, site.status, clientIdRef.current);
+                              if (!ok) {
+                                onChangeSite(previousSite);
+                              } else if (editingProductId === prod.id) {
+                                cancelEditProduct();
+                              }
+                            }}
+                            aria-label={`Hapus produk ${prod.name}`}
+                            className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-lg cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
                 )}
               </div>
-              <MultiModeTextEditor
-                lang={lang}
-                label={lang === 'id' ? 'Deskripsi Produk (Visual / MD / HTML)' : 'Product Description (Visual / MD / HTML)'}
-                value={prodSummary}
-                onChange={setProdSummary}
-                placeholder="Deskripsi produk, spesifikasi, dan info pengiriman..."
-                minRows={4}
-                mediaAssets={media}
-              />
-              <button
-                type="submit"
-                className="w-full py-2 px-3 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold cursor-pointer"
-              >
-                Tambahkan ke Etalase
-              </button>
-            </form>
-
-            <div className="lg:col-span-7 space-y-3">
-              <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
-                Katalog Aktif ({site.products.length})
-              </h3>
-              {site.products.length === 0 ? (
-                <div className="p-6 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] text-xs text-slate-500">
-                  Belum ada produk di etalase ini.
-                </div>
-              ) : (
-                site.products.map((prod) => (
-                  <div
-                    key={prod.id}
-                    className="p-4 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] flex items-start justify-between gap-4"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                        {prod.sku} · {prod.category} · Stok {prod.stock}
-                      </div>
-                      <h4 className="mt-1 font-display text-sm font-semibold text-slate-900 dark:text-white">
-                        {prod.name}
-                      </h4>
-                      <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
-                        {prod.summary}
-                      </p>
-                      <div className="mt-2 flex flex-wrap items-center gap-3">
-                        <span className="font-mono text-xs font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                          Rp {prod.priceIdr.toLocaleString('id-ID')}
-                        </span>
-                        {prod.shortUrl && (
-                          <a
-                            href={prod.shortUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 font-mono text-[11px] text-blue-600 dark:text-blue-400 hover:underline"
-                          >
-                            <span>{prod.shortUrl}</span>
-                            <ExternalLink className="w-3 h-3" />
-                          </a>
-                        )}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onOpenShortlink({
-                            targetUrl: `https://${site.hostname}/product/${encodeURIComponent(
-                              prod.sku.toLowerCase()
-                            )}`,
-                            title: prod.name,
-                            siteId: site.id,
-                            productId: prod.id,
-                            existingShortUrl: prod.shortUrl,
-                          })
-                        }
-                        aria-label={`Pendekkan URL imy.li untuk produk ${prod.name}`}
-                        className="p-1.5 text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/30 rounded-lg cursor-pointer"
-                      >
-                        <Link2 className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const updated = {
-                            ...site,
-                            products: site.products.filter((p) => p.id !== prod.id),
-                          };
-                          onChangeSite(updated);
-                          await onSaveSite(updated);
-                        }}
-                        aria-label={`Hapus produk ${prod.name}`}
-                        className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-lg cursor-pointer"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                ))
-              )}
             </div>
           </div>
         </div>

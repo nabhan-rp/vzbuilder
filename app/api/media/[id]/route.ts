@@ -50,15 +50,29 @@ export async function GET(
 
     if (!access.allowed && !isSoftDeleted(assetRecord)) {
       const store = await hydrateWorkspaceStoreFromEdge();
+      const mediaRef = `/api/media/${id}`;
       const isReferencedByPublishedSite = store.sites.some(
         (s) =>
           !s.deletedAt &&
           s.status === 'published' &&
-          (s.blocks.some((b) => b.imageUrl?.includes(`/api/media/${id}`)) ||
-            s.posts.some((p) => p.imageUrl?.includes(`/api/media/${id}`) || p.content.includes(`/api/media/${id}`)) ||
-            s.products.some((p) => p.imageUrl?.includes(`/api/media/${id}`)) ||
-            s.advancedDesign?.faviconUrl?.includes(`/api/media/${id}`) ||
-            s.advancedDesign?.ogImageUrl?.includes(`/api/media/${id}`))
+          (s.blocks.some(
+            (b) =>
+              b.visible !== false &&
+              (b.imageUrl?.includes(mediaRef) || b.body?.includes(mediaRef))
+          ) ||
+            s.posts.some(
+              (p) =>
+                p.status === 'published' &&
+                (p.imageUrl?.includes(mediaRef) || p.content.includes(mediaRef))
+            ) ||
+            s.products.some(
+              (p) =>
+                p.status === 'active' &&
+                (p.imageUrl?.includes(mediaRef) || p.summary.includes(mediaRef))
+            ) ||
+            Boolean(s.customCode?.enabled && s.customCode?.html?.includes(mediaRef)) ||
+            s.advancedDesign?.faviconUrl?.includes(mediaRef) ||
+            s.advancedDesign?.ogImageUrl?.includes(mediaRef))
       );
       if (isReferencedByPublishedSite) {
         access = canUserAccessMediaAsset(assetRecord, actor.email, {

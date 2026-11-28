@@ -21,7 +21,10 @@ import {
   X,
 } from 'lucide-react';
 import { validateHtmlSyntax } from '@/lib/codeValidator';
-import { sanitizeMediaImageUrl } from '@/lib/domainRules';
+import {
+  parseSafeMarkdownBlocks,
+  type InlineMarkdownToken,
+} from '@/lib/safeMarkdown';
 import type { Language, SiteMediaAsset } from '@/lib/types';
 
 export type TextEditorMode = 'visual' | 'source' | 'split';
@@ -37,146 +40,183 @@ interface MultiModeTextEditorProps {
   id?: string;
 }
 
-function renderSafeMarkdownPreview(text: string) {
-  const lines = text.split('\n');
-  const elements: React.ReactNode[] = [];
-  let inCodeBlock = false;
-  let codeLines: string[] = [];
-
-  const flushCode = (key: string) => {
-    if (codeLines.length === 0) return;
-    elements.push(
-      <pre
-        key={key}
-        className="p-3 rounded-lg bg-slate-900 text-slate-100 font-mono text-xs overflow-x-auto"
-      >
-        <code>{codeLines.join('\n')}</code>
-      </pre>
-    );
-    codeLines = [];
-  };
-
-  lines.forEach((rawLine, idx) => {
-    const trimmed = rawLine.trim();
-    if (trimmed.startsWith('```')) {
-      if (inCodeBlock) {
-        flushCode(`code_${idx}`);
-        inCodeBlock = false;
-      } else {
-        inCodeBlock = true;
-      }
-      return;
-    }
-    if (inCodeBlock) {
-      codeLines.push(rawLine);
-      return;
-    }
-    if (!trimmed) return;
-
-    if (trimmed.startsWith('### ')) {
-      elements.push(
-        <h4 key={idx} className="font-display text-sm font-semibold text-slate-900 dark:text-white pt-1">
-          {trimmed.slice(4)}
-        </h4>
-      );
-      return;
-    }
-    if (trimmed.startsWith('## ')) {
-      elements.push(
-        <h3 key={idx} className="font-display text-base font-bold text-slate-900 dark:text-white pt-2">
-          {trimmed.slice(3)}
-        </h3>
-      );
-      return;
-    }
-    if (trimmed.startsWith('> ')) {
-      elements.push(
-        <blockquote
-          key={idx}
-          className="pl-3 border-l-2 border-blue-600 text-xs italic text-slate-600 dark:text-slate-300"
-        >
-          {trimmed.slice(2)}
-        </blockquote>
-      );
-      return;
-    }
-    if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
-      elements.push(
-        <div key={idx} className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-300 pl-1">
-          <span aria-hidden="true">•</span>
-          <span>{trimmed.slice(2)}</span>
-        </div>
-      );
-      return;
-    }
-    if (/^\d+\.\s+/.test(trimmed)) {
-      const m = trimmed.match(/^(\d+\.)\s+(.*)$/);
-      if (m) {
-        elements.push(
-          <div key={idx} className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-300 pl-1">
-            <span className="font-mono text-[11px] opacity-70">{m[1]}</span>
-            <span>{m[2]}</span>
-          </div>
+function renderPreviewInlineTokens(tokens: InlineMarkdownToken[]) {
+  return tokens.map((tok, i) => {
+    switch (tok.type) {
+      case 'text':
+        return <span key={i}>{tok.text}</span>;
+      case 'bold':
+        return (
+          <strong key={i} className="font-semibold text-slate-900 dark:text-white">
+            {tok.text}
+          </strong>
         );
-        return;
-      }
-    }
-    if (trimmed.startsWith('|') && trimmed.endsWith('|')) {
-      const cells = trimmed
-        .slice(1, -1)
-        .split('|')
-        .map((c) => c.trim());
-      if (cells.every((c) => /^-+$/.test(c))) return;
-      elements.push(
-        <div
-          key={idx}
-          className="grid gap-2 px-2 py-1 border-b border-slate-200 dark:border-[#232732] text-xs font-mono"
-          style={{ gridTemplateColumns: `repeat(${Math.max(1, cells.length)}, minmax(0, 1fr))` }}
-        >
-          {cells.map((cell, ci) => (
-            <span key={ci} className="truncate">
-              {cell}
-            </span>
-          ))}
-        </div>
-      );
-      return;
-    }
-
-    const imgMatch = trimmed.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
-    if (imgMatch) {
-      const safeUrl = sanitizeMediaImageUrl(imgMatch[2]);
-      if (safeUrl) {
-        elements.push(
-          <div key={idx} className="rounded-lg overflow-hidden border border-slate-200 dark:border-[#232732]">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={safeUrl}
-              alt={imgMatch[1] || 'Media'}
-              referrerPolicy="no-referrer"
-              className="w-full max-h-48 object-cover"
-            />
-          </div>
+      case 'italic':
+        return (
+          <em key={i} className="italic">
+            {tok.text}
+          </em>
         );
-        return;
+      case 'strike':
+        return (
+          <del key={i} className="line-through opacity-75">
+            {tok.text}
+          </del>
+        );
+      case 'code':
+        return (
+          <code
+            key={i}
+            className="px-1 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[11px]"
+          >
+            {tok.text}
+          </code>
+        );
+      case 'link': {
+        const isExternal = /^https?:\/\//i.test(tok.href);
+        return (
+          <a
+            key={i}
+            href={tok.href}
+            target={isExternal ? '_blank' : undefined}
+            rel={isExternal ? 'noopener noreferrer' : undefined}
+            className="text-blue-600 dark:text-blue-400 underline"
+          >
+            {tok.label}
+          </a>
+        );
       }
+      case 'image':
+        return (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            key={i}
+            src={tok.src}
+            alt={tok.alt}
+            referrerPolicy="no-referrer"
+            className="my-2 block max-w-full max-h-48 object-contain rounded-lg border border-slate-200 dark:border-[#232732]"
+          />
+        );
     }
-
-    elements.push(
-      <p key={idx} className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
-        {trimmed}
-      </p>
-    );
   });
+}
 
-  if (inCodeBlock) {
-    flushCode('code_end');
+function renderSafeMarkdownPreview(text: string) {
+  const blocks = parseSafeMarkdownBlocks(text);
+  if (blocks.length === 0) {
+    return (
+      <p className="text-xs text-slate-400 italic">Pratinjau konten akan muncul di sini...</p>
+    );
   }
 
-  return elements.length > 0 ? (
-    <div className="space-y-2">{elements}</div>
-  ) : (
-    <p className="text-xs text-slate-400 italic">Pratinjau konten akan muncul di sini...</p>
+  return (
+    <div className="space-y-2.5">
+      {blocks.map((block, idx) => {
+        switch (block.type) {
+          case 'heading':
+            if (block.level === 1) {
+              return (
+                <h2 key={idx} className="font-display text-lg font-bold text-slate-900 dark:text-white pt-1">
+                  {renderPreviewInlineTokens(block.tokens)}
+                </h2>
+              );
+            }
+            if (block.level === 2) {
+              return (
+                <h3 key={idx} className="font-display text-base font-bold text-slate-900 dark:text-white pt-1">
+                  {renderPreviewInlineTokens(block.tokens)}
+                </h3>
+              );
+            }
+            return (
+              <h4 key={idx} className="font-display text-sm font-semibold text-slate-900 dark:text-white pt-1">
+                {renderPreviewInlineTokens(block.tokens)}
+              </h4>
+            );
+          case 'image':
+            return (
+              <div key={idx} className="rounded-lg overflow-hidden border border-slate-200 dark:border-[#232732] bg-slate-50 dark:bg-[#0B0D11]">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={block.src}
+                  alt={block.alt}
+                  referrerPolicy="no-referrer"
+                  className="w-full max-h-52 object-contain"
+                />
+              </div>
+            );
+          case 'blockquote':
+            return (
+              <blockquote
+                key={idx}
+                className="pl-3 border-l-2 border-blue-600 text-xs italic text-slate-600 dark:text-slate-300"
+              >
+                {renderPreviewInlineTokens(block.tokens)}
+              </blockquote>
+            );
+          case 'unordered_list':
+            return (
+              <ul key={idx} className="space-y-1 pl-4 list-disc text-xs text-slate-700 dark:text-slate-300">
+                {block.items.map((item, li) => (
+                  <li key={li}>{renderPreviewInlineTokens(item)}</li>
+                ))}
+              </ul>
+            );
+          case 'ordered_list':
+            return (
+              <ol key={idx} className="space-y-1 pl-4 list-decimal text-xs text-slate-700 dark:text-slate-300">
+                {block.items.map((item, li) => (
+                  <li key={li}>{renderPreviewInlineTokens(item.tokens)}</li>
+                ))}
+              </ol>
+            );
+          case 'code':
+            return (
+              <pre
+                key={idx}
+                className="p-3 rounded-lg bg-slate-900 text-slate-100 font-mono text-xs overflow-x-auto"
+              >
+                <code>{block.code}</code>
+              </pre>
+            );
+          case 'table':
+            return (
+              <div key={idx} className="overflow-x-auto border border-slate-200 dark:border-[#232732] rounded-lg">
+                <table className="w-full text-left text-[11px] font-mono border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 dark:border-[#232732] bg-slate-50 dark:bg-[#181C26]">
+                      {block.headers.map((cell, ci) => (
+                        <th key={ci} className="px-2 py-1 font-semibold">
+                          {renderPreviewInlineTokens(cell)}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {block.rows.map((row, ri) => (
+                      <tr key={ri} className="border-b last:border-b-0 border-slate-200 dark:border-[#232732]">
+                        {row.map((cell, ci) => (
+                          <td key={ci} className="px-2 py-1">
+                            {renderPreviewInlineTokens(cell)}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
+          case 'hr':
+            return <hr key={idx} className="border-slate-200 dark:border-[#232732]" />;
+          case 'paragraph':
+            return (
+              <p key={idx} className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                {renderPreviewInlineTokens(block.tokens)}
+              </p>
+            );
+        }
+      })}
+    </div>
   );
 }
 

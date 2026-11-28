@@ -739,15 +739,29 @@ export function estimateSitePayloadBytes(
   const codeBytes = new TextEncoder().encode(codeText).byteLength;
 
   const referencedUrls = new Set<string>();
+  const collectMediaRefs = (raw: string | undefined) => {
+    if (!raw) return;
+    if (raw.startsWith('/api/media/') || raw.startsWith('http')) {
+      referencedUrls.add(raw);
+    }
+    const matches = raw.match(/\/api\/media\/[a-zA-Z0-9_-]+/g);
+    if (matches) {
+      for (const m of matches) referencedUrls.add(m);
+    }
+  };
   for (const b of site.blocks) {
-    if (b.imageUrl) referencedUrls.add(b.imageUrl);
+    collectMediaRefs(b.imageUrl);
+    collectMediaRefs(b.body);
   }
   for (const p of site.posts) {
-    if (p.imageUrl) referencedUrls.add(p.imageUrl);
+    collectMediaRefs(p.imageUrl);
+    collectMediaRefs(p.content);
   }
   for (const pr of site.products) {
-    if (pr.imageUrl) referencedUrls.add(pr.imageUrl);
+    collectMediaRefs(pr.imageUrl);
+    collectMediaRefs(pr.summary);
   }
+  collectMediaRefs(site.customCode?.html);
 
   let mediaBytes = 0;
   for (const asset of allMedia) {
@@ -817,8 +831,44 @@ export function runSiteSelfAudit(
     });
   }
 
-  // 3. Service-specific content health
-  if (site.service === 'blog' && site.posts.filter((p) => p.status === 'published').length === 0) {
+  // 3. Service-specific content & publishing health
+  const publishedPostCount = site.posts.filter((p) => p.status === 'published').length;
+  const activeProductCount = site.products.filter((p) => p.status === 'active').length;
+
+  if (site.status === 'draft' && (publishedPostCount > 0 || activeProductCount > 0)) {
+    issues.push({
+      id: 'audit_site_draft_with_live_content',
+      category: 'content',
+      severity: 'warning',
+      title: 'Situs masih berstatus DRAF meski ada konten terbit',
+      detail: `Subdomain ${site.hostname} belum tampil ke publik sebelum Anda menekan tombol "Publikasikan" di bilah atas.`,
+      targetTab: site.service === 'blog' ? 'posts' : site.service === 'business' ? 'products' : 'canvas',
+    });
+  }
+
+  const seenPostSlugs = new Set<string>();
+  const duplicateSlugs = new Set<string>();
+  for (const post of site.posts) {
+    const normalized = post.slug.trim().toLowerCase();
+    if (!normalized) continue;
+    if (seenPostSlugs.has(normalized)) {
+      duplicateSlugs.add(normalized);
+    } else {
+      seenPostSlugs.add(normalized);
+    }
+  }
+  if (duplicateSlugs.size > 0) {
+    issues.push({
+      id: 'audit_duplicate_post_slugs',
+      category: 'content',
+      severity: 'error',
+      title: `Ditemukan ${duplicateSlugs.size} slug artikel duplikat`,
+      detail: `Edit salah satu artikel agar slug /${Array.from(duplicateSlugs).join(', /')} tidak saling menimpa.`,
+      targetTab: 'posts',
+    });
+  }
+
+  if (site.service === 'blog' && publishedPostCount === 0) {
     issues.push({
       id: 'audit_blog_empty',
       category: 'content',
@@ -828,7 +878,7 @@ export function runSiteSelfAudit(
       targetTab: 'posts',
     });
   }
-  if (site.service === 'business' && site.products.filter((p) => p.status === 'active').length === 0) {
+  if (site.service === 'business' && activeProductCount === 0) {
     issues.push({
       id: 'audit_biz_empty',
       category: 'content',
@@ -838,7 +888,8 @@ export function runSiteSelfAudit(
       targetTab: 'products',
     });
   }
-  if (site.blocks.filter((b) => b.visible).length === 0) {
+  const isPureCodeFullPage = Boolean(site.customCode?.enabled && site.customCode?.fullPageMode);
+  if (!isPureCodeFullPage && site.blocks.filter((b) => b.visible).length === 0) {
     issues.push({
       id: 'audit_blocks_hidden',
       category: 'content',

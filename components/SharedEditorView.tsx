@@ -177,10 +177,10 @@ export function SharedEditorView({ shareToken, auth0Config }: SharedEditorViewPr
     targetSite: SiteProject,
     targetStatus: SiteStatus = 'published',
     collabClientId?: string
-  ) => {
+  ): Promise<boolean> => {
     if (!canEdit) {
       notify('Mode Baca-Saja (View-Only): Penyimpanan dinonaktifkan.');
-      return;
+      return false;
     }
     const isDraft = targetStatus === 'draft';
     if (isDraft) setSavingDraft(true);
@@ -211,7 +211,7 @@ export function SharedEditorView({ shareToken, auth0Config }: SharedEditorViewPr
       const data = (await res.json()) as { site?: SiteProject; error?: string };
       if (!res.ok || !data.site) {
         notify(data.error ?? 'Gagal menyinkronkan perubahan kolaborasi.');
-        return;
+        return false;
       }
       setSite((prev) =>
         prev
@@ -226,6 +226,10 @@ export function SharedEditorView({ shareToken, auth0Config }: SharedEditorViewPr
           ? 'Draf kolaborasi berhasil disimpan.'
           : 'Perubahan kolaborasi berhasil disinkronkan & dipublikasikan.'
       );
+      return true;
+    } catch {
+      notify('Kesalahan jaringan saat menyinkronkan kolaborasi.');
+      return false;
     } finally {
       if (isDraft) setSavingDraft(false);
       else setSaving(false);

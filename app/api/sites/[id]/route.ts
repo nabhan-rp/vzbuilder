@@ -35,7 +35,7 @@ import {
 import type { SiteProject, WildcardRootDomain } from '@/lib/types';
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
   const { id } = await context.params;
@@ -44,7 +44,50 @@ export async function GET(
   if (!site) {
     return NextResponse.json({ error: 'Situs tidak ditemukan.' }, { status: 404 });
   }
-  return NextResponse.json({ site }, { headers: { 'Cache-Control': 'no-store' } });
+
+  const actor = await resolveRequestActor(req);
+  const actorEmail = actor.email?.trim().toLowerCase() ?? '';
+  const isOwner =
+    actor.authenticated &&
+    (actor.isLocalPreviewFallback ||
+      site.ownerEmail.trim().toLowerCase() === actorEmail);
+  const isCollaborator =
+    actor.authenticated &&
+    Boolean(
+      actorEmail &&
+        site.collabShare?.collaborators?.some(
+          (c) => c.email.trim().toLowerCase() === actorEmail
+        )
+    );
+
+  if (site.status !== 'published' || site.deletedAt) {
+    if (!actor.authenticated) {
+      return NextResponse.json(
+        { error: 'Autentikasi akun SSO diperlukan untuk melihat situs draf.' },
+        { status: 401, headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
+    if (!isOwner && !isCollaborator) {
+      return NextResponse.json(
+        { error: 'Akses ditolak. Situs ini bersifat privat.' },
+        { status: 403, headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
+  }
+
+  if (isOwner || isCollaborator) {
+    return NextResponse.json({ site }, { headers: { 'Cache-Control': 'no-store' } });
+  }
+
+  const publicSite = {
+    ...site,
+    ownerEmail: '',
+    webhookTokenPreview: '',
+    collabShare: undefined,
+    posts: site.posts.filter((p) => p.status === 'published'),
+    products: site.products.filter((p) => p.status === 'active'),
+  };
+  return NextResponse.json({ site: publicSite }, { headers: { 'Cache-Control': 'no-store' } });
 }
 
 export async function PATCH(
@@ -314,6 +357,17 @@ export async function PATCH(
         nextStatus === 'published' ? current.publishedAt ?? nowIso : current.publishedAt,
     };
 
+    const edgeSync = await syncSiteToCloudflareEdge(updated, current.hostname);
+    if (edgeSync.cloudRequired && !edgeSync.persisted) {
+      return NextResponse.json(
+        {
+          error:
+            'Gagal menyinkronkan perubahan situs ke database cloud (Cloudflare D1 & KV). Coba simpan ulang beberapa saat lagi.',
+        },
+        { status: 503 }
+      );
+    }
+
     store.sites[index] = updated;
     // Sync hostname across related autopost jobs if renamed
     if (nextHostname !== current.hostname) {
@@ -323,7 +377,6 @@ export async function PATCH(
     }
 
     writeWorkspaceStore(store);
-    const edgeSync = await syncSiteToCloudflareEdge(updated, current.hostname);
     const clientIdHeader = req.headers.get('x-vz-collab-client') ?? 'studio-save';
     const clientNameHeader = req.headers.get('x-vz-collab-name') ?? actor.name ?? 'Studio Editor';
     broadcastSiteMutationToRoom({
@@ -385,9 +438,16 @@ export async function DELETE(
     ...softDelete,
     updatedAt: softDelete.deletedAt,
   };
+  const edgeSync = await syncSiteToCloudflareEdge(trashedSite);
+  if (edgeSync.cloudRequired && !edgeSync.persisted) {
+    return NextResponse.json(
+      { error: 'Gagal memindahkan situs ke Recycle Bin di database cloud (D1/KV).' },
+      { status: 503 }
+    );
+  }
+
   store.sites[index] = trashedSite;
   writeWorkspaceStore(store);
-  const edgeSync = await syncSiteToCloudflareEdge(trashedSite);
 
   return NextResponse.json({
     deleted: true,
