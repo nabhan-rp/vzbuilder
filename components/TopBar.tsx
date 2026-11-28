@@ -10,6 +10,8 @@ import {
   Globe,
   Menu,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
   PenLine,
   Save,
   Send,
@@ -37,6 +39,8 @@ interface TopBarProps {
   savingSite: boolean;
   savingDraft?: boolean;
   user: AuthSessionUser;
+  editorSidebarCollapsed?: boolean;
+  onToggleEditorSidebar?: () => void;
   onOpenMobileMenu: () => void;
   onChangeHost: (host: PortalHost) => void;
   onToggleLang: () => void;
@@ -87,6 +91,8 @@ export function TopBar({
   savingSite,
   savingDraft = false,
   user,
+  editorSidebarCollapsed = false,
+  onToggleEditorSidebar,
   onOpenMobileMenu,
   onChangeHost,
   onToggleLang,
@@ -151,14 +157,48 @@ export function TopBar({
         </button>
 
         {activeView === 'editor' ? (
-          <button
-            type="button"
-            onClick={onBackToHub}
-            className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1A1F2B] whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">{t.backToHub}</span>
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onToggleEditorSidebar && (
+              <button
+                type="button"
+                onClick={onToggleEditorSidebar}
+                aria-label={
+                  editorSidebarCollapsed
+                    ? lang === 'id'
+                      ? 'Tampilkan menu utama'
+                      : 'Show main menu'
+                    : lang === 'id'
+                      ? 'Sembunyikan menu utama'
+                      : 'Hide main menu'
+                }
+                aria-pressed={editorSidebarCollapsed}
+                title={
+                  editorSidebarCollapsed
+                    ? lang === 'id'
+                      ? 'Tampilkan menu utama (Ctrl+\\)'
+                      : 'Show main menu (Ctrl+\\)'
+                    : lang === 'id'
+                      ? 'Sembunyikan menu utama (Ctrl+\\)'
+                      : 'Hide main menu (Ctrl+\\)'
+                }
+                className="hidden lg:inline-flex items-center justify-center p-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1A1F2B] cursor-pointer shrink-0 transition-colors"
+              >
+                {editorSidebarCollapsed ? (
+                  <PanelLeftOpen className="w-4 h-4" />
+                ) : (
+                  <PanelLeftClose className="w-4 h-4" />
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onBackToHub}
+              className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1A1F2B] whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{t.backToHub}</span>
+            </button>
+          </div>
         ) : (
           <div ref={dropdownRef} className="relative min-w-0">
             <button

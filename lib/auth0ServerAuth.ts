@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { NextRequest } from 'next/server';
 import { normalizeAuth0Domain } from './auth0Helpers';
+import { getCloudflareBindings } from './serverStore';
 
 export const DEFAULT_ABUSE_OWNER_EMAIL = 'nabhanraflipratama.id@gmail.com';
 const USERINFO_CACHE_TTL_MS = 60_000;
@@ -13,12 +14,23 @@ interface CachedUserinfoEntry {
   expiresAt: number;
 }
 
+export const HOST_MEDIA_SESSION_COOKIE_NAME = '__Host-vz_builder_session';
 export const MEDIA_SESSION_COOKIE_NAME = 'vz_builder_session';
 const MEDIA_SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
+const CLUSTER_SIGNING_KEY_KV = 'sys:vz_builder:session_signing_key_v1';
+const CLUSTER_SIGNING_KEY_D1 = 'session_signing_key_v1';
 
 declare global {
   var __vzBuilderAuth0UserinfoCache: Map<string, CachedUserinfoEntry> | undefined;
   var __vzBuilderEphemeralSessionSecret: string | undefined;
+  var __vzBuilderClusterSessionSecret: string | undefined;
+  var __vzBuilderSystemMetaInit: boolean | undefined;
+}
+
+export function resetClusterSessionSecretCacheForTests(): void {
+  globalThis.__vzBuilderClusterSessionSecret = undefined;
+  globalThis.__vzBuilderEphemeralSessionSecret = undefined;
+  globalThis.__vzBuilderSystemMetaInit = undefined;
 }
 
 function getUserinfoCache(): Map<string, CachedUserinfoEntry> {
@@ -26,6 +38,103 @@ function getUserinfoCache(): Map<string, CachedUserinfoEntry> {
     globalThis.__vzBuilderAuth0UserinfoCache = new Map<string, CachedUserinfoEntry>();
   }
   return globalThis.__vzBuilderAuth0UserinfoCache;
+}
+
+async function resolveOrCreateClusterSessionKey(): Promise<string | null> {
+  if (globalThis.__vzBuilderClusterSessionSecret) {
+    return globalThis.__vzBuilderClusterSessionSecret;
+  }
+
+  const { db, kv } = await getCloudflareBindings();
+  if (!db && !kv) return null;
+
+  // 1. Strongly consistent Cloudflare D1 lookup first (eliminates cold-isolate race & KV propagation lag)
+  if (db) {
+    try {
+      if (!globalThis.__vzBuilderSystemMetaInit) {
+        await db
+          .prepare(
+            `CREATE TABLE IF NOT EXISTS builder_system_meta (
+              meta_key TEXT PRIMARY KEY,
+              meta_value TEXT NOT NULL,
+              updated_at TEXT NOT NULL
+            )`
+          )
+          .run();
+        globalThis.__vzBuilderSystemMetaInit = true;
+      }
+
+      const existing = await db
+        .prepare('SELECT meta_value FROM builder_system_meta WHERE meta_key = ?1')
+        .bind(CLUSTER_SIGNING_KEY_D1)
+        .first<{ meta_value?: string }>();
+      if (existing?.meta_value && existing.meta_value.length >= 32) {
+        globalThis.__vzBuilderClusterSessionSecret = existing.meta_value;
+        if (kv) {
+          kv.put(CLUSTER_SIGNING_KEY_KV, existing.meta_value).catch(() => {});
+        }
+        return existing.meta_value;
+      }
+
+      // Check KV in case a key was previously persisted there
+      let candidate = '';
+      if (kv) {
+        try {
+          const fromKv = await kv.get(CLUSTER_SIGNING_KEY_KV, 'text');
+          if (typeof fromKv === 'string' && fromKv.length >= 32) {
+            candidate = fromKv.trim();
+          }
+        } catch {
+          // ignore KV read errors
+        }
+      }
+      if (!candidate) {
+        candidate = crypto.randomBytes(32).toString('hex');
+      }
+
+      await db
+        .prepare(
+          `INSERT OR IGNORE INTO builder_system_meta (meta_key, meta_value, updated_at)
+           VALUES (?1, ?2, ?3)`
+        )
+        .bind(CLUSTER_SIGNING_KEY_D1, candidate, new Date().toISOString())
+        .run();
+
+      // Re-read canonical winner in case two isolates raced during first cold start
+      const winner = await db
+        .prepare('SELECT meta_value FROM builder_system_meta WHERE meta_key = ?1')
+        .bind(CLUSTER_SIGNING_KEY_D1)
+        .first<{ meta_value?: string }>();
+      const finalKey = winner?.meta_value && winner.meta_value.length >= 32 ? winner.meta_value : candidate;
+      globalThis.__vzBuilderClusterSessionSecret = finalKey;
+      if (kv) {
+        kv.put(CLUSTER_SIGNING_KEY_KV, finalKey).catch(() => {});
+      }
+      return finalKey;
+    } catch {
+      // Fall through to KV if D1 is momentarily unavailable
+    }
+  }
+
+  // 2. Cloudflare KV fallback when D1 is not bound or temporarily unreachable
+  if (kv) {
+    try {
+      const fromKv = await kv.get(CLUSTER_SIGNING_KEY_KV, 'text');
+      if (typeof fromKv === 'string' && fromKv.length >= 32) {
+        const trimmed = fromKv.trim();
+        globalThis.__vzBuilderClusterSessionSecret = trimmed;
+        return trimmed;
+      }
+      const generated = crypto.randomBytes(32).toString('hex');
+      await kv.put(CLUSTER_SIGNING_KEY_KV, generated);
+      globalThis.__vzBuilderClusterSessionSecret = generated;
+      return generated;
+    } catch {
+      // ignore KV failure
+    }
+  }
+
+  return null;
 }
 
 async function resolveSessionSigningKey(): Promise<string> {
@@ -48,7 +157,7 @@ async function resolveSessionSigningKey(): Promise<string> {
     return '';
   };
 
-  // Prefer dedicated SESSION_COOKIE_SECRET; otherwise derive deterministically from existing
+  // 1. Prefer dedicated SESSION_COOKIE_SECRET; otherwise derive deterministically from existing
   // server-only Worker secrets so multi-isolate Workers verify cookies consistently without hardcoding.
   const explicit = pick('SESSION_COOKIE_SECRET');
   if (explicit) {
@@ -63,6 +172,14 @@ async function resolveSessionSigningKey(): Promise<string> {
     return crypto.createHash('sha256').update(`vz-session-derived-v1:${derivedSeed}`).digest('hex');
   }
 
+  // 2. Shared cluster-wide random key stored in Cloudflare D1 + KV so ALL Worker isolates
+  // agree on the exact same HMAC secret even when no custom env secret is configured.
+  const clusterKey = await resolveOrCreateClusterSessionKey();
+  if (clusterKey) {
+    return crypto.createHash('sha256').update(`vz-session-cluster-v1:${clusterKey}`).digest('hex');
+  }
+
+  // 3. Single-process local dev fallback
   if (!globalThis.__vzBuilderEphemeralSessionSecret) {
     globalThis.__vzBuilderEphemeralSessionSecret = crypto.randomBytes(32).toString('hex');
   }
@@ -160,7 +277,11 @@ export function extractCookieValue(
     if (eqIndex <= 0) continue;
     const key = segment.slice(0, eqIndex).trim();
     if (key === cookieName) {
-      return decodeURIComponent(segment.slice(eqIndex + 1).trim());
+      try {
+        return decodeURIComponent(segment.slice(eqIndex + 1).trim());
+      } catch {
+        return segment.slice(eqIndex + 1).trim();
+      }
     }
   }
   return null;
@@ -174,39 +295,104 @@ export async function createSignedMediaSessionCookieValue(payload: {
   return signSessionCookieValue(payload, secret);
 }
 
+export async function verifyMediaSessionFromCookieHeader(
+  cookieHeader: string | null | undefined
+): Promise<{ email: string; name: string } | null> {
+  if (!cookieHeader) return null;
+  const hostScoped = extractCookieValue(cookieHeader, HOST_MEDIA_SESSION_COOKIE_NAME);
+  const legacy = extractCookieValue(cookieHeader, MEDIA_SESSION_COOKIE_NAME);
+  const candidates = [hostScoped, legacy].filter((v): v is string => Boolean(v));
+  if (candidates.length === 0) return null;
+  const secret = await resolveSessionSigningKey();
+  for (const candidate of candidates) {
+    const verified = verifySessionCookieValue(candidate, secret);
+    if (verified) return verified;
+  }
+  return null;
+}
+
 export async function verifyMediaSessionFromRequest(
   req: NextRequest
 ): Promise<{ email: string; name: string } | null> {
-  const raw =
-    req.cookies?.get(MEDIA_SESSION_COOKIE_NAME)?.value ??
-    extractCookieValue(req.headers.get('cookie'), MEDIA_SESSION_COOKIE_NAME);
-  if (!raw) return null;
+  const cookieHeader = req.headers.get('cookie');
+  const hostVal = req.cookies?.get(HOST_MEDIA_SESSION_COOKIE_NAME)?.value;
+  const legacyVal = req.cookies?.get(MEDIA_SESSION_COOKIE_NAME)?.value;
+  const candidates = [
+    hostVal,
+    legacyVal,
+    extractCookieValue(cookieHeader, HOST_MEDIA_SESSION_COOKIE_NAME),
+    extractCookieValue(cookieHeader, MEDIA_SESSION_COOKIE_NAME),
+  ].filter((v, idx, arr): v is string => Boolean(v) && arr.indexOf(v) === idx);
+  if (candidates.length === 0) return null;
   const secret = await resolveSessionSigningKey();
-  return verifySessionCookieValue(raw, secret);
+  for (const candidate of candidates) {
+    const verified = verifySessionCookieValue(candidate, secret);
+    if (verified) return verified;
+  }
+  return null;
+}
+
+type CookieTransportRequest = Pick<NextRequest, 'headers'> & {
+  nextUrl?: { protocol?: string };
+  url?: string;
+};
+
+function classifyCookieTransport(req: CookieTransportRequest): {
+  isPlainLocalHttp: boolean;
+  isCrossSiteIframe: boolean;
+} {
+  const host = (req.headers.get('x-forwarded-host') || req.headers.get('host') || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  const proto = (req.headers.get('x-forwarded-proto') || '').split(',')[0].trim().toLowerCase();
+  const reqProtocol =
+    req.nextUrl?.protocol ||
+    (req.url && req.url.startsWith('https://') ? 'https:' : 'http:');
+  const isPlainLocalHttp =
+    isLocalPreviewHost(host) && proto !== 'https' && reqProtocol !== 'https:';
+  const secFetchSite = (req.headers.get('sec-fetch-site') || '').trim().toLowerCase();
+  const isRunAppPreview = host.endsWith('.run.app');
+  const isCrossSiteIframe = !isPlainLocalHttp && (secFetchSite === 'cross-site' || isRunAppPreview);
+  return { isPlainLocalHttp, isCrossSiteIframe };
 }
 
 export function buildMediaSessionSetCookieHeader(
   cookieValue: string,
-  req: NextRequest
+  req: CookieTransportRequest
 ): string {
-  const host = req.headers.get('x-forwarded-host') || req.headers.get('host');
-  const proto = (req.headers.get('x-forwarded-proto') || '').split(',')[0].trim().toLowerCase();
-  const isPlainLocalHttp = isLocalPreviewHost(host) && proto !== 'https' && req.nextUrl.protocol !== 'https:';
+  const { isPlainLocalHttp, isCrossSiteIframe } = classifyCookieTransport(req);
   const maxAgeSec = Math.floor(MEDIA_SESSION_TTL_MS / 1000);
   if (isPlainLocalHttp) {
     return `${MEDIA_SESSION_COOKIE_NAME}=${encodeURIComponent(cookieValue)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}`;
   }
-  return `${MEDIA_SESSION_COOKIE_NAME}=${encodeURIComponent(cookieValue)}; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${maxAgeSec}`;
+  if (isCrossSiteIframe) {
+    return `${HOST_MEDIA_SESSION_COOKIE_NAME}=${encodeURIComponent(cookieValue)}; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${maxAgeSec}`;
+  }
+  // Strict host-only __Host- cookie on production HTTPS (*.vz.gay):
+  // never shadowed by Domain=.vz.gay cookies from desk.vz.gay / games.vz.gay,
+  // and reliably sent on same-origin <img>, <audio>, PDF, and top-level "Open in New Tab".
+  return `${HOST_MEDIA_SESSION_COOKIE_NAME}=${encodeURIComponent(cookieValue)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAgeSec}`;
 }
 
-export function buildMediaSessionClearCookieHeader(req: NextRequest): string {
-  const host = req.headers.get('x-forwarded-host') || req.headers.get('host');
-  const proto = (req.headers.get('x-forwarded-proto') || '').split(',')[0].trim().toLowerCase();
-  const isPlainLocalHttp = isLocalPreviewHost(host) && proto !== 'https' && req.nextUrl.protocol !== 'https:';
+export function buildMediaSessionClearCookieHeaders(req: CookieTransportRequest): string[] {
+  const { isPlainLocalHttp } = classifyCookieTransport(req);
+  const expired = 'Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT';
   if (isPlainLocalHttp) {
-    return `${MEDIA_SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
+    return [
+      `${MEDIA_SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; ${expired}`,
+    ];
   }
-  return `${MEDIA_SESSION_COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0`;
+  return [
+    `${HOST_MEDIA_SESSION_COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=Lax; ${expired}`,
+    `${HOST_MEDIA_SESSION_COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; ${expired}`,
+    `${MEDIA_SESSION_COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=Lax; ${expired}`,
+    `${MEDIA_SESSION_COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; ${expired}`,
+  ];
+}
+
+export function buildMediaSessionClearCookieHeader(req: CookieTransportRequest): string {
+  return buildMediaSessionClearCookieHeaders(req)[0];
 }
 
 export function isSameOriginRequest(req: NextRequest): boolean {

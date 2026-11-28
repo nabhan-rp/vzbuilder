@@ -3,14 +3,41 @@ import { headers } from 'next/headers';
 import { BuilderShell } from '@/components/BuilderShell';
 import { resolveAuth0Config } from '@/lib/auth0Helpers';
 import {
+  isLocalPreviewHost,
+  verifyMediaSessionFromCookieHeader,
+} from '@/lib/auth0ServerAuth';
+import {
   buildPortalJsonLd,
   resolvePortalBrandFromHostHeader,
 } from '@/lib/serviceBrand';
 import { hydrateWorkspaceStoreFromEdge } from '@/lib/serverStore';
+import type { SiteProject, WorkspaceStoreData } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
 type PageSearchParams = Promise<{ host?: string | string[] }>;
+
+function canActorViewSiteSsr(site: SiteProject, email: string): boolean {
+  const normalized = email.trim().toLowerCase();
+  if (!normalized) return false;
+  if ((site.ownerEmail || '').trim().toLowerCase() === normalized) return true;
+  return Boolean(
+    site.collabShare?.collaborators?.some(
+      (c) => c.email.trim().toLowerCase() === normalized
+    )
+  );
+}
+
+const EMPTY_WORKSPACE_STORE: WorkspaceStoreData = {
+  sites: [],
+  jobs: [],
+  logs: [],
+  media: [],
+  mediaFolders: [],
+  shortlinks: [],
+  abuseReports: [],
+  legalConsents: [],
+};
 
 async function resolveRequestHostHeader(searchParams: PageSearchParams): Promise<string> {
   const headerList = await headers();
@@ -99,16 +126,54 @@ export default async function HomePage({
 }: {
   searchParams: PageSearchParams;
 }) {
-  const rawStore = await hydrateWorkspaceStoreFromEdge();
-  const store = {
-    ...rawStore,
-    sites: rawStore.sites.filter((s) => !s.deletedAt),
-    media: (rawStore.media ?? []).filter((m) => !m.deletedAt),
-  };
+  const headerList = await headers();
   const auth0Config = resolveAuth0Config();
   const hostHeader = await resolveRequestHostHeader(searchParams);
   const brand = resolvePortalBrandFromHostHeader(hostHeader);
   const jsonLd = buildPortalJsonLd(brand);
+
+  const isLocalPreview = isLocalPreviewHost(hostHeader);
+
+  let store: WorkspaceStoreData = EMPTY_WORKSPACE_STORE;
+
+  if (isLocalPreview) {
+    const rawStore = await hydrateWorkspaceStoreFromEdge();
+    store = {
+      ...rawStore,
+      sites: rawStore.sites.filter((s) => !s.deletedAt),
+      media: (rawStore.media ?? []).filter((m) => !m.deletedAt),
+    };
+  } else {
+    const cookieHeader = headerList.get('cookie');
+    const session = await verifyMediaSessionFromCookieHeader(cookieHeader);
+    if (session?.email) {
+      const callerEmail = session.email.trim().toLowerCase();
+      const rawStore = await hydrateWorkspaceStoreFromEdge();
+      const scopedSites = rawStore.sites.filter(
+        (s) => !s.deletedAt && canActorViewSiteSsr(s, callerEmail)
+      );
+      const scopedSiteIds = new Set(scopedSites.map((s) => s.id));
+      const scopedMedia = (rawStore.media ?? []).filter(
+        (m) =>
+          !m.deletedAt &&
+          (m.ownerEmail || '').trim().toLowerCase() === callerEmail
+      );
+      store = {
+        sites: scopedSites,
+        jobs: rawStore.jobs.filter((j) => scopedSiteIds.has(j.siteId)),
+        logs: rawStore.logs.filter((l) => scopedSiteIds.has(l.siteId)),
+        media: scopedMedia,
+        mediaFolders: rawStore.mediaFolders ?? [],
+        shortlinks: (rawStore.shortlinks ?? []).filter(
+          (sl) => !sl.siteId || scopedSiteIds.has(sl.siteId)
+        ),
+        abuseReports: [],
+        legalConsents: (rawStore.legalConsents ?? []).filter(
+          (c) => c.email.trim().toLowerCase() === callerEmail
+        ),
+      };
+    }
+  }
 
   return (
     <>

@@ -42,6 +42,7 @@ interface SidebarProps {
     abuseReports: number;
   };
   isOwner: boolean;
+  desktopHidden?: boolean;
   mobileOpen: boolean;
   onCloseMobile: () => void;
   onSelectHub: (filter: ServiceType | 'all') => void;
@@ -57,6 +58,7 @@ export function Sidebar({
   serviceFilter,
   counts,
   isOwner,
+  desktopHidden = false,
   mobileOpen,
   onCloseMobile,
   onSelectHub,
@@ -358,9 +360,11 @@ export function Sidebar({
 
   return (
     <>
-      <aside className="hidden lg:block w-[260px] shrink-0 h-screen sticky top-0">
-        {content}
-      </aside>
+      {!desktopHidden && (
+        <aside className="hidden lg:block w-[260px] shrink-0 h-screen sticky top-0">
+          {content}
+        </aside>
+      )}
       {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div className="w-[270px] h-full">{content}</div>

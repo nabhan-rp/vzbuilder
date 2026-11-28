@@ -669,9 +669,11 @@ const worker = {
     if (url.pathname === '/api/collab/ws' && env.COLLAB_ROOM_DO) {
       const siteId = url.searchParams.get('siteId')?.trim() || '';
       const shareToken = url.searchParams.get('shareToken')?.trim() || '';
+      const cookieHeader = request.headers.get('cookie') || '';
       const hasAuth =
         Boolean(request.headers.get('authorization')) ||
-        Boolean(request.headers.get('cookie')?.includes('vz_builder_session='));
+        cookieHeader.includes('__Host-vz_builder_session=') ||
+        cookieHeader.includes('vz_builder_session=');
       if (!siteId || (!shareToken && !hasAuth)) {
         return new Response(
           JSON.stringify({ error: 'Token kolaborasi atau autentikasi diperlukan untuk koneksi WebSocket.' }),

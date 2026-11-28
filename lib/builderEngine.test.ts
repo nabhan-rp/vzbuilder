@@ -133,12 +133,18 @@ import {
 } from './brevoAbuseMailer';
 import { isValidAbuseTicketId } from './abuseStore';
 import {
+  buildMediaSessionClearCookieHeaders,
+  buildMediaSessionSetCookieHeader,
+  createSignedMediaSessionCookieValue,
   DEFAULT_ABUSE_OWNER_EMAIL,
   extractBearerToken,
   extractCookieValue,
+  HOST_MEDIA_SESSION_COOKIE_NAME,
   isVerifiedOwnerProfile,
   MEDIA_SESSION_COOKIE_NAME,
+  resetClusterSessionSecretCacheForTests,
   signSessionCookieValue,
+  verifyMediaSessionFromCookieHeader,
   verifySessionCookieValue,
 } from './auth0ServerAuth';
 import {
@@ -3134,9 +3140,140 @@ test('v0.7.3-dev: signed HttpOnly media session cookies, safe Markdown image ren
     'Pure Code DIY full-page site should not emit false audit_blocks_hidden error'
   );
 
-  // 6. Top changelog entry is v0.7.3-dev
-  assert.equal(CHANGELOG_ENTRIES[0].version, 'v0.7.3-dev');
+  // 6. Changelog includes v0.7.3-dev
+  assert.ok(CHANGELOG_ENTRIES.some((entry) => entry.version === 'v0.7.3-dev'));
 });
+
+test('v0.7.4-dev: cluster-shared D1+KV session key survives isolate cold starts, __Host- cookie isolates from sibling *.vz.gay apps, and logout clears all cookie variants', async () => {
+  const kvMap = new Map<string, string>();
+  const d1Meta = new Map<string, string>();
+
+  const mockKv: CloudflareKVLike = {
+    async get(key) {
+      return kvMap.get(key) ?? null;
+    },
+    async put(key, value) {
+      kvMap.set(key, value);
+    },
+    async delete(key) {
+      kvMap.delete(key);
+    },
+  };
+
+  const mockD1: CloudflareD1Like = {
+    prepare(query: string) {
+      let bound: unknown[] = [];
+      const stmt = {
+        bind(...values: unknown[]) {
+          bound = values;
+          return stmt;
+        },
+        async first<T = Record<string, unknown>>() {
+          if (query.includes('FROM builder_system_meta')) {
+            const key = String(bound[0] ?? '');
+            const val = d1Meta.get(key);
+            return (val ? { meta_value: val } : null) as T | null;
+          }
+          return null;
+        },
+        async all<T = Record<string, unknown>>() {
+          return { results: [] as T[] };
+        },
+        async run() {
+          if (query.includes('INSERT OR IGNORE INTO builder_system_meta')) {
+            const key = String(bound[0] ?? '');
+            const val = String(bound[1] ?? '');
+            if (!d1Meta.has(key)) {
+              d1Meta.set(key, val);
+            }
+          }
+          return { success: true };
+        },
+      };
+      return stmt;
+    },
+  };
+
+  setCloudflareBindingsOverrideForTests({ db: mockD1, kv: mockKv });
+  resetClusterSessionSecretCacheForTests();
+
+  try {
+    // Isolate A signs a session cookie without any static env secret configured
+    const signedCookieValue = await createSignedMediaSessionCookieValue({
+      email: 'creator@vz.gay',
+      name: 'Creator 74',
+    });
+    assert.ok(signedCookieValue.includes('.'));
+    assert.ok(
+      d1Meta.size === 1 || kvMap.size === 1,
+      'Cluster session signing key must be persisted to D1/KV'
+    );
+
+    // Simulate a cold Isolate B by clearing in-memory cached secret
+    resetClusterSessionSecretCacheForTests();
+
+    const prodCookieHeader = `${HOST_MEDIA_SESSION_COOKIE_NAME}=${encodeURIComponent(signedCookieValue)}`;
+    const verifiedOnIsolateB = await verifyMediaSessionFromCookieHeader(prodCookieHeader);
+    assert.ok(verifiedOnIsolateB, 'Isolate B must verify cookie signed by Isolate A without 403');
+    assert.equal(verifiedOnIsolateB?.email, 'creator@vz.gay');
+    assert.equal(verifiedOnIsolateB?.name, 'Creator 74');
+
+    // Legacy cookie fallback must also verify cleanly
+    const legacyHeader = `${MEDIA_SESSION_COOKIE_NAME}=${encodeURIComponent(signedCookieValue)}`;
+    const verifiedLegacy = await verifyMediaSessionFromCookieHeader(legacyHeader);
+    assert.equal(verifiedLegacy?.email, 'creator@vz.gay');
+
+    // Production top-level HTTPS request -> host-only __Host- cookie with SameSite=Lax; Secure (no Domain=)
+    const prodReq = new Request('https://builder.vz.gay/api/auth/session', {
+      headers: { host: 'builder.vz.gay', 'sec-fetch-site': 'same-origin' },
+    });
+    const prodSetCookie = buildMediaSessionSetCookieHeader(signedCookieValue, prodReq);
+    assert.ok(prodSetCookie.startsWith(`${HOST_MEDIA_SESSION_COOKIE_NAME}=`));
+    assert.ok(prodSetCookie.includes('HttpOnly'));
+    assert.ok(prodSetCookie.includes('Secure'));
+    assert.ok(prodSetCookie.includes('SameSite=Lax'));
+    assert.ok(!prodSetCookie.includes('Domain='), '__Host- cookie must never specify Domain=');
+
+    // Cross-site HTTPS iframe (AI Studio preview) -> SameSite=None; Partitioned
+    const iframeReq = new Request('https://ais-dev.run.app/api/auth/session', {
+      headers: { host: 'ais-dev.run.app', 'sec-fetch-site': 'cross-site' },
+    });
+    const iframeSetCookie = buildMediaSessionSetCookieHeader(signedCookieValue, iframeReq);
+    assert.ok(iframeSetCookie.startsWith(`${HOST_MEDIA_SESSION_COOKIE_NAME}=`));
+    assert.ok(iframeSetCookie.includes('SameSite=None'));
+    assert.ok(iframeSetCookie.includes('Partitioned'));
+
+    // Plain local HTTP -> vz_builder_session without Secure
+    const localReq = new Request('http://localhost:3000/api/auth/session', {
+      headers: { host: 'localhost:3000' },
+    });
+    const localSetCookie = buildMediaSessionSetCookieHeader(signedCookieValue, localReq);
+    assert.ok(localSetCookie.startsWith(`${MEDIA_SESSION_COOKIE_NAME}=`));
+    assert.ok(localSetCookie.includes('SameSite=Lax'));
+    assert.ok(!localSetCookie.includes('; Secure'));
+
+    // Logout must emit clear headers for both __Host- and legacy variants
+    const prodClearHeaders = buildMediaSessionClearCookieHeaders(prodReq);
+    assert.ok(prodClearHeaders.length >= 4);
+    assert.ok(
+      prodClearHeaders.some(
+        (h) => h.startsWith(`${HOST_MEDIA_SESSION_COOKIE_NAME}=;`) && h.includes('Max-Age=0')
+      )
+    );
+    assert.ok(
+      prodClearHeaders.some(
+        (h) => h.startsWith(`${MEDIA_SESSION_COOKIE_NAME}=;`) && h.includes('Max-Age=0')
+      )
+    );
+
+    // Top changelog entry is v0.7.4-dev
+    assert.equal(CHANGELOG_ENTRIES[0].version, 'v0.7.4-dev');
+  } finally {
+    setCloudflareBindingsOverrideForTests(null);
+    resetClusterSessionSecretCacheForTests();
+  }
+});
+
 
 
 

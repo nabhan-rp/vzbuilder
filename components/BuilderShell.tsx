@@ -85,6 +85,29 @@ function getServerThemeSnapshot(): ThemeMode {
   return 'light';
 }
 
+const EDITOR_SIDEBAR_STORAGE_KEY = 'vz_builder_editor_sidebar_collapsed';
+const editorSidebarListeners = new Set<() => void>();
+
+function subscribeEditorSidebar(callback: () => void) {
+  editorSidebarListeners.add(callback);
+  return () => {
+    editorSidebarListeners.delete(callback);
+  };
+}
+
+function getClientEditorSidebarSnapshot(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(EDITOR_SIDEBAR_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function getServerEditorSidebarSnapshot(): boolean {
+  return false;
+}
+
 export function BuilderShell({
   initialData,
   initialHostHeader,
@@ -147,6 +170,11 @@ export function BuilderShell({
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const editorSidebarCollapsed = useSyncExternalStore(
+    subscribeEditorSidebar,
+    getClientEditorSidebarSnapshot,
+    getServerEditorSidebarSnapshot
+  );
   const [createOpen, setCreateOpen] = useState(false);
   const [createPreset, setCreatePreset] = useState<ServiceType | undefined>(undefined);
   const [createPresetSlug, setCreatePresetSlug] = useState<string | undefined>(undefined);
@@ -176,6 +204,36 @@ export function BuilderShell({
 
   const auth0Domain = auth0Config.domain;
   const auth0ClientId = auth0Config.clientId;
+  const normalizedInitialHost = initialHostHeader.split(':')[0].trim().toLowerCase();
+  const isLocalPreviewRuntime =
+    normalizedInitialHost === 'localhost' ||
+    normalizedInitialHost === '127.0.0.1' ||
+    normalizedInitialHost === '::1' ||
+    normalizedInitialHost.endsWith('.run.app');
+  const requiresSsoAuth = Boolean(auth0ClientId) && !isLocalPreviewRuntime;
+  const activeActorEmail = user.email || (!requiresSsoAuth ? 'nabhan@vz.gay' : '');
+
+  const toggleEditorSidebar = useCallback(() => {
+    const next = !getClientEditorSidebarSnapshot();
+    try {
+      window.localStorage.setItem(EDITOR_SIDEBAR_STORAGE_KEY, next ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+    editorSidebarListeners.forEach((listener) => listener());
+  }, []);
+
+  useEffect(() => {
+    if (activeView !== 'editor') return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key === '\\') {
+        event.preventDefault();
+        toggleEditorSidebar();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeView, toggleEditorSidebar]);
 
   const isOwner =
     user.isAuthenticated &&
@@ -186,6 +244,40 @@ export function BuilderShell({
     !user.isAuthenticated ||
     (ownerProbe !== null && ownerProbe.sub === user.sub);
   const abuseReportCount = isOwner && ownerProbe ? ownerProbe.count : 0;
+
+  const clearAuthenticatedWorkspaceState = useCallback(() => {
+    mediaSyncEpochRef.current += 1;
+    setSites([]);
+    setJobs([]);
+    setLogs([]);
+    setMedia([]);
+    setSharedWithMeMedia([]);
+    setMediaFolders([]);
+    setShortlinks([]);
+    setTrashedCount(0);
+    setStorageSummary(computeAccountStorageUsage([]));
+    setActiveSiteId(null);
+    setOwnerProbe(null);
+    setFirstLoginConsentEmail(null);
+    setActiveView((prev) =>
+      prev === 'editor' || prev === 'assets' || prev === 'autopost' || prev === 'trash' || prev === 'moderation'
+        ? 'hub'
+        : prev
+    );
+    try {
+      window.localStorage.removeItem('vz_builder_legal_consents_v1');
+      if (typeof window.sessionStorage !== 'undefined') {
+        for (let i = window.sessionStorage.length - 1; i >= 0; i -= 1) {
+          const key = window.sessionStorage.key(i);
+          if (key && key.startsWith('vz_builder_')) {
+            window.sessionStorage.removeItem(key);
+          }
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
 
   const getAuthHeaders = useCallback(async (): Promise<Record<string, string>> => {
     const headers: Record<string, string> = {};
@@ -208,16 +300,54 @@ export function BuilderShell({
     return headers;
   }, [user.isAuthenticated, user.email, auth0Domain, auth0ClientId]);
 
+  const ensureMediaSessionCookie = useCallback(async (): Promise<boolean> => {
+    if (!user.isAuthenticated && requiresSsoAuth) {
+      return false;
+    }
+    try {
+      const headers = await getAuthHeaders();
+      const sessionRes = await fetch('/api/auth/session', {
+        method: 'POST',
+        headers,
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      if (sessionRes.ok) {
+        setMediaSessionVersion((v) => v + 1);
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }, [user.isAuthenticated, requiresSsoAuth, getAuthHeaders]);
+
   const refreshAccountMediaAndTrash = useCallback(async () => {
     const reqEpoch = ++mediaSyncEpochRef.current;
+    if (!user.isAuthenticated && requiresSsoAuth) {
+      return;
+    }
     try {
       const headers = await getAuthHeaders();
       const [mediaRes, trashRes] = await Promise.all([
-        fetch('/api/media/upload?scope=account', { headers, cache: 'no-store' }),
-        fetch('/api/trash', { headers, cache: 'no-store' }),
+        fetch('/api/media/upload?scope=account', {
+          headers,
+          credentials: 'same-origin',
+          cache: 'no-store',
+        }),
+        fetch('/api/trash', {
+          headers,
+          credentials: 'same-origin',
+          cache: 'no-store',
+        }),
       ]);
       if (reqEpoch !== mediaSyncEpochRef.current) return;
-      if (mediaRes.ok) {
+      if (mediaRes.status === 401) {
+        setMedia([]);
+        setSharedWithMeMedia([]);
+        setMediaFolders([]);
+        setStorageSummary(computeAccountStorageUsage([]));
+      } else if (mediaRes.ok) {
         const mediaData = (await mediaRes.json()) as {
           media?: SiteMediaAsset[];
           sharedWithMe?: SiteMediaAsset[];
@@ -230,7 +360,9 @@ export function BuilderShell({
         if (Array.isArray(mediaData.folders)) setMediaFolders(mediaData.folders);
         if (mediaData.storageSummary) setStorageSummary(mediaData.storageSummary);
       }
-      if (trashRes.ok) {
+      if (trashRes.status === 401) {
+        setTrashedCount(0);
+      } else if (trashRes.ok) {
         const trashData = (await trashRes.json()) as { totalItems?: number };
         if (reqEpoch !== mediaSyncEpochRef.current) return;
         if (typeof trashData.totalItems === 'number') {
@@ -240,32 +372,75 @@ export function BuilderShell({
     } catch {
       // ignore transient offline errors
     }
-  }, [getAuthHeaders]);
+  }, [getAuthHeaders, user.isAuthenticated, requiresSsoAuth]);
+
+  const refreshAccountSitesAndAutoPost = useCallback(async () => {
+    if (!user.isAuthenticated && requiresSsoAuth) {
+      return;
+    }
+    try {
+      const headers = await getAuthHeaders();
+      const [sitesRes, autopostRes] = await Promise.all([
+        fetch('/api/sites', {
+          headers,
+          credentials: 'same-origin',
+          cache: 'no-store',
+        }),
+        fetch('/api/autopost', {
+          headers,
+          credentials: 'same-origin',
+          cache: 'no-store',
+        }),
+      ]);
+      if (sitesRes.status === 401) {
+        setSites([]);
+      } else if (sitesRes.ok) {
+        const sitesData = (await sitesRes.json()) as { sites?: SiteProject[] };
+        if (Array.isArray(sitesData.sites)) {
+          setSites(sitesData.sites);
+        }
+      }
+      if (autopostRes.status === 401) {
+        setJobs([]);
+        setLogs([]);
+      } else if (autopostRes.ok) {
+        const apData = (await autopostRes.json()) as {
+          jobs?: AutoPostJob[];
+          logs?: AutoPostLog[];
+        };
+        if (Array.isArray(apData.jobs)) setJobs(apData.jobs);
+        if (Array.isArray(apData.logs)) setLogs(apData.logs);
+      }
+    } catch {
+      // ignore transient offline errors
+    }
+  }, [getAuthHeaders, user.isAuthenticated, requiresSsoAuth]);
 
   useEffect(() => {
     if (authLoading) return;
     let active = true;
     const timer = window.setTimeout(() => {
       void (async () => {
-        try {
-          const headers = await getAuthHeaders();
-          if (user.isAuthenticated || !auth0ClientId) {
-            const sessionRes = await fetch('/api/auth/session', {
-              method: 'POST',
-              headers,
+        if (!user.isAuthenticated && requiresSsoAuth) {
+          clearAuthenticatedWorkspaceState();
+          try {
+            await fetch('/api/auth/session', {
+              method: 'DELETE',
               credentials: 'same-origin',
               cache: 'no-store',
             });
-            if (active && sessionRes.ok) {
-              setMediaSessionVersion((v) => v + 1);
-            }
+          } catch {
+            // ignore offline cookie clear error
           }
-        } catch {
-          // Ignore transient offline errors
+          return;
         }
-        if (active) {
-          await refreshAccountMediaAndTrash();
-        }
+
+        await ensureMediaSessionCookie();
+        if (!active) return;
+        await Promise.all([
+          refreshAccountSitesAndAutoPost(),
+          refreshAccountMediaAndTrash(),
+        ]);
       })();
     }, 0);
     return () => {
@@ -276,8 +451,10 @@ export function BuilderShell({
     authLoading,
     user.isAuthenticated,
     user.email,
-    auth0ClientId,
-    getAuthHeaders,
+    requiresSsoAuth,
+    clearAuthenticatedWorkspaceState,
+    ensureMediaSessionCookie,
+    refreshAccountSitesAndAutoPost,
     refreshAccountMediaAndTrash,
   ]);
 
@@ -661,6 +838,7 @@ export function BuilderShell({
         }}
         isOwner={isOwner}
         mobileOpen={mobileMenuOpen}
+        desktopHidden={activeView === 'editor' && editorSidebarCollapsed}
         onCloseMobile={() => setMobileMenuOpen(false)}
         onSelectHub={(filter) => {
           setServiceFilter(filter);
@@ -686,6 +864,8 @@ export function BuilderShell({
           savingSite={savingSite}
           savingDraft={savingDraft}
           user={user}
+          editorSidebarCollapsed={editorSidebarCollapsed}
+          onToggleEditorSidebar={toggleEditorSidebar}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
           onChangeHost={handleChangeHost}
           onToggleLang={() => setLang((prev) => (prev === 'id' ? 'en' : 'id'))}
@@ -763,7 +943,9 @@ export function BuilderShell({
               sharedWithMe={sharedWithMeMedia}
               storageSummary={storageSummary}
               folders={mediaFolders}
-              actorEmail={user.email || 'nabhan@vz.gay'}
+              actorEmail={activeActorEmail}
+              mediaSessionVersion={mediaSessionVersion}
+              onRetryMediaSession={ensureMediaSessionCookie}
               getAuthHeaders={getAuthHeaders}
               onOpenRecycleBin={() => navigateView('trash')}
               onMediaUploaded={(asset, serverSummary) => {
@@ -809,7 +991,9 @@ export function BuilderShell({
               sharedWithMe={sharedWithMeMedia}
               storageSummary={storageSummary}
               folders={mediaFolders}
-              actorEmail={user.email || 'nabhan@vz.gay'}
+              actorEmail={activeActorEmail}
+              mediaSessionVersion={mediaSessionVersion}
+              onRetryMediaSession={ensureMediaSessionCookie}
               getAuthHeaders={getAuthHeaders}
               onOpenRecycleBin={() => navigateView('trash')}
               onMediaUploaded={(asset) => {
@@ -868,7 +1052,7 @@ export function BuilderShell({
           {activeView === 'trash' && (
             <RecycleBinView
               lang={lang}
-              actorEmail={user.email || 'nabhan@vz.gay'}
+              actorEmail={activeActorEmail}
               getAuthHeaders={getAuthHeaders}
               onSiteRestored={(restoredSite) => {
                 setSites((prev) => [
@@ -948,11 +1132,11 @@ export function BuilderShell({
         presetSlug={createPresetSlug}
         presetRootDomain={createPresetRootDomain}
         existingHostnames={sites.map((s) => s.hostname)}
-        ownerEmail={user.email || 'nabhan@vz.gay'}
+        ownerEmail={activeActorEmail}
         getAuthHeaders={getAuthHeaders}
         existingConsent={findValidLegalConsentRecord(
           legalConsents,
-          user.email || 'nabhan@vz.gay',
+          activeActorEmail,
           CURRENT_LEGAL_VERSION
         )}
         onConsentSaved={(record) =>
@@ -1072,21 +1256,23 @@ export function BuilderShell({
         onSignOut={() => {
           setAuthBusy(true);
           setAuthError(null);
+          clearAuthenticatedWorkspaceState();
+          setUser({
+            isAuthenticated: false,
+            email: '',
+            name: '',
+            sub: '',
+            provider: 'auth0_galbay',
+          });
+          setRawAuth0Profile(null);
           void fetch('/api/auth/session', {
             method: 'DELETE',
             credentials: 'same-origin',
+            cache: 'no-store',
           })
             .catch(() => {})
             .then(() => logoutFromAuth0({ domain: auth0Domain, clientId: auth0ClientId }))
             .then(() => {
-              setUser({
-                isAuthenticated: false,
-                email: '',
-                name: '',
-                sub: '',
-                provider: 'auth0_galbay',
-              });
-              setRawAuth0Profile(null);
               showToast('Sesi SSO telah keluar.');
             })
             .catch((err: unknown) => {

@@ -74,6 +74,8 @@ interface MediaLibraryPanelProps {
   storageSummary?: StorageUsageSummary;
   folders: MediaFolder[];
   actorEmail?: string;
+  mediaSessionVersion?: number;
+  onRetryMediaSession?: () => Promise<boolean>;
   getAuthHeaders?: () => Promise<Record<string, string>>;
   onOpenRecycleBin?: () => void;
   onMediaUploaded: (asset: SiteMediaAsset, storageSummary?: StorageUsageSummary) => void;
@@ -96,6 +98,8 @@ export function MediaLibraryPanel({
   storageSummary,
   folders,
   actorEmail,
+  mediaSessionVersion = 0,
+  onRetryMediaSession,
   getAuthHeaders,
   onOpenRecycleBin,
   onMediaUploaded,
@@ -122,6 +126,7 @@ export function MediaLibraryPanel({
   const [copiedIframeSnippet, setCopiedIframeSnippet] = useState(false);
   const [lastSummary, setLastSummary] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [imgRetryMap, setImgRetryMap] = useState<Record<string, number>>({});
 
   // Soft-delete Cancel/Yes confirmation state
   const [deleteTarget, setDeleteTarget] = useState<SiteMediaAsset | null>(null);
@@ -137,6 +142,27 @@ export function MediaLibraryPanel({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const uploadingRef = useRef<boolean>(false);
+  const sessionRetryPromiseRef = useRef<Promise<boolean> | null>(null);
+
+  const handleImageLoadError = (assetId: string) => {
+    const attempts = imgRetryMap[assetId] ?? 0;
+    if (attempts >= 1) return;
+    if (!onRetryMediaSession) return;
+
+    if (!sessionRetryPromiseRef.current) {
+      sessionRetryPromiseRef.current = onRetryMediaSession().finally(() => {
+        sessionRetryPromiseRef.current = null;
+      });
+    }
+    void sessionRetryPromiseRef.current.then((ok) => {
+      if (ok) {
+        setImgRetryMap((prev) => ({
+          ...prev,
+          [assetId]: (prev[assetId] ?? 0) + 1,
+        }));
+      }
+    });
+  };
 
   const effectiveStorage = useMemo(
     () => storageSummary ?? computeAccountStorageUsage(media),
@@ -609,9 +635,13 @@ export function MediaLibraryPanel({
             </span>
           </h3>
           <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-            {lang === 'id'
-              ? `Aset terisolasi per akun SSO (${actorEmail || 'akun aktif'})${siteHostname ? ` · aktif di ${siteHostname}` : ''}. Bagikan aset tertentu ke email SSO rekan atau ubah ke Publik untuk disematkan di situs.`
-              : `Assets are isolated per SSO account (${actorEmail || 'active account'}). Share specific assets to collaborator SSO emails or set Public for live site embeds.`}
+            {!actorEmail
+              ? lang === 'id'
+                ? 'Masuk dengan akun SSO vz.gay terlebih dahulu untuk melihat, mengunggah, dan mengelola aset pribadi Anda.'
+                : 'Sign in with your vz.gay SSO account first to view, upload, and manage your private assets.'
+              : lang === 'id'
+                ? `Aset terisolasi per akun SSO (${actorEmail})${siteHostname ? ` · aktif di ${siteHostname}` : ''}. Bagikan aset tertentu ke email SSO rekan atau ubah ke Publik untuk disematkan di situs.`
+                : `Assets are isolated per SSO account (${actorEmail}). Share specific assets to collaborator SSO emails or set Public for live site embeds.`}
           </p>
         </div>
 
@@ -1109,13 +1139,17 @@ export function MediaLibraryPanel({
           {/* Asset Grid */}
           {visibleMedia.length === 0 ? (
             <div className="p-8 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] text-center text-xs text-slate-500 dark:text-slate-400">
-              {libraryScope === 'shared_with_me'
+              {!actorEmail
                 ? lang === 'id'
-                  ? 'Belum ada aset yang dibagikan ke email SSO Anda oleh pengguna lain.'
-                  : 'No assets have been shared with your SSO email yet.'
-                : lang === 'id'
-                  ? 'Belum ada aset di folder ini. Unggah gambar, audio, atau PDF/SVG di atas.'
-                  : 'No assets in this folder yet. Upload an image, audio, or PDF/SVG above.'}
+                  ? 'Sesi belum aktif. Masuk melalui tombol Akun SSO di kanan atas untuk mengakses daftar aset akun Anda.'
+                  : 'Not signed in. Use the SSO Account button in the top bar to access your account assets.'
+                : libraryScope === 'shared_with_me'
+                  ? lang === 'id'
+                    ? 'Belum ada aset yang dibagikan ke email SSO Anda oleh pengguna lain.'
+                    : 'No assets have been shared with your SSO email yet.'
+                  : lang === 'id'
+                    ? 'Belum ada aset di folder ini. Unggah gambar, audio, atau PDF/SVG di atas.'
+                    : 'No assets in this folder yet. Upload an image, audio, or PDF/SVG above.'}
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -1136,6 +1170,11 @@ export function MediaLibraryPanel({
                 const isAudio =
                   asset.assetKind === 'audio' || asset.mimeType.startsWith('audio/');
                 const isSharedView = libraryScope === 'shared_with_me';
+                const retryCount = imgRetryMap[asset.id] ?? 0;
+                const displayMediaSrc =
+                  retryCount > 0
+                    ? `${asset.url}${asset.url.includes('?') ? '&' : '?'}__r=${mediaSessionVersion}_${retryCount}`
+                    : asset.url;
 
                 return (
                   <div
@@ -1168,16 +1207,18 @@ export function MediaLibraryPanel({
                           <audio
                             controls
                             preload="metadata"
-                            src={asset.url}
+                            src={displayMediaSrc}
                             className="w-full h-8"
                           />
                         </div>
                       ) : (
                         /* eslint-disable-next-line @next/next/no-img-element */
                         <img
-                          src={asset.url}
+                          key={`${asset.id}-v${mediaSessionVersion}-r${retryCount}`}
+                          src={displayMediaSrc}
                           alt={asset.filename}
                           referrerPolicy="no-referrer"
+                          onError={() => handleImageLoadError(asset.id)}
                           className="w-full h-full object-cover absolute inset-0"
                         />
                       )}

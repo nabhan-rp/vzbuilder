@@ -1,18 +1,59 @@
 import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { readWorkspaceStore, writeWorkspaceStore } from '@/lib/serverStore';
+import { resolveRequestActor } from '@/lib/auth0ServerAuth';
+import {
+  hydrateWorkspaceStoreFromEdge,
+  readWorkspaceStore,
+  writeWorkspaceStore,
+} from '@/lib/serverStore';
 import type {
   AutoPostJob,
   AutoPostPayloadType,
   AutoPostRecurrence,
+  SiteProject,
 } from '@/lib/types';
 
-export async function GET() {
-  const store = readWorkspaceStore();
+function canActorAccessSite(site: SiteProject, email: string): boolean {
+  const normalized = email.trim().toLowerCase();
+  if (!normalized) return false;
+  if ((site.ownerEmail || '').trim().toLowerCase() === normalized) return true;
+  return Boolean(
+    site.collabShare?.collaborators?.some(
+      (c) => c.email.trim().toLowerCase() === normalized
+    )
+  );
+}
+
+function canActorEditSite(site: SiteProject, email: string): boolean {
+  const normalized = email.trim().toLowerCase();
+  if (!normalized) return false;
+  if ((site.ownerEmail || '').trim().toLowerCase() === normalized) return true;
+  return Boolean(
+    site.collabShare?.collaborators?.some(
+      (c) => c.email.trim().toLowerCase() === normalized && c.role === 'editor'
+    )
+  );
+}
+
+export async function GET(req: NextRequest) {
+  const actor = await resolveRequestActor(req);
+  if (!actor.authenticated || !actor.email) {
+    return NextResponse.json(
+      { error: 'Autentikasi akun SSO diperlukan untuk melihat jadwal auto-posting.' },
+      { status: 401, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
+
+  const store = await hydrateWorkspaceStoreFromEdge();
+  const visibleSites = actor.isLocalPreviewFallback
+    ? store.sites.filter((s) => !s.deletedAt)
+    : store.sites.filter((s) => !s.deletedAt && canActorAccessSite(s, actor.email!));
+  const allowedSiteIds = new Set(visibleSites.map((s) => s.id));
+
   return NextResponse.json(
     {
-      jobs: store.jobs,
-      logs: store.logs,
+      jobs: store.jobs.filter((j) => allowedSiteIds.has(j.siteId)),
+      logs: store.logs.filter((l) => allowedSiteIds.has(l.siteId)),
     },
     { headers: { 'Cache-Control': 'no-store' } }
   );
@@ -20,6 +61,14 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
+    const actor = await resolveRequestActor(req);
+    if (!actor.authenticated || !actor.email) {
+      return NextResponse.json(
+        { error: 'Autentikasi akun SSO diperlukan untuk membuat jadwal auto-posting.' },
+        { status: 401 }
+      );
+    }
+
     const body = (await req.json()) as {
       siteId?: unknown;
       payloadType?: unknown;
@@ -46,9 +95,15 @@ export async function POST(req: NextRequest) {
     }
 
     const store = readWorkspaceStore();
-    const site = store.sites.find((s) => s.id === siteId);
+    const site = store.sites.find((s) => s.id === siteId && !s.deletedAt);
     if (!site) {
       return NextResponse.json({ error: 'Situs tujuan tidak ditemukan.' }, { status: 404 });
+    }
+    if (!actor.isLocalPreviewFallback && !canActorEditSite(site, actor.email)) {
+      return NextResponse.json(
+        { error: 'Anda tidak memiliki izin menambahkan jadwal pada situs ini.' },
+        { status: 403 }
+      );
     }
 
     const payloadType: AutoPostPayloadType =
@@ -114,12 +169,30 @@ export async function POST(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  const actor = await resolveRequestActor(req);
+  if (!actor.authenticated || !actor.email) {
+    return NextResponse.json(
+      { error: 'Autentikasi akun SSO diperlukan untuk menghapus jadwal.' },
+      { status: 401 }
+    );
+  }
   const { searchParams } = new URL(req.url);
   const jobId = searchParams.get('id');
   if (!jobId) {
     return NextResponse.json({ error: 'Parameter id wajib disertakan.' }, { status: 400 });
   }
   const store = readWorkspaceStore();
+  const targetJob = store.jobs.find((j) => j.id === jobId);
+  if (!targetJob) {
+    return NextResponse.json({ error: 'Jadwal tidak ditemukan.' }, { status: 404 });
+  }
+  const targetSite = store.sites.find((s) => s.id === targetJob.siteId);
+  if (targetSite && !actor.isLocalPreviewFallback && !canActorEditSite(targetSite, actor.email)) {
+    return NextResponse.json(
+      { error: 'Anda tidak memiliki izin menghapus jadwal situs ini.' },
+      { status: 403 }
+    );
+  }
   store.jobs = store.jobs.filter((j) => j.id !== jobId);
   writeWorkspaceStore(store);
   return NextResponse.json({ deleted: true, id: jobId });

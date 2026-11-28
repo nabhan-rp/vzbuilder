@@ -178,6 +178,34 @@ export const LEGAL_DOCS: Record<
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: 'v0.7.4-dev',
+    date: '2026-11-28',
+    status: 'under_development',
+    category: 'security',
+    title: {
+      id: 'Sembunyikan Menu Utama di Mode Editor (ala desk.vz.gay), Stabilitas Sesi Media Lintas Isolate & Pembersihan Total Saat Logout',
+      en: 'Collapsible Editor Sidebar (desk.vz.gay style), Cross-Isolate Media Session Stability & Complete Logout State Isolation',
+    },
+    summary: {
+      id: 'Menambahkan tombol sembunyikan/tampilkan sidebar utama di Studio Editor (plus pintasan Ctrl+\\), menyatukan kunci tanda tangan sesi media di D1+KV dengan cookie __Host- terisolasi per host agar pratinjau/tab baru media tidak lagi 403 secara acak, serta menghapus seluruh sisa daftar file/situs saat logout atau belum login.',
+      en: 'Added a desktop sidebar collapse toggle in Studio Editor (plus Ctrl+\\ shortcut), unified the media session signing key across Cloudflare isolates via D1+KV with host-only __Host- cookies to eliminate intermittent 403s on thumbnails and new-tab opens, and cleared all account data in SSR and client state upon logout.',
+    },
+    items: {
+      id: [
+        'Tombol sembunyikan/tampilkan menu utama di sisi kiri tombol "Kembali ke Hub" saat membuka Studio Editor (tersimpan di preferensi browser & mendukung pintasan Ctrl+\\ / Cmd+\\), memberi ruang kanvas editor 100% penuh seperti desk.vz.gay.',
+        'Kunci penandatanganan sesi media kini dipersistensikan terpusat di Cloudflare D1 (builder_system_meta) dan KV sehingga semua isolate Worker memverifikasi cookie sesi secara konsisten — menghilangkan bug gambar hilang/403 acak saat dibuka di tab baru.',
+        'Cookie sesi media dipindah ke __Host-vz_builder_session (Path=/; HttpOnly; Secure; SameSite=Lax pada HTTPS produksi) agar tidak pernah bentrok dengan cookie subdomain lain seperti desk.vz.gay atau games.vz.gay, disertai auto-retry 1× jika sesi baru saja diperbarui.',
+        'SSR halaman awal dan proses Logout kini membersihkan seluruh state situs, aset media, folder, jadwal auto-posting, Recycle Bin, penyimpanan browser lokal, dan cookie sesi secara menyeluruh sehingga pengguna yang sudah keluar tidak lagi melihat daftar file atau email akun sebelumnya.',
+      ],
+      en: [
+        'Added a main sidebar hide/show toggle button next to "Back to Hub" inside Studio Editor (persisted in browser preferences with Ctrl+\\ / Cmd+\\ shortcut) for a full-width editing canvas matching desk.vz.gay.',
+        'Persisted the cluster-wide media session signing key in Cloudflare D1 (builder_system_meta) and KV so every Worker isolate verifies signed cookies consistently — eliminating intermittent 403 errors on thumbnails and Open in New Tab.',
+        'Upgraded the production session cookie to host-only __Host-vz_builder_session (Path=/; HttpOnly; Secure; SameSite=Lax) to prevent cross-subdomain cookie collisions with desk.vz.gay / games.vz.gay, paired with automatic 1× thumbnail retry.',
+        'Hardened initial SSR hydration, /api/autopost, and Logout to wipe sites, media, folders, jobs, Recycle Bin counters, local storage caches, and session cookies so signed-out sessions never leak prior account data.',
+      ],
+    },
+  },
+  {
     version: 'v0.7.3-dev',
     date: '2026-11-28',
     status: 'under_development',

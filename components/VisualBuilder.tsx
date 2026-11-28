@@ -87,6 +87,8 @@ interface VisualBuilderProps {
   storageSummary?: StorageUsageSummary;
   folders: MediaFolder[];
   actorEmail?: string;
+  mediaSessionVersion?: number;
+  onRetryMediaSession?: () => Promise<boolean>;
   getAuthHeaders?: () => Promise<Record<string, string>>;
   onOpenRecycleBin?: () => void;
   onMediaUploaded: (asset: SiteMediaAsset) => void;
@@ -217,6 +219,8 @@ export function VisualBuilder({
   storageSummary,
   folders,
   actorEmail,
+  mediaSessionVersion,
+  onRetryMediaSession,
   getAuthHeaders,
   onOpenRecycleBin,
   onMediaUploaded,
@@ -1424,6 +1428,7 @@ export function VisualBuilder({
       {studioTab === 'media' && (
         <div className="flex-1 overflow-y-auto p-4 sm:p-6">
           <MediaLibraryPanel
+            key={`studio-media-${mediaSessionVersion ?? 0}`}
             lang={lang}
             siteId={site.id}
             siteHostname={site.hostname}
@@ -1432,6 +1437,8 @@ export function VisualBuilder({
             storageSummary={storageSummary}
             folders={folders}
             actorEmail={actorEmail}
+            mediaSessionVersion={mediaSessionVersion}
+            onRetryMediaSession={onRetryMediaSession}
             getAuthHeaders={getAuthHeaders}
             onOpenRecycleBin={onOpenRecycleBin}
             onMediaUploaded={(asset) => {

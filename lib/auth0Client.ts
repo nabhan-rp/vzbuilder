@@ -192,6 +192,8 @@ export async function loginWithAuth0(
 
 export async function logoutFromAuth0(config: Auth0PublicConfig): Promise<void> {
   const client = await getAuth0Client(config);
+  cachedClientPromise = null;
+  cachedConfigKey = '';
   if (isEmbeddedIframe()) {
     await client.logout({ openUrl: false });
     return;
