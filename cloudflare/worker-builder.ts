@@ -670,8 +670,16 @@ const worker = {
       const siteId = url.searchParams.get('siteId')?.trim() || '';
       const shareToken = url.searchParams.get('shareToken')?.trim() || '';
       const cookieHeader = request.headers.get('cookie') || '';
+      const hostScope =
+        (url.hostname || '')
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '_')
+          .replace(/^_+|_+$/g, '')
+          .slice(0, 48) || 'default_host';
       const hasAuth =
         Boolean(request.headers.get('authorization')) ||
+        cookieHeader.includes(`__Host-${hostScope}__vz_session=`) ||
+        cookieHeader.includes(`${hostScope}__vz_session=`) ||
         cookieHeader.includes('__Host-vz_builder_session=') ||
         cookieHeader.includes('vz_builder_session=');
       if (!siteId || (!shareToken && !hasAuth)) {

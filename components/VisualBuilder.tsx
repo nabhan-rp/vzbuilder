@@ -37,6 +37,18 @@ import {
   getEffectiveBlogLimitConfig,
   sanitizeSlug,
 } from '@/lib/domainRules';
+import {
+  computeBlogPostStoreSignature,
+  computeProductStoreSignature,
+  createEmptyBlogDraftForm,
+  createEmptyProductDraftForm,
+  populateBlogDraftFormFromPost,
+  populateProductDraftFormFromStore,
+  resolveBlogDraftEditorSync,
+  resolveProductEditorSync,
+  type BlogDraftFormState,
+  type ProductDraftFormState,
+} from '@/lib/editorDraftSync';
 import { ensureUniquePostSlug } from '@/lib/safeMarkdown';
 import {
   duplicateBlockAt,
@@ -394,28 +406,77 @@ export function VisualBuilder({
   const [draggedBlockIndex, setDraggedBlockIndex] = useState<number | null>(null);
   const [dragOverBlockIndex, setDragOverBlockIndex] = useState<number | null>(null);
 
-  // Blog Post Composer & Editor state
+  // Blog Post Composer & Editor state (synchronized with authoritative site.posts store)
+  const defaultPostAuthor = site.ownerEmail ? site.ownerEmail.split('@')[0] || 'author' : 'author';
   const [editingPostId, setEditingPostId] = useState<string | null>(null);
-  const [postTitle, setPostTitle] = useState('');
-  const [postSlug, setPostSlug] = useState('');
-  const [postExcerpt, setPostExcerpt] = useState('');
-  const [postContent, setPostContent] = useState('');
-  const [postImageUrl, setPostImageUrl] = useState('');
-  const [postTags, setPostTags] = useState('go-blog, artikel');
+  const [blogDraftEdit, setBlogDraftEdit] = useState<{
+    syncedSignature: string | null;
+    isDirty: boolean;
+    form: BlogDraftFormState;
+  }>(() => ({
+    syncedSignature: null,
+    isDirty: false,
+    form: createEmptyBlogDraftForm(defaultPostAuthor),
+  }));
   const [postError, setPostError] = useState<string | null>(null);
   const [postSaving, setPostSaving] = useState(false);
+  const postFormRef = useRef<HTMLFormElement | null>(null);
+  const editingPostIdRef = useRef<string | null>(null);
 
-  // Marketplace Product Composer & Editor state
+  const syncedBlog = resolveBlogDraftEditorSync({
+    selectedPostId: editingPostId,
+    posts: site.posts,
+    currentForm: blogDraftEdit.form,
+    isDirty: blogDraftEdit.isDirty,
+    lastSyncedSignature: blogDraftEdit.syncedSignature,
+    defaultAuthorName: defaultPostAuthor,
+  });
+  const activePostForm = syncedBlog.shouldUpdate ? syncedBlog.nextForm : blogDraftEdit.form;
+  const effectiveEditingPostId = syncedBlog.resetSelection ? null : editingPostId;
+
+  const updatePostFormField = (patch: Partial<BlogDraftFormState>) => {
+    setBlogDraftEdit({
+      syncedSignature: syncedBlog.nextSignature,
+      isDirty: true,
+      form: { ...activePostForm, ...patch },
+    });
+  };
+
+  // Marketplace Product Composer & Editor state (synchronized with authoritative site.products store)
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
-  const [prodName, setProdName] = useState('');
-  const [prodSku, setProdSku] = useState('');
-  const [prodCategory, setProdCategory] = useState('Produk Baru');
-  const [prodPrice, setProdPrice] = useState('75000');
-  const [prodStock, setProdStock] = useState('25');
-  const [prodImageUrl, setProdImageUrl] = useState('');
-  const [prodSummary, setProdSummary] = useState('');
+  const [productDraftEdit, setProductDraftEdit] = useState<{
+    syncedSignature: string | null;
+    isDirty: boolean;
+    form: ProductDraftFormState;
+  }>(() => ({
+    syncedSignature: null,
+    isDirty: false,
+    form: createEmptyProductDraftForm(),
+  }));
   const [prodError, setProdError] = useState<string | null>(null);
   const [prodSaving, setProdSaving] = useState(false);
+  const prodFormRef = useRef<HTMLFormElement | null>(null);
+  const editingProductIdRef = useRef<string | null>(null);
+
+  const syncedProduct = resolveProductEditorSync({
+    selectedProductId: editingProductId,
+    products: site.products,
+    currentForm: productDraftEdit.form,
+    isDirty: productDraftEdit.isDirty,
+    lastSyncedSignature: productDraftEdit.syncedSignature,
+  });
+  const activeProductForm = syncedProduct.shouldUpdate
+    ? syncedProduct.nextForm
+    : productDraftEdit.form;
+  const effectiveEditingProductId = syncedProduct.resetSelection ? null : editingProductId;
+
+  const updateProductFormField = (patch: Partial<ProductDraftFormState>) => {
+    setProductDraftEdit({
+      syncedSignature: syncedProduct.nextSignature,
+      isDirty: true,
+      form: { ...activeProductForm, ...patch },
+    });
+  };
 
   const selectedBlock =
     site.blocks.find((b) => b.id === selectedBlockId) ?? site.blocks[0] ?? null;
@@ -478,25 +539,31 @@ export function VisualBuilder({
     );
   };
 
-  const startEditPost = (post: BlogPost) => {
-    setEditingPostId(post.id);
-    setPostTitle(post.title);
-    setPostSlug(post.slug);
-    setPostExcerpt(post.excerpt || '');
-    setPostContent(post.content || '');
-    setPostImageUrl(post.imageUrl || '');
-    setPostTags((post.tags ?? []).join(', '));
+  const startEditPost = (postOrId: BlogPost | string) => {
+    const targetId = typeof postOrId === 'string' ? postOrId : postOrId.id;
+    const authoritative =
+      site.posts.find((p) => p.id === targetId) ??
+      (typeof postOrId === 'string' ? null : postOrId);
+    if (!authoritative) return;
+    editingPostIdRef.current = authoritative.id;
+    setEditingPostId(authoritative.id);
+    setBlogDraftEdit({
+      syncedSignature: computeBlogPostStoreSignature(authoritative),
+      isDirty: false,
+      form: populateBlogDraftFormFromPost(authoritative),
+    });
     setPostError(null);
+    postFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   };
 
   const cancelEditPost = () => {
+    editingPostIdRef.current = null;
     setEditingPostId(null);
-    setPostTitle('');
-    setPostSlug('');
-    setPostExcerpt('');
-    setPostContent('');
-    setPostImageUrl('');
-    setPostTags('go-blog, artikel');
+    setBlogDraftEdit({
+      syncedSignature: null,
+      isDirty: false,
+      form: createEmptyBlogDraftForm(defaultPostAuthor),
+    });
     setPostError(null);
   };
 
@@ -506,6 +573,16 @@ export function VisualBuilder({
       return;
     }
     setPostError(null);
+    const {
+      title: postTitle,
+      slug: postSlug,
+      excerpt: postExcerpt,
+      content: postContent,
+      imageUrl: postImageUrl,
+      tags: postTags,
+      authorName: postAuthorName,
+    } = activePostForm;
+
     if (postTitle.trim().length < 3 || postContent.trim().length < 5) {
       setPostError('Judul minimal 3 karakter dan isi artikel minimal 5 karakter.');
       return;
@@ -513,8 +590,8 @@ export function VisualBuilder({
 
     const nowMs = getCurrentTimestampMs();
     const nowIso = new Date(nowMs).toISOString();
-    const existingPost = editingPostId
-      ? site.posts.find((p) => p.id === editingPostId) ?? null
+    const existingPost = effectiveEditingPostId
+      ? site.posts.find((p) => p.id === effectiveEditingPostId) ?? null
       : null;
 
     const desiredSlug = postSlug.trim() || postTitle.trim();
@@ -523,6 +600,7 @@ export function VisualBuilder({
       .split(',')
       .map((t) => t.trim())
       .filter(Boolean);
+    const resolvedAuthor = postAuthorName.trim() || defaultPostAuthor;
 
     const savedPost: BlogPost = existingPost
       ? {
@@ -532,6 +610,7 @@ export function VisualBuilder({
           excerpt: postExcerpt.trim() || postContent.trim().slice(0, 150),
           content: postContent.trim(),
           imageUrl: postImageUrl.trim() || undefined,
+          authorName: resolvedAuthor,
           tags: parsedTags,
           status: targetPostStatus,
           publishedAt:
@@ -547,7 +626,7 @@ export function VisualBuilder({
           excerpt: postExcerpt.trim() || postContent.trim().slice(0, 150),
           content: postContent.trim(),
           imageUrl: postImageUrl.trim() || undefined,
-          authorName: site.ownerEmail.split('@')[0] || 'author',
+          authorName: resolvedAuthor,
           tags: parsedTags,
           status: targetPostStatus,
           publishedAt: targetPostStatus === 'published' ? nowIso : null,
@@ -570,6 +649,7 @@ export function VisualBuilder({
 
     const previousSite = site;
     const updated: SiteProject = { ...site, posts: nextPosts };
+    const submittingPostId = effectiveEditingPostId;
     setPostSaving(true);
     try {
       onChangeSite(updated);
@@ -581,7 +661,18 @@ export function VisualBuilder({
         );
         return;
       }
-      cancelEditPost();
+      // Only reset or refresh the form if the user hasn't already selected a different draft during save
+      if (editingPostIdRef.current === submittingPostId) {
+        if (existingPost && targetPostStatus === 'draft') {
+          setBlogDraftEdit({
+            syncedSignature: computeBlogPostStoreSignature(savedPost),
+            isDirty: false,
+            form: populateBlogDraftFormFromPost(savedPost),
+          });
+        } else {
+          cancelEditPost();
+        }
+      }
       if (targetPostStatus === 'draft') {
         onNotify(
           existingPost
@@ -603,27 +694,31 @@ export function VisualBuilder({
     await submitBlogPost('published');
   };
 
-  const startEditProduct = (prod: MarketplaceProduct) => {
-    setEditingProductId(prod.id);
-    setProdName(prod.name);
-    setProdSku(prod.sku);
-    setProdCategory(prod.category);
-    setProdPrice(String(prod.priceIdr));
-    setProdStock(String(prod.stock));
-    setProdImageUrl(prod.imageUrl || '');
-    setProdSummary(prod.summary || '');
+  const startEditProduct = (prodOrId: MarketplaceProduct | string) => {
+    const targetId = typeof prodOrId === 'string' ? prodOrId : prodOrId.id;
+    const authoritative =
+      site.products.find((p) => p.id === targetId) ??
+      (typeof prodOrId === 'string' ? null : prodOrId);
+    if (!authoritative) return;
+    editingProductIdRef.current = authoritative.id;
+    setEditingProductId(authoritative.id);
+    setProductDraftEdit({
+      syncedSignature: computeProductStoreSignature(authoritative),
+      isDirty: false,
+      form: populateProductDraftFormFromStore(authoritative),
+    });
     setProdError(null);
+    prodFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   };
 
   const cancelEditProduct = () => {
+    editingProductIdRef.current = null;
     setEditingProductId(null);
-    setProdName('');
-    setProdSku('');
-    setProdCategory('Produk Baru');
-    setProdPrice('75000');
-    setProdStock('25');
-    setProdImageUrl('');
-    setProdSummary('');
+    setProductDraftEdit({
+      syncedSignature: null,
+      isDirty: false,
+      form: createEmptyProductDraftForm(),
+    });
     setProdError(null);
   };
 
@@ -634,14 +729,24 @@ export function VisualBuilder({
       return;
     }
     setProdError(null);
+    const {
+      name: prodName,
+      sku: prodSku,
+      category: prodCategory,
+      price: prodPrice,
+      stock: prodStock,
+      imageUrl: prodImageUrl,
+      summary: prodSummary,
+    } = activeProductForm;
+
     if (prodName.trim().length < 2) {
       setProdError('Nama produk minimal 2 karakter.');
       return;
     }
     const nowMs = getCurrentTimestampMs();
     const nowIso = new Date(nowMs).toISOString();
-    const existingProd = editingProductId
-      ? site.products.find((p) => p.id === editingProductId) ?? null
+    const existingProd = effectiveEditingProductId
+      ? site.products.find((p) => p.id === effectiveEditingProductId) ?? null
       : null;
 
     const savedProduct: MarketplaceProduct = existingProd
@@ -677,6 +782,7 @@ export function VisualBuilder({
 
     const previousSite = site;
     const updated: SiteProject = { ...site, products: nextProducts };
+    const submittingProductId = effectiveEditingProductId;
     setProdSaving(true);
     try {
       onChangeSite(updated);
@@ -688,7 +794,9 @@ export function VisualBuilder({
         );
         return;
       }
-      cancelEditProduct();
+      if (editingProductIdRef.current === submittingProductId) {
+        cancelEditProduct();
+      }
       if (existingProd) {
         onNotify(`Perubahan produk "${savedProduct.name}" tersimpan.`);
       }
@@ -1524,22 +1632,41 @@ export function VisualBuilder({
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
               <form
+                ref={postFormRef}
                 onSubmit={handleAddBlogPost}
                 className={`lg:col-span-5 p-5 rounded-xl bg-white dark:bg-[#13161C] border ${
-                  editingPostId
+                  effectiveEditingPostId
                     ? 'border-blue-500 dark:border-blue-500/80 ring-1 ring-blue-500/20'
                     : 'border-slate-200 dark:border-[#232732]'
                 } space-y-3 self-start`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <h3 className="font-display text-base font-bold text-slate-900 dark:text-white truncate">
-                    {editingPostId
-                      ? lang === 'id'
-                        ? `Edit Artikel (${site.hostname})`
-                        : `Edit Post (${site.hostname})`
-                      : `Tulis Artikel Baru (${site.hostname})`}
-                  </h3>
-                  {editingPostId && (
+                  <div className="min-w-0">
+                    <h3 className="font-display text-base font-bold text-slate-900 dark:text-white truncate">
+                      {effectiveEditingPostId
+                        ? lang === 'id'
+                          ? `Edit Artikel (${site.hostname})`
+                          : `Edit Post (${site.hostname})`
+                        : `Tulis Artikel Baru (${site.hostname})`}
+                    </h3>
+                    {effectiveEditingPostId && (
+                      <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                        <span
+                          className={`px-1.5 py-0.5 rounded font-bold uppercase ${
+                            activePostForm.status === 'draft'
+                              ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                              : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                          }`}
+                        >
+                          {activePostForm.status === 'draft' ? 'DRAF' : 'TERBIT'}
+                        </span>
+                        {activePostForm.updatedAt && (
+                          <span>Diperbarui {activePostForm.updatedAt.slice(0, 10)}</span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  {effectiveEditingPostId && (
                     <button
                       type="button"
                       onClick={cancelEditPost}
@@ -1553,28 +1680,40 @@ export function VisualBuilder({
                 <input
                   type="text"
                   required
-                  value={postTitle}
-                  onChange={(e) => setPostTitle(e.target.value)}
+                  aria-label="Judul artikel"
+                  value={activePostForm.title}
+                  onChange={(e) => updatePostFormField({ title: e.target.value })}
                   placeholder="Judul artikel..."
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
                 />
-                {editingPostId && (
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-mono text-[11px] text-slate-500 shrink-0">/post/</span>
+                {effectiveEditingPostId && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono text-[11px] text-slate-500 shrink-0">/post/</span>
+                      <input
+                        type="text"
+                        aria-label="Slug URL artikel"
+                        value={activePostForm.slug}
+                        onChange={(e) => updatePostFormField({ slug: e.target.value })}
+                        placeholder="slug-artikel"
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-xs text-slate-900 dark:text-white"
+                      />
+                    </div>
                     <input
                       type="text"
-                      aria-label="Slug URL artikel"
-                      value={postSlug}
-                      onChange={(e) => setPostSlug(e.target.value)}
-                      placeholder="slug-artikel"
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-xs text-slate-900 dark:text-white"
+                      aria-label="Nama penulis artikel"
+                      value={activePostForm.authorName}
+                      onChange={(e) => updatePostFormField({ authorName: e.target.value })}
+                      placeholder="Nama penulis..."
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
                     />
                   </div>
                 )}
                 <input
                   type="text"
-                  value={postExcerpt}
-                  onChange={(e) => setPostExcerpt(e.target.value)}
+                  aria-label="Ringkasan SEO artikel"
+                  value={activePostForm.excerpt}
+                  onChange={(e) => updatePostFormField({ excerpt: e.target.value })}
                   placeholder="Ringkasan singkat (SEO meta description)..."
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
                 />
@@ -1592,14 +1731,14 @@ export function VisualBuilder({
                   {media.length > 0 ? (
                     <select
                       aria-label="Pilih gambar sampul artikel"
-                      value={postImageUrl}
-                      onChange={(e) => setPostImageUrl(e.target.value)}
+                      value={activePostForm.imageUrl}
+                      onChange={(e) => updatePostFormField({ imageUrl: e.target.value })}
                       className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
                     >
                       <option value="">Tanpa gambar sampul</option>
-                      {postImageUrl &&
-                        !media.some((m) => m.url === postImageUrl) && (
-                          <option value={postImageUrl}>{postImageUrl}</option>
+                      {activePostForm.imageUrl &&
+                        !media.some((m) => m.url === activePostForm.imageUrl) && (
+                          <option value={activePostForm.imageUrl}>{activePostForm.imageUrl}</option>
                         )}
                       {media.map((m) => (
                         <option key={m.id} value={m.url}>
@@ -1610,26 +1749,30 @@ export function VisualBuilder({
                   ) : (
                     <input
                       type="text"
-                      value={postImageUrl}
-                      onChange={(e) => setPostImageUrl(e.target.value)}
+                      aria-label="URL gambar sampul artikel"
+                      value={activePostForm.imageUrl}
+                      onChange={(e) => updatePostFormField({ imageUrl: e.target.value })}
                       placeholder="URL gambar sampul https://... atau unggah di tab Aset & Media"
                       className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-xs text-slate-900 dark:text-white"
                     />
                   )}
                 </div>
                 <MultiModeTextEditor
+                  key={effectiveEditingPostId ?? 'new-blog-post'}
+                  id="studio-blog-content-editor"
                   lang={lang}
                   label={lang === 'id' ? 'Konten Artikel (Visual / MD / HTML)' : 'Article Content (Visual / MD / HTML)'}
-                  value={postContent}
-                  onChange={setPostContent}
+                  value={activePostForm.content}
+                  onChange={(nextVal) => updatePostFormField({ content: nextVal })}
                   placeholder="Isi artikel (mendukung Markdown, gambar, tabel, blok kode, dan HTML)..."
                   minRows={7}
                   mediaAssets={media}
                 />
                 <input
                   type="text"
-                  value={postTags}
-                  onChange={(e) => setPostTags(e.target.value)}
+                  aria-label="Tag artikel"
+                  value={activePostForm.tags}
+                  onChange={(e) => updatePostFormField({ tags: e.target.value })}
                   placeholder="Tag dipisah koma (misal: panduan, tutorial)"
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
                 />
@@ -1650,7 +1793,7 @@ export function VisualBuilder({
                     onClick={() => void submitBlogPost('draft')}
                     className="py-2 px-3 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/25 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-950/40 disabled:opacity-50 text-xs font-semibold cursor-pointer"
                   >
-                    {editingPostId
+                    {effectiveEditingPostId
                       ? lang === 'id'
                         ? 'Simpan sbg Draf'
                         : 'Save as Draft'
@@ -1667,7 +1810,7 @@ export function VisualBuilder({
                       ? lang === 'id'
                         ? 'Menyimpan...'
                         : 'Saving...'
-                      : editingPostId
+                      : effectiveEditingPostId
                         ? lang === 'id'
                           ? 'Simpan & Terbitkan'
                           : 'Save & Publish'
@@ -1675,13 +1818,21 @@ export function VisualBuilder({
                           ? 'Terbitkan Langsung'
                           : 'Publish Now'}
                   </button>
-                  {!editingPostId && (
+                  {!effectiveEditingPostId && (
                     <button
                       type="button"
                       disabled={postSaving}
                       onClick={() => {
-                        if (postTitle.trim().length >= 3 && postContent.trim().length >= 5) {
-                          onSchedulePost(site, postTitle.trim(), postContent.trim(), false);
+                        if (
+                          activePostForm.title.trim().length >= 3 &&
+                          activePostForm.content.trim().length >= 5
+                        ) {
+                          onSchedulePost(
+                            site,
+                            activePostForm.title.trim(),
+                            activePostForm.content.trim(),
+                            false
+                          );
                           cancelEditPost();
                         }
                       }}
@@ -1713,14 +1864,24 @@ export function VisualBuilder({
                   </div>
                 ) : (
                   site.posts.map((post) => {
-                    const isBeingEdited = editingPostId === post.id;
+                    const isBeingEdited = effectiveEditingPostId === post.id;
                     return (
                       <div
                         key={post.id}
-                        className={`p-4 rounded-xl bg-white dark:bg-[#13161C] border transition-colors flex flex-col sm:flex-row sm:items-start justify-between gap-3 ${
+                        role="button"
+                        tabIndex={0}
+                        aria-pressed={isBeingEdited}
+                        onClick={() => startEditPost(post.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            startEditPost(post.id);
+                          }
+                        }}
+                        className={`p-4 rounded-xl bg-white dark:bg-[#13161C] border transition-colors flex flex-col sm:flex-row sm:items-start justify-between gap-3 cursor-pointer ${
                           isBeingEdited
                             ? 'border-blue-500 dark:border-blue-500/80 bg-blue-50/40 dark:bg-blue-950/20'
-                            : 'border-slate-200 dark:border-[#232732]'
+                            : 'border-slate-200 dark:border-[#232732] hover:border-blue-400/70 dark:hover:border-blue-500/50'
                         }`}
                       >
                         <div className="min-w-0 flex-1">
@@ -1743,13 +1904,9 @@ export function VisualBuilder({
                               /{post.slug} · {post.source} · {(post.publishedAt ?? post.updatedAt).slice(0, 10)}
                             </span>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => startEditPost(post)}
-                            className="mt-1 text-left font-display text-sm font-semibold text-slate-900 dark:text-white hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer block"
-                          >
+                          <div className="mt-1 text-left font-display text-sm font-semibold text-slate-900 dark:text-white">
                             {post.title}
-                          </button>
+                          </div>
                           <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 line-clamp-2">
                             {post.excerpt}
                           </p>
@@ -1759,6 +1916,7 @@ export function VisualBuilder({
                                 href={`/preview/${encodeURIComponent(site.hostname)}?post=${encodeURIComponent(post.slug)}`}
                                 target="_blank"
                                 rel="noopener noreferrer"
+                                onClick={(e) => e.stopPropagation()}
                                 className="inline-flex items-center gap-1 font-mono text-[11px] text-blue-600 dark:text-blue-400 hover:underline"
                               >
                                 <span>Pratinjau Artikel</span>
@@ -1770,6 +1928,7 @@ export function VisualBuilder({
                                 href={post.shortUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
+                                onClick={(e) => e.stopPropagation()}
                                 className="inline-flex items-center gap-1 font-mono text-[11px] text-emerald-700 dark:text-emerald-400 hover:underline"
                               >
                                 <span>{post.shortUrl}</span>
@@ -1781,7 +1940,10 @@ export function VisualBuilder({
                         <div className="flex flex-wrap items-center gap-1 shrink-0">
                           <button
                             type="button"
-                            onClick={() => startEditPost(post)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              startEditPost(post.id);
+                            }}
                             aria-label={`Edit artikel ${post.title}`}
                             className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-blue-200 dark:border-blue-800/70 bg-blue-50/70 dark:bg-blue-950/30 text-[11px] font-medium text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-950/50 cursor-pointer"
                           >
@@ -1790,7 +1952,8 @@ export function VisualBuilder({
                           </button>
                           <button
                             type="button"
-                            onClick={async () => {
+                            onClick={async (e) => {
+                              e.stopPropagation();
                               const nextStatus: 'published' | 'draft' =
                                 post.status === 'draft' ? 'published' : 'draft';
                               const nowIso = new Date().toISOString();
@@ -1820,15 +1983,16 @@ export function VisualBuilder({
                           </button>
                           <button
                             type="button"
-                            onClick={() =>
+                            onClick={(e) => {
+                              e.stopPropagation();
                               onOpenShortlink({
                                 targetUrl: `https://${site.hostname}/post/${encodeURIComponent(post.slug)}`,
                                 title: post.title,
                                 siteId: site.id,
                                 postId: post.id,
                                 existingShortUrl: post.shortUrl,
-                              })
-                            }
+                              });
+                            }}
                             aria-label={`Pendekkan URL imy.li untuk artikel ${post.title}`}
                             className="p-1.5 text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/30 rounded-lg cursor-pointer"
                           >
@@ -1836,7 +2000,8 @@ export function VisualBuilder({
                           </button>
                           <button
                             type="button"
-                            onClick={async () => {
+                            onClick={async (e) => {
+                              e.stopPropagation();
                               const previousSite = site;
                               const updated = {
                                 ...site,
@@ -1846,7 +2011,7 @@ export function VisualBuilder({
                               const ok = await onSaveSite(updated, site.status, clientIdRef.current);
                               if (!ok) {
                                 onChangeSite(previousSite);
-                              } else if (editingPostId === post.id) {
+                              } else if (effectiveEditingPostId === post.id) {
                                 cancelEditPost();
                               }
                             }}
@@ -1894,20 +2059,21 @@ export function VisualBuilder({
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
               <form
+                ref={prodFormRef}
                 onSubmit={handleAddProduct}
                 className={`lg:col-span-5 p-5 rounded-xl bg-white dark:bg-[#13161C] border ${
-                  editingProductId
+                  effectiveEditingProductId
                     ? 'border-emerald-500 dark:border-emerald-500/80 ring-1 ring-emerald-500/20'
                     : 'border-slate-200 dark:border-[#232732]'
                 } space-y-3 self-start`}
               >
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="font-display text-base font-bold text-slate-900 dark:text-white truncate">
-                    {editingProductId
+                    {effectiveEditingProductId
                       ? `Edit Produk (${site.hostname})`
                       : `Tambah Produk Etalase (${site.hostname})`}
                   </h3>
-                  {editingProductId && (
+                  {effectiveEditingProductId && (
                     <button
                       type="button"
                       onClick={cancelEditProduct}
@@ -1921,23 +2087,23 @@ export function VisualBuilder({
                 <input
                   type="text"
                   required
-                  value={prodName}
-                  onChange={(e) => setProdName(e.target.value)}
+                  value={activeProductForm.name}
+                  onChange={(e) => updateProductFormField({ name: e.target.value })}
                   placeholder="Nama produk..."
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
                 />
                 <div className="grid grid-cols-2 gap-2">
                   <input
                     type="text"
-                    value={prodSku}
-                    onChange={(e) => setProdSku(e.target.value)}
+                    value={activeProductForm.sku}
+                    onChange={(e) => updateProductFormField({ sku: e.target.value })}
                     placeholder="SKU (opsional)"
                     className="px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-xs text-slate-900 dark:text-white"
                   />
                   <input
                     type="text"
-                    value={prodCategory}
-                    onChange={(e) => setProdCategory(e.target.value)}
+                    value={activeProductForm.category}
+                    onChange={(e) => updateProductFormField({ category: e.target.value })}
                     placeholder="Kategori"
                     className="px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
                   />
@@ -1946,16 +2112,16 @@ export function VisualBuilder({
                   <input
                     type="number"
                     min={0}
-                    value={prodPrice}
-                    onChange={(e) => setProdPrice(e.target.value)}
+                    value={activeProductForm.price}
+                    onChange={(e) => updateProductFormField({ price: e.target.value })}
                     placeholder="Harga (IDR)"
                     className="px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-xs text-slate-900 dark:text-white"
                   />
                   <input
                     type="number"
                     min={0}
-                    value={prodStock}
-                    onChange={(e) => setProdStock(e.target.value)}
+                    value={activeProductForm.stock}
+                    onChange={(e) => updateProductFormField({ stock: e.target.value })}
                     placeholder="Stok"
                     className="px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-xs text-slate-900 dark:text-white"
                   />
@@ -1974,14 +2140,16 @@ export function VisualBuilder({
                   {media.length > 0 ? (
                     <select
                       aria-label="Pilih foto produk"
-                      value={prodImageUrl}
-                      onChange={(e) => setProdImageUrl(e.target.value)}
+                      value={activeProductForm.imageUrl}
+                      onChange={(e) => updateProductFormField({ imageUrl: e.target.value })}
                       className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
                     >
                       <option value="">Tanpa foto produk</option>
-                      {prodImageUrl &&
-                        !media.some((m) => m.url === prodImageUrl) && (
-                          <option value={prodImageUrl}>{prodImageUrl}</option>
+                      {activeProductForm.imageUrl &&
+                        !media.some((m) => m.url === activeProductForm.imageUrl) && (
+                          <option value={activeProductForm.imageUrl}>
+                            {activeProductForm.imageUrl}
+                          </option>
                         )}
                       {media.map((m) => (
                         <option key={m.id} value={m.url}>
@@ -1992,18 +2160,20 @@ export function VisualBuilder({
                   ) : (
                     <input
                       type="text"
-                      value={prodImageUrl}
-                      onChange={(e) => setProdImageUrl(e.target.value)}
+                      value={activeProductForm.imageUrl}
+                      onChange={(e) => updateProductFormField({ imageUrl: e.target.value })}
                       placeholder="URL foto https://... atau unggah di tab Aset & Media"
                       className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-xs text-slate-900 dark:text-white"
                     />
                   )}
                 </div>
                 <MultiModeTextEditor
+                  key={effectiveEditingProductId ?? 'new-product'}
+                  id="studio-product-summary-editor"
                   lang={lang}
                   label={lang === 'id' ? 'Deskripsi Produk (Visual / MD / HTML)' : 'Product Description (Visual / MD / HTML)'}
-                  value={prodSummary}
-                  onChange={setProdSummary}
+                  value={activeProductForm.summary}
+                  onChange={(nextVal) => updateProductFormField({ summary: nextVal })}
                   placeholder="Deskripsi produk, spesifikasi, dan info pengiriman..."
                   minRows={4}
                   mediaAssets={media}
@@ -2023,7 +2193,7 @@ export function VisualBuilder({
                 >
                   {prodSaving
                     ? 'Menyimpan...'
-                    : editingProductId
+                    : effectiveEditingProductId
                       ? 'Simpan Perubahan Produk'
                       : 'Tambahkan ke Etalase'}
                 </button>
@@ -2039,14 +2209,24 @@ export function VisualBuilder({
                   </div>
                 ) : (
                   site.products.map((prod) => {
-                    const isEditingProd = editingProductId === prod.id;
+                    const isEditingProd = effectiveEditingProductId === prod.id;
                     return (
                       <div
                         key={prod.id}
-                        className={`p-4 rounded-xl bg-white dark:bg-[#13161C] border flex flex-col sm:flex-row sm:items-start justify-between gap-3 ${
+                        role="button"
+                        tabIndex={0}
+                        aria-pressed={isEditingProd}
+                        onClick={() => startEditProduct(prod.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            startEditProduct(prod.id);
+                          }
+                        }}
+                        className={`p-4 rounded-xl bg-white dark:bg-[#13161C] border transition-colors flex flex-col sm:flex-row sm:items-start justify-between gap-3 cursor-pointer ${
                           isEditingProd
                             ? 'border-emerald-500 dark:border-emerald-500/80 bg-emerald-50/40 dark:bg-emerald-950/20'
-                            : 'border-slate-200 dark:border-[#232732]'
+                            : 'border-slate-200 dark:border-[#232732] hover:border-emerald-400/70 dark:hover:border-emerald-500/50'
                         }`}
                       >
                         <div className="min-w-0 flex-1">
@@ -2060,17 +2240,18 @@ export function VisualBuilder({
                             >
                               {prod.status === 'archived' ? 'ARSIP' : 'AKTIF'}
                             </span>
+                            {isEditingProd && (
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold uppercase">
+                                SEDANG DIEDIT
+                              </span>
+                            )}
                             <span>
                               {prod.sku} · {prod.category} · Stok {prod.stock}
                             </span>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => startEditProduct(prod)}
-                            className="mt-1 text-left font-display text-sm font-semibold text-slate-900 dark:text-white hover:text-emerald-700 dark:hover:text-emerald-400 cursor-pointer block"
-                          >
+                          <div className="mt-1 text-left font-display text-sm font-semibold text-slate-900 dark:text-white">
                             {prod.name}
-                          </button>
+                          </div>
                           <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 line-clamp-2">
                             {prod.summary}
                           </p>
@@ -2083,6 +2264,7 @@ export function VisualBuilder({
                                 href={prod.shortUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
+                                onClick={(e) => e.stopPropagation()}
                                 className="inline-flex items-center gap-1 font-mono text-[11px] text-blue-600 dark:text-blue-400 hover:underline"
                               >
                                 <span>{prod.shortUrl}</span>
@@ -2094,7 +2276,10 @@ export function VisualBuilder({
                         <div className="flex flex-wrap items-center gap-1 shrink-0">
                           <button
                             type="button"
-                            onClick={() => startEditProduct(prod)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              startEditProduct(prod.id);
+                            }}
                             aria-label={`Edit produk ${prod.name}`}
                             className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/50 cursor-pointer"
                           >
@@ -2103,7 +2288,8 @@ export function VisualBuilder({
                           </button>
                           <button
                             type="button"
-                            onClick={async () => {
+                            onClick={async (e) => {
+                              e.stopPropagation();
                               const previousSite = site;
                               const nextStatus: 'active' | 'archived' =
                                 prod.status === 'active' ? 'archived' : 'active';
@@ -2123,7 +2309,8 @@ export function VisualBuilder({
                           </button>
                           <button
                             type="button"
-                            onClick={() =>
+                            onClick={(e) => {
+                              e.stopPropagation();
                               onOpenShortlink({
                                 targetUrl: `https://${site.hostname}/product/${encodeURIComponent(
                                   prod.sku.toLowerCase()
@@ -2132,8 +2319,8 @@ export function VisualBuilder({
                                 siteId: site.id,
                                 productId: prod.id,
                                 existingShortUrl: prod.shortUrl,
-                              })
-                            }
+                              });
+                            }}
                             aria-label={`Pendekkan URL imy.li untuk produk ${prod.name}`}
                             className="p-1.5 text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/30 rounded-lg cursor-pointer"
                           >
@@ -2141,7 +2328,8 @@ export function VisualBuilder({
                           </button>
                           <button
                             type="button"
-                            onClick={async () => {
+                            onClick={async (e) => {
+                              e.stopPropagation();
                               const previousSite = site;
                               const updated = {
                                 ...site,
@@ -2151,7 +2339,7 @@ export function VisualBuilder({
                               const ok = await onSaveSite(updated, site.status, clientIdRef.current);
                               if (!ok) {
                                 onChangeSite(previousSite);
-                              } else if (editingProductId === prod.id) {
+                              } else if (effectiveEditingProductId === prod.id) {
                                 cancelEditProduct();
                               }
                             }}

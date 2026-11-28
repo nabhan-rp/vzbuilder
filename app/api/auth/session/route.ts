@@ -3,6 +3,7 @@ import {
   buildMediaSessionClearCookieHeaders,
   buildMediaSessionSetCookieHeader,
   createSignedMediaSessionCookieValue,
+  HOST_MEDIA_SESSION_COOKIE_NAME,
   isLocalPreviewHost,
   isSameOriginRequest,
   MEDIA_SESSION_COOKIE_NAME,
@@ -12,10 +13,17 @@ import {
 function attachFreshSessionCookies(res: NextResponse, cookieValue: string, req: NextRequest): void {
   const setCookie = buildMediaSessionSetCookieHeader(cookieValue, req);
   res.headers.append('Set-Cookie', setCookie);
-  // If we issued a strict __Host- cookie on HTTPS, actively expire any legacy non-prefixed
-  // cookie from older builds so stale/partitioned cookies can never collide.
+  const expired = 'Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT';
+  // Actively expire legacy un-prefixed cookies from older builds so stale cookies can never collide.
   if (setCookie.startsWith('__Host-')) {
-    const expired = 'Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT';
+    res.headers.append(
+      'Set-Cookie',
+      `${HOST_MEDIA_SESSION_COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=Lax; ${expired}`
+    );
+    res.headers.append(
+      'Set-Cookie',
+      `${HOST_MEDIA_SESSION_COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; ${expired}`
+    );
     res.headers.append(
       'Set-Cookie',
       `${MEDIA_SESSION_COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=Lax; ${expired}`
@@ -23,6 +31,11 @@ function attachFreshSessionCookies(res: NextResponse, cookieValue: string, req: 
     res.headers.append(
       'Set-Cookie',
       `${MEDIA_SESSION_COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; ${expired}`
+    );
+  } else {
+    res.headers.append(
+      'Set-Cookie',
+      `${MEDIA_SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; ${expired}`
     );
   }
 }

@@ -145,7 +145,7 @@ export default async function HomePage({
     };
   } else {
     const cookieHeader = headerList.get('cookie');
-    const session = await verifyMediaSessionFromCookieHeader(cookieHeader);
+    const session = await verifyMediaSessionFromCookieHeader(cookieHeader, hostHeader);
     if (session?.email) {
       const callerEmail = session.email.trim().toLowerCase();
       const rawStore = await hydrateWorkspaceStoreFromEdge();

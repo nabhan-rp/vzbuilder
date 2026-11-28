@@ -237,6 +237,24 @@
       ],
       "posts": [
         {
+          "id": "post_1795877863424",
+          "slug": "diary-hari-senin-qa",
+          "title": "Diary Hari Senin QA",
+          "excerpt": "Ringkasan eksklusif hari Senin yang penuh semangat.",
+          "content": "## Pembuka\n\nIni adalah isi draf yang wajib terisi penuh saat diklik kembali.",
+          "authorName": "nabhan",
+          "tags": [
+            "diary",
+            "senin",
+            "qa-sync"
+          ],
+          "status": "draft",
+          "publishedAt": null,
+          "scheduledAt": null,
+          "source": "manual",
+          "updatedAt": "2026-11-28T14:57:43.424Z"
+        },
+        {
           "id": "post_edge_01",
           "slug": "panduan-memilih-subdomain-ekosistem-vz-gay",
           "title": "Panduan Memilih Subdomain untuk Blog, Website Personal, dan Marketplace",
@@ -279,7 +297,7 @@
       "rssEnabled": true,
       "monthlyViews": 14820,
       "createdAt": "2026-11-18T09:00:00.000Z",
-      "updatedAt": "2026-11-28T13:34:49.932Z",
+      "updatedAt": "2026-11-28T14:57:49.228Z",
       "publishedAt": "2026-11-18T09:15:00.000Z",
       "collabShare": {
         "shareEnabled": true,
@@ -295,8 +313,8 @@
             "emailDeliveryStatus": "sent_brevo"
           }
         ],
-        "collabVersion": 7,
-        "updatedAt": "2026-11-28T13:34:49.932Z"
+        "collabVersion": 8,
+        "updatedAt": "2026-11-28T14:57:49.228Z"
       },
       "blogLimitConfig": {
         "mode": "unlimited_fair_use",

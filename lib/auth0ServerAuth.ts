@@ -1,6 +1,10 @@
 import crypto from 'node:crypto';
 import type { NextRequest } from 'next/server';
 import { normalizeAuth0Domain } from './auth0Helpers';
+import {
+  buildScopedCookieName,
+  COOKIE_BASE_MEDIA_SESSION,
+} from './scopedStorage';
 import { getCloudflareBindings } from './serverStore';
 
 export const DEFAULT_ABUSE_OWNER_EMAIL = 'nabhanraflipratama.id@gmail.com';
@@ -19,6 +23,20 @@ export const MEDIA_SESSION_COOKIE_NAME = 'vz_builder_session';
 const MEDIA_SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
 const CLUSTER_SIGNING_KEY_KV = 'sys:vz_builder:session_signing_key_v1';
 const CLUSTER_SIGNING_KEY_D1 = 'session_signing_key_v1';
+
+export function getScopedMediaSessionCookieNames(rawHost?: string | null): {
+  hostScoped: string;
+  plainScoped: string;
+  legacyHost: string;
+  legacyPlain: string;
+} {
+  return {
+    hostScoped: buildScopedCookieName(COOKIE_BASE_MEDIA_SESSION, rawHost, { hostPrefix: true }),
+    plainScoped: buildScopedCookieName(COOKIE_BASE_MEDIA_SESSION, rawHost, { hostPrefix: false }),
+    legacyHost: HOST_MEDIA_SESSION_COOKIE_NAME,
+    legacyPlain: MEDIA_SESSION_COOKIE_NAME,
+  };
+}
 
 declare global {
   var __vzBuilderAuth0UserinfoCache: Map<string, CachedUserinfoEntry> | undefined;
@@ -296,12 +314,17 @@ export async function createSignedMediaSessionCookieValue(payload: {
 }
 
 export async function verifyMediaSessionFromCookieHeader(
-  cookieHeader: string | null | undefined
+  cookieHeader: string | null | undefined,
+  rawHost?: string | null
 ): Promise<{ email: string; name: string } | null> {
   if (!cookieHeader) return null;
-  const hostScoped = extractCookieValue(cookieHeader, HOST_MEDIA_SESSION_COOKIE_NAME);
-  const legacy = extractCookieValue(cookieHeader, MEDIA_SESSION_COOKIE_NAME);
-  const candidates = [hostScoped, legacy].filter((v): v is string => Boolean(v));
+  const names = getScopedMediaSessionCookieNames(rawHost);
+  const orderedNames = rawHost
+    ? [names.hostScoped, names.plainScoped, names.legacyHost, names.legacyPlain]
+    : [names.legacyHost, names.legacyPlain];
+  const candidates = orderedNames
+    .map((name) => extractCookieValue(cookieHeader, name))
+    .filter((v, idx, arr): v is string => Boolean(v) && arr.indexOf(v) === idx);
   if (candidates.length === 0) return null;
   const secret = await resolveSessionSigningKey();
   for (const candidate of candidates) {
@@ -314,15 +337,24 @@ export async function verifyMediaSessionFromCookieHeader(
 export async function verifyMediaSessionFromRequest(
   req: NextRequest
 ): Promise<{ email: string; name: string } | null> {
+  const host = (req.headers.get('x-forwarded-host') || req.headers.get('host') || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  const names = getScopedMediaSessionCookieNames(host);
   const cookieHeader = req.headers.get('cookie');
-  const hostVal = req.cookies?.get(HOST_MEDIA_SESSION_COOKIE_NAME)?.value;
-  const legacyVal = req.cookies?.get(MEDIA_SESSION_COOKIE_NAME)?.value;
-  const candidates = [
-    hostVal,
-    legacyVal,
-    extractCookieValue(cookieHeader, HOST_MEDIA_SESSION_COOKIE_NAME),
-    extractCookieValue(cookieHeader, MEDIA_SESSION_COOKIE_NAME),
-  ].filter((v, idx, arr): v is string => Boolean(v) && arr.indexOf(v) === idx);
+  const orderedNames = [
+    names.hostScoped,
+    names.plainScoped,
+    names.legacyHost,
+    names.legacyPlain,
+  ];
+  const candidates = orderedNames
+    .flatMap((name) => [
+      req.cookies?.get(name)?.value,
+      extractCookieValue(cookieHeader, name),
+    ])
+    .filter((v, idx, arr): v is string => Boolean(v) && arr.indexOf(v) === idx);
   if (candidates.length === 0) return null;
   const secret = await resolveSessionSigningKey();
   for (const candidate of candidates) {
@@ -338,6 +370,7 @@ type CookieTransportRequest = Pick<NextRequest, 'headers'> & {
 };
 
 function classifyCookieTransport(req: CookieTransportRequest): {
+  host: string;
   isPlainLocalHttp: boolean;
   isCrossSiteIframe: boolean;
 } {
@@ -354,40 +387,47 @@ function classifyCookieTransport(req: CookieTransportRequest): {
   const secFetchSite = (req.headers.get('sec-fetch-site') || '').trim().toLowerCase();
   const isRunAppPreview = host.endsWith('.run.app');
   const isCrossSiteIframe = !isPlainLocalHttp && (secFetchSite === 'cross-site' || isRunAppPreview);
-  return { isPlainLocalHttp, isCrossSiteIframe };
+  return { host, isPlainLocalHttp, isCrossSiteIframe };
 }
 
 export function buildMediaSessionSetCookieHeader(
   cookieValue: string,
   req: CookieTransportRequest
 ): string {
-  const { isPlainLocalHttp, isCrossSiteIframe } = classifyCookieTransport(req);
+  const { host, isPlainLocalHttp, isCrossSiteIframe } = classifyCookieTransport(req);
+  const names = getScopedMediaSessionCookieNames(host);
   const maxAgeSec = Math.floor(MEDIA_SESSION_TTL_MS / 1000);
   if (isPlainLocalHttp) {
-    return `${MEDIA_SESSION_COOKIE_NAME}=${encodeURIComponent(cookieValue)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}`;
+    return `${names.plainScoped}=${encodeURIComponent(cookieValue)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}`;
   }
   if (isCrossSiteIframe) {
-    return `${HOST_MEDIA_SESSION_COOKIE_NAME}=${encodeURIComponent(cookieValue)}; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${maxAgeSec}`;
+    return `${names.hostScoped}=${encodeURIComponent(cookieValue)}; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${maxAgeSec}`;
   }
-  // Strict host-only __Host- cookie on production HTTPS (*.vz.gay):
-  // never shadowed by Domain=.vz.gay cookies from desk.vz.gay / games.vz.gay,
+  // Hostname-prefixed, strict host-only __Host- cookie on production HTTPS (*.vz.gay):
+  // completely isolated from desk.vz.gay / games.vz.gay / business.vz.gay / go-blog.vz.gay
   // and reliably sent on same-origin <img>, <audio>, PDF, and top-level "Open in New Tab".
-  return `${HOST_MEDIA_SESSION_COOKIE_NAME}=${encodeURIComponent(cookieValue)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAgeSec}`;
+  return `${names.hostScoped}=${encodeURIComponent(cookieValue)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAgeSec}`;
 }
 
 export function buildMediaSessionClearCookieHeaders(req: CookieTransportRequest): string[] {
-  const { isPlainLocalHttp } = classifyCookieTransport(req);
+  const { host, isPlainLocalHttp } = classifyCookieTransport(req);
+  const names = getScopedMediaSessionCookieNames(host);
   const expired = 'Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT';
   if (isPlainLocalHttp) {
     return [
-      `${MEDIA_SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; ${expired}`,
+      `${names.plainScoped}=; Path=/; HttpOnly; SameSite=Lax; ${expired}`,
+      `${names.legacyPlain}=; Path=/; HttpOnly; SameSite=Lax; ${expired}`,
     ];
   }
   return [
-    `${HOST_MEDIA_SESSION_COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=Lax; ${expired}`,
-    `${HOST_MEDIA_SESSION_COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; ${expired}`,
-    `${MEDIA_SESSION_COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=Lax; ${expired}`,
-    `${MEDIA_SESSION_COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; ${expired}`,
+    `${names.hostScoped}=; Path=/; HttpOnly; Secure; SameSite=Lax; ${expired}`,
+    `${names.hostScoped}=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; ${expired}`,
+    `${names.plainScoped}=; Path=/; HttpOnly; Secure; SameSite=Lax; ${expired}`,
+    `${names.plainScoped}=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; ${expired}`,
+    `${names.legacyHost}=; Path=/; HttpOnly; Secure; SameSite=Lax; ${expired}`,
+    `${names.legacyHost}=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; ${expired}`,
+    `${names.legacyPlain}=; Path=/; HttpOnly; Secure; SameSite=Lax; ${expired}`,
+    `${names.legacyPlain}=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; ${expired}`,
   ];
 }
 

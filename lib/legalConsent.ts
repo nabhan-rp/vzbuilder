@@ -1,7 +1,11 @@
+import {
+  readScopedLocalStorage,
+  STORAGE_KEY_LEGAL_CONSENTS,
+  writeScopedLocalStorage,
+} from './scopedStorage';
 import type { LegalConsentRecord } from './types';
 
 export const CURRENT_LEGAL_VERSION = '2026-11-26';
-const LOCAL_CONSENT_STORAGE_KEY = 'vz_builder_legal_consents_v1';
 
 export function normalizeConsentEmail(rawEmail: string): string {
   return rawEmail
@@ -90,7 +94,7 @@ export function readCachedLegalConsent(email: string): LegalConsentRecord | null
   if (!target) return null;
 
   try {
-    const raw = window.localStorage.getItem(LOCAL_CONSENT_STORAGE_KEY);
+    const raw = readScopedLocalStorage(STORAGE_KEY_LEGAL_CONSENTS);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Record<string, LegalConsentRecord>;
     const candidate = parsed?.[target];
@@ -114,10 +118,10 @@ export function writeCachedLegalConsent(record: LegalConsentRecord): void {
   if (!target) return;
 
   try {
-    const raw = window.localStorage.getItem(LOCAL_CONSENT_STORAGE_KEY);
+    const raw = readScopedLocalStorage(STORAGE_KEY_LEGAL_CONSENTS);
     const current = raw ? (JSON.parse(raw) as Record<string, LegalConsentRecord>) : {};
     current[target] = { ...record, email: target };
-    window.localStorage.setItem(LOCAL_CONSENT_STORAGE_KEY, JSON.stringify(current));
+    writeScopedLocalStorage(STORAGE_KEY_LEGAL_CONSENTS, JSON.stringify(current));
   } catch {
     // ignore storage quota / private mode errors
   }

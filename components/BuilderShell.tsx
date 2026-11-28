@@ -21,6 +21,13 @@ import {
   writeCachedLegalConsent,
 } from '@/lib/legalConsent';
 import { computeAccountStorageUsage } from '@/lib/recycleBin';
+import {
+  clearCurrentHostBrowserStorage,
+  readScopedLocalStorage,
+  STORAGE_KEY_EDITOR_SIDEBAR,
+  STORAGE_KEY_THEME,
+  writeScopedLocalStorage,
+} from '@/lib/scopedStorage';
 import { getPortalBrandMeta } from '@/lib/serviceBrand';
 import type {
   ActiveWorkspaceView,
@@ -85,7 +92,6 @@ function getServerThemeSnapshot(): ThemeMode {
   return 'light';
 }
 
-const EDITOR_SIDEBAR_STORAGE_KEY = 'vz_builder_editor_sidebar_collapsed';
 const editorSidebarListeners = new Set<() => void>();
 
 function subscribeEditorSidebar(callback: () => void) {
@@ -97,11 +103,11 @@ function subscribeEditorSidebar(callback: () => void) {
 
 function getClientEditorSidebarSnapshot(): boolean {
   if (typeof window === 'undefined') return false;
-  try {
-    return window.localStorage.getItem(EDITOR_SIDEBAR_STORAGE_KEY) === '1';
-  } catch {
-    return false;
-  }
+  return (
+    readScopedLocalStorage(STORAGE_KEY_EDITOR_SIDEBAR, {
+      fallbackLegacyKey: STORAGE_KEY_EDITOR_SIDEBAR,
+    }) === '1'
+  );
 }
 
 function getServerEditorSidebarSnapshot(): boolean {
@@ -215,11 +221,7 @@ export function BuilderShell({
 
   const toggleEditorSidebar = useCallback(() => {
     const next = !getClientEditorSidebarSnapshot();
-    try {
-      window.localStorage.setItem(EDITOR_SIDEBAR_STORAGE_KEY, next ? '1' : '0');
-    } catch {
-      // ignore storage errors
-    }
+    writeScopedLocalStorage(STORAGE_KEY_EDITOR_SIDEBAR, next ? '1' : '0');
     editorSidebarListeners.forEach((listener) => listener());
   }, []);
 
@@ -264,19 +266,7 @@ export function BuilderShell({
         ? 'hub'
         : prev
     );
-    try {
-      window.localStorage.removeItem('vz_builder_legal_consents_v1');
-      if (typeof window.sessionStorage !== 'undefined') {
-        for (let i = window.sessionStorage.length - 1; i >= 0; i -= 1) {
-          const key = window.sessionStorage.key(i);
-          if (key && key.startsWith('vz_builder_')) {
-            window.sessionStorage.removeItem(key);
-          }
-        }
-      }
-    } catch {
-      // ignore storage errors
-    }
+    clearCurrentHostBrowserStorage();
   }, []);
 
   const getAuthHeaders = useCallback(async (): Promise<Record<string, string>> => {
@@ -650,11 +640,7 @@ export function BuilderShell({
     } else {
       document.documentElement.classList.remove('dark');
     }
-    try {
-      localStorage.setItem('vz_builder_theme', next);
-    } catch {
-      // ignore
-    }
+    writeScopedLocalStorage(STORAGE_KEY_THEME, next);
     themeListeners.forEach((listener) => listener());
   };
 

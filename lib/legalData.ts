@@ -178,6 +178,34 @@ export const LEGAL_DOCS: Record<
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: 'v0.7.5-dev',
+    date: '2026-11-28',
+    status: 'under_development',
+    category: 'security',
+    title: {
+      id: 'Isolasi Storage & Cookie Berbasis Hostname (Anti-Bentrok Lintas Subdomain) + Sinkronisasi Otomatis Panel Editor Draf',
+      en: 'Hostname-Scoped Storage & Cookie Prefixes (Zero Cross-Subdomain Collisions) + Reactive Draft Editor Store Synchronization',
+    },
+    summary: {
+      id: 'Memberi awalan berbasis hostname pada seluruh kunci LocalStorage, SessionStorage, dan Cookie sesi (builder_vz_gay, desk_vz_gay, games_vz_gay, dll.) untuk mencegah tabrakan sesi/token antar layanan, serta memperbaiki sinkronisasi panel editor agar memilih draf langsung mengisi judul, konten, dan seluruh metadata dari store.',
+      en: 'Prefixed all LocalStorage, SessionStorage, and Session Cookie keys with the active hostname scope (builder_vz_gay, desk_vz_gay, games_vz_gay, etc.) to eliminate state/token collisions across sibling hosts, and fixed editor panel state synchronization so selecting a draft immediately populates title, content, and all metadata from the data store.',
+    },
+    items: {
+      id: [
+        'Seluruh kunci LocalStorage/SessionStorage kini menggunakan awalan hostname (<host_scope>::<key>, mis. builder_vz_gay::vz_builder_theme & builder_vz_gay::vz_builder_legal_consents_v1) dan cookie sesi menggunakan __Host-<host_scope>__vz_session pada HTTPS (atau <host_scope>__vz_session di HTTP lokal), sehingga desk.vz.gay, games.vz.gay, dan builder.vz.gay terisolasi 100%.',
+        'Pembersihan saat logout hanya menyapu kunci milik hostname aktif serta sisa token Auth0 SPA tanpa mengganggu preferensi atau state layanan subdomain lain.',
+        'Sinkronisasi panel editor blog & produk kini ditarik langsung dari store secara reaktif: mengklik seluruh area kartu draf langsung mengisi Judul, Slug, Nama Penulis, Ringkasan SEO, Gambar Sampul, Konten Markdown/HTML, dan Tag secara penuh tanpa kotak kosong.',
+        'Perubahan metadata/status draf dari store langsung tersinkronisasi ke editor bila tidak ada ketikan belum tersimpan, sedangkan draf yang dihapus akan mereset formulir secara bersih.',
+      ],
+      en: [
+        'Scoped all LocalStorage/SessionStorage keys with the active hostname (<host_scope>::<key>, e.g., builder_vz_gay::vz_builder_theme & builder_vz_gay::vz_builder_legal_consents_v1) and upgraded session cookies to __Host-<host_scope>__vz_session on HTTPS (<host_scope>__vz_session on local HTTP), fully isolating desk.vz.gay, games.vz.gay, and builder.vz.gay.',
+        'Sign-out cleanup strictly clears keys belonging to the active hostname scope and stale Auth0 SPA tokens without touching sibling subdomain prefixes.',
+        'Rebuilt Blog & Product editor synchronization directly against the authoritative site store: clicking anywhere on a draft card immediately populates Title, Slug, Author Name, SEO Excerpt, Cover Image, Content, and Tags with zero empty-form regressions.',
+        'Store updates and status toggles re-hydrate clean editor fields automatically while preserving active unsaved edits and resetting cleanly if the selected draft is deleted.',
+      ],
+    },
+  },
+  {
     version: 'v0.7.4-dev',
     date: '2026-11-28',
     status: 'under_development',

@@ -139,6 +139,7 @@ import {
   DEFAULT_ABUSE_OWNER_EMAIL,
   extractBearerToken,
   extractCookieValue,
+  getScopedMediaSessionCookieNames,
   HOST_MEDIA_SESSION_COOKIE_NAME,
   isVerifiedOwnerProfile,
   MEDIA_SESSION_COOKIE_NAME,
@@ -147,6 +148,29 @@ import {
   verifyMediaSessionFromCookieHeader,
   verifySessionCookieValue,
 } from './auth0ServerAuth';
+import {
+  buildScopedCookieName,
+  buildScopedStorageKey,
+  clearScopedStorageForHost,
+  COOKIE_BASE_MEDIA_SESSION,
+  normalizeHostnameForScope,
+  readScopedStorageItem,
+  STORAGE_KEY_EDITOR_SIDEBAR,
+  STORAGE_KEY_LEGAL_CONSENTS,
+  STORAGE_KEY_THEME,
+  writeScopedStorageItem,
+  type StorageLike,
+} from './scopedStorage';
+import {
+  computeBlogPostStoreSignature,
+  computeProductStoreSignature,
+  createEmptyBlogDraftForm,
+  createEmptyProductDraftForm,
+  populateBlogDraftFormFromPost,
+  populateProductDraftFormFromStore,
+  resolveBlogDraftEditorSync,
+  resolveProductEditorSync,
+} from './editorDraftSync';
 import {
   ensureUniquePostSlug,
   parseSafeMarkdownBlocks,
@@ -3223,12 +3247,13 @@ test('v0.7.4-dev: cluster-shared D1+KV session key survives isolate cold starts,
     const verifiedLegacy = await verifyMediaSessionFromCookieHeader(legacyHeader);
     assert.equal(verifiedLegacy?.email, 'creator@vz.gay');
 
-    // Production top-level HTTPS request -> host-only __Host- cookie with SameSite=Lax; Secure (no Domain=)
+    // Production top-level HTTPS request -> hostname-prefixed host-only __Host- cookie with SameSite=Lax; Secure (no Domain=)
     const prodReq = new Request('https://builder.vz.gay/api/auth/session', {
       headers: { host: 'builder.vz.gay', 'sec-fetch-site': 'same-origin' },
     });
+    const prodCookieNames = getScopedMediaSessionCookieNames('builder.vz.gay');
     const prodSetCookie = buildMediaSessionSetCookieHeader(signedCookieValue, prodReq);
-    assert.ok(prodSetCookie.startsWith(`${HOST_MEDIA_SESSION_COOKIE_NAME}=`));
+    assert.ok(prodSetCookie.startsWith(`${prodCookieNames.hostScoped}=`));
     assert.ok(prodSetCookie.includes('HttpOnly'));
     assert.ok(prodSetCookie.includes('Secure'));
     assert.ok(prodSetCookie.includes('SameSite=Lax'));
@@ -3238,23 +3263,30 @@ test('v0.7.4-dev: cluster-shared D1+KV session key survives isolate cold starts,
     const iframeReq = new Request('https://ais-dev.run.app/api/auth/session', {
       headers: { host: 'ais-dev.run.app', 'sec-fetch-site': 'cross-site' },
     });
+    const iframeCookieNames = getScopedMediaSessionCookieNames('ais-dev.run.app');
     const iframeSetCookie = buildMediaSessionSetCookieHeader(signedCookieValue, iframeReq);
-    assert.ok(iframeSetCookie.startsWith(`${HOST_MEDIA_SESSION_COOKIE_NAME}=`));
+    assert.ok(iframeSetCookie.startsWith(`${iframeCookieNames.hostScoped}=`));
     assert.ok(iframeSetCookie.includes('SameSite=None'));
     assert.ok(iframeSetCookie.includes('Partitioned'));
 
-    // Plain local HTTP -> vz_builder_session without Secure
+    // Plain local HTTP -> hostname-prefixed localhost cookie without Secure
     const localReq = new Request('http://localhost:3000/api/auth/session', {
       headers: { host: 'localhost:3000' },
     });
+    const localCookieNames = getScopedMediaSessionCookieNames('localhost:3000');
     const localSetCookie = buildMediaSessionSetCookieHeader(signedCookieValue, localReq);
-    assert.ok(localSetCookie.startsWith(`${MEDIA_SESSION_COOKIE_NAME}=`));
+    assert.ok(localSetCookie.startsWith(`${localCookieNames.plainScoped}=`));
     assert.ok(localSetCookie.includes('SameSite=Lax'));
     assert.ok(!localSetCookie.includes('; Secure'));
 
-    // Logout must emit clear headers for both __Host- and legacy variants
+    // Logout must emit clear headers for hostname-prefixed AND legacy variants
     const prodClearHeaders = buildMediaSessionClearCookieHeaders(prodReq);
-    assert.ok(prodClearHeaders.length >= 4);
+    assert.ok(prodClearHeaders.length >= 6);
+    assert.ok(
+      prodClearHeaders.some(
+        (h) => h.startsWith(`${prodCookieNames.hostScoped}=;`) && h.includes('Max-Age=0')
+      )
+    );
     assert.ok(
       prodClearHeaders.some(
         (h) => h.startsWith(`${HOST_MEDIA_SESSION_COOKIE_NAME}=;`) && h.includes('Max-Age=0')
@@ -3266,13 +3298,273 @@ test('v0.7.4-dev: cluster-shared D1+KV session key survives isolate cold starts,
       )
     );
 
-    // Top changelog entry is v0.7.4-dev
-    assert.equal(CHANGELOG_ENTRIES[0].version, 'v0.7.4-dev');
+    // v0.7.4-dev changelog entry exists
+    assert.ok(CHANGELOG_ENTRIES.some((entry) => entry.version === 'v0.7.4-dev'));
   } finally {
     setCloudflareBindingsOverrideForTests(null);
     resetClusterSessionSecretCacheForTests();
   }
 });
+
+test('39. v0.7.5-dev: hostname-scoped storage/cookies prevent desk/games/builder collisions & editor draft sync populates all fields', async () => {
+  // 1. Distinct hostname scopes for desk.vz.gay, games.vz.gay, builder.vz.gay, business.vz.gay, go-blog.vz.gay, localhost
+  assert.equal(normalizeHostnameForScope('desk.vz.gay'), 'desk_vz_gay');
+  assert.equal(normalizeHostnameForScope('games.vz.gay:443'), 'games_vz_gay');
+  assert.equal(normalizeHostnameForScope('https://builder.vz.gay/studio'), 'builder_vz_gay');
+  assert.equal(normalizeHostnameForScope('business.vz.gay'), 'business_vz_gay');
+  assert.equal(normalizeHostnameForScope('go-blog.vz.gay'), 'go_blog_vz_gay');
+  assert.equal(normalizeHostnameForScope('localhost:3000'), 'localhost');
+
+  const deskThemeKey = buildScopedStorageKey(STORAGE_KEY_THEME, 'desk.vz.gay');
+  const gamesThemeKey = buildScopedStorageKey(STORAGE_KEY_THEME, 'games.vz.gay');
+  const builderThemeKey = buildScopedStorageKey(STORAGE_KEY_THEME, 'builder.vz.gay');
+  assert.equal(deskThemeKey, 'desk_vz_gay::vz_builder_theme');
+  assert.equal(gamesThemeKey, 'games_vz_gay::vz_builder_theme');
+  assert.equal(builderThemeKey, 'builder_vz_gay::vz_builder_theme');
+  assert.notEqual(deskThemeKey, builderThemeKey);
+  assert.notEqual(gamesThemeKey, builderThemeKey);
+
+  const deskCookie = buildScopedCookieName(COOKIE_BASE_MEDIA_SESSION, 'desk.vz.gay', { hostPrefix: true });
+  const gamesCookie = buildScopedCookieName(COOKIE_BASE_MEDIA_SESSION, 'games.vz.gay', { hostPrefix: true });
+  const builderCookie = buildScopedCookieName(COOKIE_BASE_MEDIA_SESSION, 'builder.vz.gay', { hostPrefix: true });
+  assert.equal(deskCookie, '__Host-desk_vz_gay__vz_session');
+  assert.equal(gamesCookie, '__Host-games_vz_gay__vz_session');
+  assert.equal(builderCookie, '__Host-builder_vz_gay__vz_session');
+  assert.notEqual(deskCookie, builderCookie);
+  assert.notEqual(gamesCookie, builderCookie);
+
+  // 2. Scoped storage read/write/clear isolation on an in-memory StorageLike mock
+  const storeMap = new Map<string, string>();
+  const mockStorage: StorageLike = {
+    get length() {
+      return storeMap.size;
+    },
+    key(index: number) {
+      return Array.from(storeMap.keys())[index] ?? null;
+    },
+    getItem(key: string) {
+      return storeMap.get(key) ?? null;
+    },
+    setItem(key: string, value: string) {
+      storeMap.set(key, value);
+    },
+    removeItem(key: string) {
+      storeMap.delete(key);
+    },
+  };
+
+  writeScopedStorageItem(mockStorage, STORAGE_KEY_THEME, 'dark', 'builder.vz.gay');
+  writeScopedStorageItem(mockStorage, STORAGE_KEY_EDITOR_SIDEBAR, '1', 'builder.vz.gay');
+  writeScopedStorageItem(mockStorage, STORAGE_KEY_LEGAL_CONSENTS, '{"user":"builder"}', 'builder.vz.gay');
+  writeScopedStorageItem(mockStorage, STORAGE_KEY_LEGAL_CONSENTS, '{"user":"desk"}', 'desk.vz.gay');
+  writeScopedStorageItem(mockStorage, STORAGE_KEY_LEGAL_CONSENTS, '{"user":"games"}', 'games.vz.gay');
+  mockStorage.setItem('a0.spajs.txs.abc', 'stale-token');
+
+  assert.equal(
+    readScopedStorageItem(mockStorage, STORAGE_KEY_LEGAL_CONSENTS, { rawHost: 'builder.vz.gay' }),
+    '{"user":"builder"}'
+  );
+  assert.equal(
+    readScopedStorageItem(mockStorage, STORAGE_KEY_LEGAL_CONSENTS, { rawHost: 'desk.vz.gay' }),
+    '{"user":"desk"}'
+  );
+
+  // Clearing builder.vz.gay wipes its scoped auth/legal state + a0.spajs.* while preserving UI theme and sibling hosts
+  clearScopedStorageForHost(mockStorage, {
+    rawHost: 'builder.vz.gay',
+    preserveBaseKeys: [STORAGE_KEY_THEME, STORAGE_KEY_EDITOR_SIDEBAR],
+    legacyKeysToRemove: [STORAGE_KEY_LEGAL_CONSENTS],
+    legacyPrefixesToRemove: ['a0.spajs.'],
+  });
+
+  assert.equal(
+    readScopedStorageItem(mockStorage, STORAGE_KEY_LEGAL_CONSENTS, { rawHost: 'builder.vz.gay' }),
+    null,
+    'builder.vz.gay scoped legal consent must be cleared on logout'
+  );
+  assert.equal(
+    mockStorage.getItem('a0.spajs.txs.abc'),
+    null,
+    'Stale Auth0 SPA token must be cleared on logout'
+  );
+  assert.equal(
+    readScopedStorageItem(mockStorage, STORAGE_KEY_THEME, { rawHost: 'builder.vz.gay' }),
+    'dark',
+    'Preserved builder theme preference must remain intact'
+  );
+  assert.equal(
+    readScopedStorageItem(mockStorage, STORAGE_KEY_LEGAL_CONSENTS, { rawHost: 'desk.vz.gay' }),
+    '{"user":"desk"}',
+    'Sibling desk.vz.gay storage must never be touched'
+  );
+  assert.equal(
+    readScopedStorageItem(mockStorage, STORAGE_KEY_LEGAL_CONSENTS, { rawHost: 'games.vz.gay' }),
+    '{"user":"games"}',
+    'Sibling games.vz.gay storage must never be touched'
+  );
+
+  // 3. Cross-host session cookie isolation: builder.vz.gay rejects cookies scoped to desk.vz.gay or games.vz.gay
+  const signedVal = await createSignedMediaSessionCookieValue({
+    email: 'author@vz.gay',
+    name: 'VZ Author',
+  });
+  const deskCookieHeader = `${deskCookie}=${encodeURIComponent(signedVal)}`;
+  const gamesCookieHeader = `${gamesCookie}=${encodeURIComponent(signedVal)}`;
+  const builderCookieHeader = `${builderCookie}=${encodeURIComponent(signedVal)}`;
+
+  assert.equal(
+    await verifyMediaSessionFromCookieHeader(deskCookieHeader, 'builder.vz.gay'),
+    null,
+    'builder.vz.gay must reject a session cookie scoped for desk.vz.gay'
+  );
+  assert.equal(
+    await verifyMediaSessionFromCookieHeader(gamesCookieHeader, 'builder.vz.gay'),
+    null,
+    'builder.vz.gay must reject a session cookie scoped for games.vz.gay'
+  );
+  const verifiedBuilder = await verifyMediaSessionFromCookieHeader(
+    builderCookieHeader,
+    'builder.vz.gay'
+  );
+  assert.equal(verifiedBuilder?.email, 'author@vz.gay');
+
+  // 4. Reactive Editor Panel Draft Synchronization (Blog posts)
+  const draftA = {
+    id: 'post-draft-a',
+    title: 'Diary Hari Senin',
+    slug: 'diary-hari-senin',
+    excerpt: 'Kenapa banyak orang tidak suka hari Senin?',
+    content: '## Awal Pekan\n\nHalo kawan-kawan, mari produktif!',
+    imageUrl: '/api/media/asset-cover-1',
+    tags: ['diary', 'senin', 'catatan'],
+    status: 'draft' as const,
+    publishedAt: '2026-11-28T07:00:00.000Z',
+    updatedAt: '2026-11-28T07:05:00.000Z',
+    authorName: 'Nabhan R.',
+    source: 'manual' as const,
+  };
+  const draftB = {
+    id: 'post-draft-b',
+    title: 'Catatan Selasa',
+    slug: 'catatan-selasa',
+    excerpt: 'Ringkasan catatan hari Selasa.',
+    content: 'Konten lengkap hari Selasa.',
+    imageUrl: '',
+    tags: ['selasa'],
+    status: 'published' as const,
+    publishedAt: '2026-11-28T08:00:00.000Z',
+    updatedAt: '2026-11-28T08:10:00.000Z',
+    authorName: 'Tim Editorial',
+    source: 'manual' as const,
+  };
+
+  // Selecting draft A from an empty editor populates ALL fields (title, slug, content, metadata)
+  const emptyForm = createEmptyBlogDraftForm('Default Author');
+  const selectASync = resolveBlogDraftEditorSync({
+    selectedPostId: draftA.id,
+    posts: [draftA, draftB],
+    currentForm: emptyForm,
+    isDirty: false,
+    lastSyncedSignature: null,
+    defaultAuthorName: 'Default Author',
+  });
+  assert.equal(selectASync.shouldUpdate, true);
+  assert.equal(selectASync.resetSelection, false);
+  assert.equal(selectASync.nextForm.editingPostId, 'post-draft-a');
+  assert.equal(selectASync.nextForm.title, 'Diary Hari Senin');
+  assert.equal(selectASync.nextForm.slug, 'diary-hari-senin');
+  assert.equal(selectASync.nextForm.excerpt, 'Kenapa banyak orang tidak suka hari Senin?');
+  assert.equal(selectASync.nextForm.content, '## Awal Pekan\n\nHalo kawan-kawan, mari produktif!');
+  assert.equal(selectASync.nextForm.imageUrl, '/api/media/asset-cover-1');
+  assert.equal(selectASync.nextForm.tags, 'diary, senin, catatan');
+  assert.equal(selectASync.nextForm.authorName, 'Nabhan R.');
+  assert.equal(selectASync.nextForm.status, 'draft');
+
+  // Active unsaved typing on draft A is preserved when store hasn't switched selection
+  const editedForm = { ...selectASync.nextForm, title: 'Diary Hari Senin (Revisi)' };
+  const dirtyPreserve = resolveBlogDraftEditorSync({
+    selectedPostId: draftA.id,
+    posts: [{ ...draftA, updatedAt: '2026-11-28T07:15:00.000Z' }, draftB],
+    currentForm: editedForm,
+    isDirty: true,
+    lastSyncedSignature: selectASync.nextSignature,
+  });
+  assert.equal(dirtyPreserve.shouldUpdate, false);
+  assert.equal(dirtyPreserve.nextForm.title, 'Diary Hari Senin (Revisi)');
+
+  // Store re-hydration (e.g., draft toggled to published) refreshes clean editor form
+  const publishedDraftA = { ...draftA, status: 'published' as const, updatedAt: '2026-11-28T07:20:00.000Z' };
+  const statusSync = resolveBlogDraftEditorSync({
+    selectedPostId: draftA.id,
+    posts: [publishedDraftA, draftB],
+    currentForm: populateBlogDraftFormFromPost(draftA),
+    isDirty: false,
+    lastSyncedSignature: computeBlogPostStoreSignature(draftA),
+  });
+  assert.equal(statusSync.shouldUpdate, true);
+  assert.equal(statusSync.nextForm.status, 'published');
+
+  // Switching to draft B immediately replaces form fields even if previous form was dirty
+  const switchBSync = resolveBlogDraftEditorSync({
+    selectedPostId: draftB.id,
+    posts: [draftA, draftB],
+    currentForm: editedForm,
+    isDirty: true,
+    lastSyncedSignature: selectASync.nextSignature,
+  });
+  assert.equal(switchBSync.shouldUpdate, true);
+  assert.equal(switchBSync.nextForm.editingPostId, 'post-draft-b');
+  assert.equal(switchBSync.nextForm.title, 'Catatan Selasa');
+  assert.equal(switchBSync.nextForm.authorName, 'Tim Editorial');
+
+  // Deleting the selected draft cleanly resets the form
+  const deletedSync = resolveBlogDraftEditorSync({
+    selectedPostId: draftB.id,
+    posts: [draftA],
+    currentForm: switchBSync.nextForm,
+    isDirty: false,
+    lastSyncedSignature: switchBSync.nextSignature,
+    defaultAuthorName: 'Fallback Author',
+  });
+  assert.equal(deletedSync.shouldUpdate, true);
+  assert.equal(deletedSync.resetSelection, true);
+  assert.equal(deletedSync.nextForm.editingPostId, null);
+  assert.equal(deletedSync.nextForm.title, '');
+  assert.equal(deletedSync.nextForm.authorName, 'Fallback Author');
+
+  // 5. Product Editor Synchronization
+  const productA = {
+    id: 'prod-1',
+    sku: 'SKU-01',
+    name: 'Kopi Arabika Gayo',
+    category: 'Minuman',
+    priceIdr: 85000,
+    stock: 15,
+    imageUrl: '/api/media/kopi-1',
+    summary: 'Single origin Aceh Gayo 250gr.',
+    status: 'active' as const,
+  };
+  const prodSync = resolveProductEditorSync({
+    selectedProductId: productA.id,
+    products: [productA],
+    currentForm: createEmptyProductDraftForm(),
+    isDirty: false,
+    lastSyncedSignature: null,
+  });
+  assert.equal(prodSync.shouldUpdate, true);
+  assert.equal(prodSync.nextForm.name, 'Kopi Arabika Gayo');
+  assert.equal(prodSync.nextForm.sku, 'SKU-01');
+  assert.equal(prodSync.nextForm.price, '85000');
+  assert.equal(
+    computeProductStoreSignature(productA),
+    prodSync.nextSignature
+  );
+  assert.equal(populateProductDraftFormFromStore(productA).summary, 'Single origin Aceh Gayo 250gr.');
+
+  // 6. Top changelog entry is v0.7.5-dev
+  assert.equal(CHANGELOG_ENTRIES[0].version, 'v0.7.5-dev');
+});
+
 
 
 
