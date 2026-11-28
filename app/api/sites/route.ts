@@ -253,7 +253,12 @@ export async function POST(req: NextRequest) {
     });
 
     if (!liveAvailability.canProceed) {
-      const statusCode = liveAvailability.status === 'taken' ? 409 : 400;
+      const statusCode =
+        liveAvailability.status === 'warning'
+          ? 503
+          : liveAvailability.status === 'taken'
+            ? 409
+            : 400;
       return NextResponse.json(
         {
           error: liveAvailability.message,

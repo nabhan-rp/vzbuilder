@@ -561,6 +561,7 @@ export interface SubdomainDnsProbeSummary {
   aaaaRecords: string[];
   cnameRecords: string[];
   matchesWildcardBaseline: boolean;
+  retried?: boolean;
   latencyMs: number;
 }
 
@@ -574,6 +575,9 @@ export interface SubdomainHttpProbeSummary {
   titlePreview?: string | null;
   redirectLocation?: string | null;
   serverHeader?: string | null;
+  vzTenantStatus?: 'unclaimed' | 'active' | null;
+  isVzUnclaimedPage?: boolean;
+  retried?: boolean;
   matchesWildcardBaseline: boolean;
   latencyMs: number;
 }

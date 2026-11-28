@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  ExternalLink,
   Loader2,
   RefreshCw,
   ShieldAlert,
@@ -56,62 +57,122 @@ export function SubdomainAvailabilityStatus({
   const normalized = sanitizeSlug(rawTrimmed);
   const shouldQuery = rawTrimmed.startsWith('_') || normalized.length >= 3;
 
-  const runCheck = useCallback(async () => {
-    if (!shouldQuery) {
-      setResult(null);
-      setNetworkError(null);
-      setChecking(false);
-      onStateChangeRef.current?.({ checking: false, result: null });
-      return;
-    }
+  const buildFallbackErrorResult = useCallback(
+    (message: string): SubdomainAvailabilityResult => ({
+      hostname: normalized ? `${normalized}.${rootDomain}` : '',
+      normalizedSlug: normalized,
+      rootDomain,
+      status: 'warning',
+      canProceed: false,
+      reasonCode: 'PROBE_TIMEOUT_WARNING',
+      message,
+      internalTaken: false,
+      wildcardDetected: false,
+      dns: {
+        checked: false,
+        ok: false,
+        timedOut: true,
+        hasRecords: false,
+        aRecords: [],
+        aaaaRecords: [],
+        cnameRecords: [],
+        matchesWildcardBaseline: false,
+        latencyMs: 0,
+      },
+      http: {
+        checked: false,
+        ok: false,
+        timedOut: true,
+        statusCode: null,
+        hasContent: false,
+        bodyBytes: 0,
+        matchesWildcardBaseline: false,
+        latencyMs: 0,
+      },
+      suggestions: [],
+      checkedAt: new Date().toISOString(),
+    }),
+    [normalized, rootDomain]
+  );
 
-    const reqId = ++requestCounterRef.current;
-    setChecking(true);
-    setNetworkError(null);
-    onStateChangeRef.current?.({ checking: true, result: null });
-
-    try {
-      const qs = new URLSearchParams({
-        slug: rawTrimmed,
-        rootDomain,
-        service,
-        accountMode,
-      });
-      if (excludeHostname) {
-        qs.set('excludeHostname', excludeHostname);
-      }
-      const res = await fetch(`/api/subdomains/check?${qs.toString()}`, {
-        method: 'GET',
-        cache: 'no-store',
-      });
-      if (reqId !== requestCounterRef.current) return;
-      if (!res.ok) {
-        const errData = (await res.json().catch(() => ({}))) as { error?: string };
-        setNetworkError(errData.error ?? 'Gagal memeriksa ketersediaan subdomain.');
+  const runCheck = useCallback(
+    async (forceFresh: boolean = false) => {
+      if (!shouldQuery) {
+        setResult(null);
+        setNetworkError(null);
         setChecking(false);
         onStateChangeRef.current?.({ checking: false, result: null });
         return;
       }
-      const data = (await res.json()) as SubdomainAvailabilityResult;
-      if (reqId !== requestCounterRef.current) return;
-      setResult(data);
-      setChecking(false);
-      onStateChangeRef.current?.({ checking: false, result: data });
-    } catch {
-      if (reqId !== requestCounterRef.current) return;
-      setNetworkError(
-        lang === 'id'
-          ? 'Gagal menghubungi API checker subdomain.'
-          : 'Failed to reach subdomain checker API.'
-      );
-      setChecking(false);
-      onStateChangeRef.current?.({ checking: false, result: null });
-    }
-  }, [shouldQuery, rawTrimmed, rootDomain, service, accountMode, excludeHostname, lang]);
+
+      const reqId = ++requestCounterRef.current;
+      setChecking(true);
+      setNetworkError(null);
+      onStateChangeRef.current?.({ checking: true, result: null });
+
+      try {
+        const qs = new URLSearchParams({
+          slug: rawTrimmed,
+          rootDomain,
+          service,
+          accountMode,
+        });
+        if (excludeHostname) {
+          qs.set('excludeHostname', excludeHostname);
+        }
+        if (forceFresh) {
+          qs.set('fresh', '1');
+        }
+        const res = await fetch(`/api/subdomains/check?${qs.toString()}`, {
+          method: 'GET',
+          cache: 'no-store',
+        });
+        if (reqId !== requestCounterRef.current) return;
+        if (!res.ok) {
+          const errData = (await res.json().catch(() => ({}))) as { error?: string };
+          const msg = errData.error ?? 'Gagal memeriksa ketersediaan subdomain. Klik Cek Ulang.';
+          setNetworkError(msg);
+          setChecking(false);
+          onStateChangeRef.current?.({
+            checking: false,
+            result: buildFallbackErrorResult(msg),
+          });
+          return;
+        }
+        const data = (await res.json()) as SubdomainAvailabilityResult;
+        if (reqId !== requestCounterRef.current) return;
+        setResult(data);
+        setChecking(false);
+        onStateChangeRef.current?.({ checking: false, result: data });
+      } catch {
+        if (reqId !== requestCounterRef.current) return;
+        const msg =
+          lang === 'id'
+            ? 'Gagal menghubungi API checker subdomain. Klik Cek Ulang sebelum melanjutkan.'
+            : 'Failed to reach subdomain checker API. Click Re-check before continuing.';
+        setNetworkError(msg);
+        setChecking(false);
+        onStateChangeRef.current?.({
+          checking: false,
+          result: buildFallbackErrorResult(msg),
+        });
+      }
+    },
+    [
+      shouldQuery,
+      rawTrimmed,
+      rootDomain,
+      service,
+      accountMode,
+      excludeHostname,
+      lang,
+      buildFallbackErrorResult,
+    ]
+  );
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      void runCheck();
+      void runCheck(false);
     }, 420);
     return () => clearTimeout(timer);
   }, [runCheck]);
@@ -119,14 +180,15 @@ export function SubdomainAvailabilityStatus({
   if (!shouldQuery) return null;
 
   const isId = lang === 'id';
+  const inspectHostname = result?.hostname || (normalized ? `${normalized}.${rootDomain}` : '');
 
   const statusTone =
-    !result
+    !result && !networkError
       ? 'border-slate-200 dark:border-[#232732] bg-[#FAFAFA] dark:bg-[#0B0D11]'
-      : result.status === 'available'
-        ? 'border-emerald-200 dark:border-emerald-900/50 bg-emerald-50/60 dark:bg-emerald-950/20'
-        : result.status === 'warning'
-          ? 'border-amber-200 dark:border-amber-900/50 bg-amber-50/70 dark:bg-amber-950/25'
+      : networkError || result?.status === 'warning'
+        ? 'border-amber-200 dark:border-amber-900/50 bg-amber-50/70 dark:bg-amber-950/25'
+        : result?.status === 'available'
+          ? 'border-emerald-200 dark:border-emerald-900/50 bg-emerald-50/60 dark:bg-emerald-950/20'
           : 'border-red-200 dark:border-red-900/50 bg-red-50/70 dark:bg-red-950/25';
 
   return (
@@ -134,7 +196,7 @@ export function SubdomainAvailabilityStatus({
       data-testid="subdomain-live-status"
       className={`p-3 rounded-lg border space-y-2 transition-colors ${statusTone}`}
     >
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0 text-xs font-semibold">
           {checking ? (
             <>
@@ -161,7 +223,7 @@ export function SubdomainAvailabilityStatus({
             <>
               <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
               <span className="text-amber-800 dark:text-amber-300">
-                {isId ? 'Peringatan Timeout Probe' : 'Probe Timeout Warning'}
+                {isId ? 'Verifikasi Timeout — Wajib Cek Ulang' : 'Probe Timeout — Re-check Required'}
               </span>
             </>
           ) : result?.status === 'reserved' ? (
@@ -181,15 +243,28 @@ export function SubdomainAvailabilityStatus({
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={() => void runCheck()}
-          disabled={checking}
-          className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#13161C] text-[11px] font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#1E2330] disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <RefreshCw className={`w-3 h-3 ${checking ? 'animate-spin' : ''}`} />
-          <span>{isId ? 'Cek Live' : 'Re-check'}</span>
-        </button>
+        <div className="inline-flex items-center gap-1.5 shrink-0">
+          {inspectHostname && !checking && (
+            <a
+              href={`https://${inspectHostname}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#13161C] text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:border-blue-500 hover:text-blue-600 dark:hover:text-blue-400 whitespace-nowrap"
+            >
+              <ExternalLink className="w-3 h-3" />
+              <span>{isId ? 'Cek di Browser' : 'Open'}</span>
+            </a>
+          )}
+          <button
+            type="button"
+            onClick={() => void runCheck(true)}
+            disabled={checking}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#13161C] text-[11px] font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#1E2330] disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <RefreshCw className={`w-3 h-3 ${checking ? 'animate-spin' : ''}`} />
+            <span>{isId ? 'Cek Ulang' : 'Re-check'}</span>
+          </button>
+        </div>
       </div>
 
       {result && !checking && (
@@ -225,10 +300,18 @@ export function SubdomainAvailabilityStatus({
                   HTTP:{' '}
                   {result.http.timedOut
                     ? 'Timeout'
-                    : result.http.statusCode
-                      ? `${result.http.statusCode} (${result.http.bodyBytes}B · ${result.http.latencyMs}ms)`
-                      : `No Resp (${result.http.latencyMs}ms)`}
+                    : result.http.isVzUnclaimedPage
+                      ? `${result.http.statusCode ?? 404} VZ Unclaimed (${result.http.latencyMs}ms)`
+                      : result.http.statusCode
+                        ? `${result.http.statusCode} (${result.http.bodyBytes}B · ${result.http.latencyMs}ms)`
+                        : `No Resp (${result.http.latencyMs}ms)`}
                 </span>
+              </>
+            )}
+            {(result.dns.retried || result.http.retried) && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>Retry 1×</span>
               </>
             )}
           </div>

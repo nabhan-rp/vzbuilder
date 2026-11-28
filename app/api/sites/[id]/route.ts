@@ -124,13 +124,19 @@ export async function PATCH(
       });
 
       if (!liveAvailability.canProceed) {
+        const statusCode =
+          liveAvailability.status === 'warning'
+            ? 503
+            : liveAvailability.status === 'taken'
+              ? 409
+              : 400;
         return NextResponse.json(
           {
             error: liveAvailability.message,
             code: liveAvailability.reasonCode,
             suggestions: liveAvailability.suggestions,
           },
-          { status: liveAvailability.status === 'taken' ? 409 : 400 }
+          { status: statusCode }
         );
       }
 

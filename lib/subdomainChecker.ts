@@ -15,9 +15,10 @@ import type {
 } from './types';
 
 const STRICT_SUBDOMAIN_LABEL_REGEX = /^[a-z0-9](?:[a-z0-9-]{1,46}[a-z0-9])$/;
-const DEFAULT_PROBE_TIMEOUT_MS = 3200;
+const DEFAULT_PROBE_TIMEOUT_MS = 4500;
 const BASELINE_CACHE_TTL_MS = 60_000;
-const MAX_BODY_READ_BYTES = 4096;
+const MAX_BODY_READ_BYTES = 32_768;
+const RETRY_BACKOFF_MS = 250;
 
 interface DohAnswer {
   data?: string;
@@ -35,6 +36,7 @@ export interface RawDnsProbe {
   aaaaRecords: string[];
   cnameRecords: string[];
   hasRecords: boolean;
+  retried?: boolean;
   latencyMs: number;
 }
 
@@ -47,6 +49,9 @@ export interface RawHttpProbe {
   titlePreview: string | null;
   redirectLocation: string | null;
   serverHeader: string | null;
+  vzTenantStatus?: 'unclaimed' | 'active' | null;
+  isVzUnclaimedPage?: boolean;
+  retried?: boolean;
   fingerprint: string;
   latencyMs: number;
 }
@@ -71,6 +76,10 @@ function getBaselineCache(): Map<WildcardRootDomain, WildcardBaselineSnapshot> {
     globalThis.__vzWildcardBaselineCache = new Map();
   }
   return globalThis.__vzWildcardBaselineCache;
+}
+
+export function clearWildcardBaselineCache(): void {
+  getBaselineCache().clear();
 }
 
 export function isAllowedWildcardRootDomain(
@@ -105,6 +114,20 @@ function setsEqual(a: string[], b: string[]): boolean {
     if (a[i] !== b[i]) return false;
   }
   return true;
+}
+
+function sleep(ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isTransientGatewayStatus(status: number): boolean {
+  return (
+    status === 502 ||
+    status === 503 ||
+    status === 504 ||
+    (status >= 520 && status <= 524)
+  );
 }
 
 async function fetchWithTimeout(
@@ -159,24 +182,11 @@ async function querySingleDohType(
   }
 }
 
-export async function querySubdomainDns(
-  slug: string,
-  rootDomain: WildcardRootDomain,
-  fetchImpl: typeof fetch = fetch,
-  timeoutMs: number = DEFAULT_PROBE_TIMEOUT_MS
+async function runSingleDnsAttempt(
+  hostname: string,
+  timeoutMs: number,
+  fetchImpl: typeof fetch
 ): Promise<RawDnsProbe> {
-  if (!isStrictWildcardHostname(slug, rootDomain)) {
-    return {
-      ok: false,
-      timedOut: false,
-      aRecords: [],
-      aaaaRecords: [],
-      cnameRecords: [],
-      hasRecords: false,
-      latencyMs: 0,
-    };
-  }
-  const hostname = `${slug}.${rootDomain}`;
   const started = Date.now();
   const [aRes, aaaaRes, cnameRes] = await Promise.all([
     querySingleDohType(hostname, 'A', timeoutMs, fetchImpl),
@@ -198,16 +208,63 @@ export async function querySubdomainDns(
     aaaaRecords: aaaaRes.records,
     cnameRecords: cnameRes.records,
     hasRecords,
+    retried: false,
     latencyMs,
   };
 }
 
+export async function querySubdomainDns(
+  slug: string,
+  rootDomain: WildcardRootDomain,
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs: number = DEFAULT_PROBE_TIMEOUT_MS
+): Promise<RawDnsProbe> {
+  if (!isStrictWildcardHostname(slug, rootDomain)) {
+    return {
+      ok: false,
+      timedOut: false,
+      aRecords: [],
+      aaaaRecords: [],
+      cnameRecords: [],
+      hasRecords: false,
+      retried: false,
+      latencyMs: 0,
+    };
+  }
+  const hostname = `${slug}.${rootDomain}`;
+  const first = await runSingleDnsAttempt(hostname, timeoutMs, fetchImpl);
+  if (first.ok) {
+    return first;
+  }
+
+  // Automatic 1x retry on DNS timeout / transient network failure
+  await sleep(timeoutMs < 200 ? 0 : RETRY_BACKOFF_MS);
+  const second = await runSingleDnsAttempt(hostname, timeoutMs, fetchImpl);
+  return {
+    ...second,
+    retried: true,
+    latencyMs: first.latencyMs + second.latencyMs,
+  };
+}
+
+/**
+ * Strips dynamic `<script>`, `<style>`, and HTML comments so Next.js RSC chunks,
+ * nonces, or chunk hashes never cause false mismatches between baseline and target.
+ */
+function stripDynamicHtmlNoise(html: string): string {
+  return html
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<[^>]+>/g, ' ');
+}
+
 function normalizeTextForFingerprint(
-  text: string,
+  html: string,
   hostname: string,
   slug: string
 ): string {
-  return text
+  return stripDynamicHtmlNoise(html)
     .toLowerCase()
     .replaceAll(hostname.toLowerCase(), '<host>')
     .replaceAll(slug.toLowerCase(), '<slug>')
@@ -217,9 +274,72 @@ function normalizeTextForFingerprint(
 }
 
 function extractTitlePreview(html: string): string | null {
-  const match = html.match(/<title[^>]*>([^<]{1,120})<\/title>/i);
+  const match = html.match(/<title[^>]*>([^<]{1,160})<\/title>/i);
   if (!match?.[1]) return null;
   return match[1].replace(/\s+/g, ' ').trim();
+}
+
+export function detectVzUnclaimedResponse(params: {
+  statusCode: number;
+  vzTenantStatusHeader: string | null;
+  openNextHeader: string | null;
+  titlePreview: string | null;
+  rawHtml: string;
+}): boolean {
+  const normalizedHeader = params.vzTenantStatusHeader?.trim().toLowerCase() ?? '';
+  if (normalizedHeader === 'unclaimed') {
+    return true;
+  }
+  if (normalizedHeader === 'active') {
+    return false;
+  }
+
+  const lowerHtml = params.rawHtml.toLowerCase();
+  const lowerTitle = (params.titlePreview ?? '').toLowerCase();
+
+  // Explicit meta or DOM attribute marker emitted by VZ Builder 404 / unclaimed pages
+  if (
+    /<meta[^>]+name=["']vz-tenant-status["'][^>]+content=["']unclaimed["']/i.test(
+      params.rawHtml
+    ) ||
+    /<meta[^>]+content=["']unclaimed["'][^>]+name=["']vz-tenant-status["']/i.test(
+      params.rawHtml
+    ) ||
+    lowerHtml.includes('data-vz-tenant-status="unclaimed"') ||
+    lowerHtml.includes("data-vz-tenant-status='unclaimed'") ||
+    lowerHtml.includes('"vz-tenant-status","content":"unclaimed"')
+  ) {
+    return true;
+  }
+
+  // Deterministic VZ Builder unclaimed screen copy (works for both HTTP 404 and legacy HTTP 200 streaming HTML)
+  const hasUnclaimedHeading = lowerHtml.includes('subdomain belum terdaftar');
+  const hasUnclaimedCta =
+    lowerHtml.includes('subdomain ini tersedia untuk diklaim melalui vz builder') ||
+    lowerHtml.includes('kembali ke vz builder') ||
+    lowerHtml.includes('builder.vz.gay');
+  if (hasUnclaimedHeading && hasUnclaimedCta) {
+    return true;
+  }
+
+  const hasUnclaimedTitle =
+    lowerTitle.includes('subdomain tidak ditemukan') &&
+    (lowerTitle.includes('vz builder') ||
+      Boolean(params.openNextHeader) ||
+      lowerHtml.includes('builder.vz.gay'));
+  if (hasUnclaimedTitle) {
+    return true;
+  }
+
+  // HTTP 404 served directly by VZ Builder OpenNext with no active tenant
+  if (
+    params.statusCode === 404 &&
+    (Boolean(params.openNextHeader) || lowerHtml.includes('builder.vz.gay'))
+  ) {
+    return true;
+  }
+
+  return false;
 }
 
 async function readBoundedText(res: Response): Promise<{ text: string; bytes: number }> {
@@ -275,83 +395,28 @@ function normalizeRedirectLocation(
     .slice(0, 200);
 }
 
-export async function probeSubdomainHttp(
+async function runSingleHttpAttempt(
   slug: string,
   rootDomain: WildcardRootDomain,
-  fetchImpl: typeof fetch = fetch,
-  timeoutMs: number = DEFAULT_PROBE_TIMEOUT_MS
+  fetchImpl: typeof fetch,
+  timeoutMs: number
 ): Promise<RawHttpProbe> {
-  if (!isStrictWildcardHostname(slug, rootDomain)) {
-    return {
-      ok: false,
-      timedOut: false,
-      statusCode: null,
-      hasContent: false,
-      bodyBytes: 0,
-      titlePreview: null,
-      redirectLocation: null,
-      serverHeader: null,
-      fingerprint: '',
-      latencyMs: 0,
-    };
-  }
-
   const hostname = `${slug}.${rootDomain}`;
   const targetUrl = `https://${hostname}/`;
   const started = Date.now();
 
   try {
-    // 1. Lightweight HEAD request first to read HTTP status & headers without full download
-    const headRes = await fetchWithTimeout(
-      targetUrl,
-      {
-        method: 'HEAD',
-        redirect: 'manual',
-        headers: {
-          'User-Agent': 'VZ-Builder-Subdomain-Checker/1.0',
-          Accept: 'text/html,application/json;q=0.9,*/*;q=0.5',
-        },
-      },
-      timeoutMs,
-      fetchImpl
-    );
-
-    const headStatus = headRes.status;
-    const serverHeader = headRes.headers.get('server')?.slice(0, 64) ?? null;
-    const rawLocation = headRes.headers.get('location')?.slice(0, 200) ?? null;
-
-    // 2. For 2xx responses or servers rejecting HEAD (405/501), perform bounded GET to verify real content
-    const shouldInspectBody =
-      (headStatus >= 200 && headStatus < 300) ||
-      headStatus === 405 ||
-      headStatus === 501 ||
-      headStatus === 404;
-
-    if (!shouldInspectBody) {
-      const latencyMs = Math.max(1, Date.now() - started);
-      const normLoc = normalizeRedirectLocation(rawLocation, hostname, slug);
-      return {
-        ok: true,
-        timedOut: false,
-        statusCode: headStatus,
-        hasContent: false,
-        bodyBytes: 0,
-        titlePreview: null,
-        redirectLocation: rawLocation,
-        serverHeader,
-        fingerprint: `${headStatus}|loc:${normLoc ?? ''}`,
-        latencyMs,
-      };
-    }
-
+    // Single-pass bounded GET (up to 32 KB) with manual redirect handling so we avoid
+    // 2x sequential HEAD+GET latency and always capture full Next.js <title> + unclaimed markers.
     const getRes = await fetchWithTimeout(
       targetUrl,
       {
         method: 'GET',
         redirect: 'manual',
         headers: {
-          'User-Agent': 'VZ-Builder-Subdomain-Checker/1.0',
+          'User-Agent': 'VZ-Builder-Subdomain-Checker/2.0',
           Accept: 'text/html,application/json;q=0.9,*/*;q=0.5',
+          'Cache-Control': 'no-cache',
         },
       },
       timeoutMs,
@@ -359,13 +424,95 @@ export async function probeSubdomainHttp(
     );
 
     const statusCode = getRes.status;
-    const getLocation = getRes.headers.get('location')?.slice(0, 200) ?? rawLocation;
-    const getServer = getRes.headers.get('server')?.slice(0, 64) ?? serverHeader;
+    const serverHeader = getRes.headers.get('server')?.slice(0, 64) ?? null;
+    const rawLocation = getRes.headers.get('location')?.slice(0, 200) ?? null;
+    const rawVzStatus = getRes.headers.get('x-vz-tenant-status')?.trim().toLowerCase() ?? null;
+    const vzTenantStatus: 'unclaimed' | 'active' | null =
+      rawVzStatus === 'unclaimed'
+        ? 'unclaimed'
+        : rawVzStatus === 'active'
+          ? 'active'
+          : null;
+    const openNextHeader = getRes.headers.get('x-opennext');
+
+    // Treat transient 502/503/504/520-524 gateway responses as retryable failures
+    if (isTransientGatewayStatus(statusCode)) {
+      const latencyMs = Math.max(1, Date.now() - started);
+      return {
+        ok: false,
+        timedOut: statusCode === 504 || statusCode === 522 || statusCode === 524,
+        statusCode,
+        hasContent: false,
+        bodyBytes: 0,
+        titlePreview: null,
+        redirectLocation: rawLocation,
+        serverHeader,
+        vzTenantStatus,
+        isVzUnclaimedPage: false,
+        retried: false,
+        fingerprint: '',
+        latencyMs,
+      };
+    }
+
+    // For 3xx redirects, don't read body unnecessarily
+    if (statusCode >= 300 && statusCode < 400) {
+      const latencyMs = Math.max(1, Date.now() - started);
+      const normLoc = normalizeRedirectLocation(rawLocation, hostname, slug);
+      return {
+        ok: true,
+        timedOut: false,
+        statusCode,
+        hasContent: false,
+        bodyBytes: 0,
+        titlePreview: null,
+        redirectLocation: rawLocation,
+        serverHeader,
+        vzTenantStatus,
+        isVzUnclaimedPage: false,
+        retried: false,
+        fingerprint: `${statusCode}|loc:${normLoc ?? ''}`,
+        latencyMs,
+      };
+    }
+
+    // Fast path: explicit X-VZ-Tenant-Status: unclaimed header on 404/200 avoids full body dependency
+    if (vzTenantStatus === 'unclaimed') {
+      const latencyMs = Math.max(1, Date.now() - started);
+      return {
+        ok: true,
+        timedOut: false,
+        statusCode,
+        hasContent: true,
+        bodyBytes: 0,
+        titlePreview: null,
+        redirectLocation: rawLocation,
+        serverHeader,
+        vzTenantStatus: 'unclaimed',
+        isVzUnclaimedPage: true,
+        retried: false,
+        fingerprint: `vz-unclaimed|${statusCode}`,
+        latencyMs,
+      };
+    }
+
     const { text, bytes } = await readBoundedText(getRes);
     const trimmed = text.trim();
     const titlePreview = extractTitlePreview(trimmed);
+    const isVzUnclaimedPage = detectVzUnclaimedResponse({
+      statusCode,
+      vzTenantStatusHeader: rawVzStatus,
+      openNextHeader,
+      titlePreview,
+      rawHtml: trimmed,
+    });
     const normalizedSnippet = normalizeTextForFingerprint(trimmed, hostname, slug);
-    const normLoc = normalizeRedirectLocation(getLocation, hostname, slug);
+    const normTitle = (titlePreview ?? '')
+      .toLowerCase()
+      .replaceAll(hostname.toLowerCase(), '<host>')
+      .replaceAll(slug.toLowerCase(), '<slug>')
+      .trim();
+    const normLoc = normalizeRedirectLocation(rawLocation, hostname, slug);
     const latencyMs = Math.max(1, Date.now() - started);
 
     return {
@@ -375,9 +522,14 @@ export async function probeSubdomainHttp(
       hasContent: bytes > 0 && trimmed.length > 0,
       bodyBytes: bytes,
       titlePreview,
-      redirectLocation: getLocation,
-      serverHeader: getServer,
-      fingerprint: `${statusCode}|loc:${normLoc ?? ''}|title:${(titlePreview ?? '').toLowerCase()}|body:${normalizedSnippet.slice(0, 140)}`,
+      redirectLocation: rawLocation,
+      serverHeader,
+      vzTenantStatus: isVzUnclaimedPage ? 'unclaimed' : vzTenantStatus,
+      isVzUnclaimedPage,
+      retried: false,
+      fingerprint: isVzUnclaimedPage
+        ? `vz-unclaimed|${statusCode}`
+        : `${statusCode}|loc:${normLoc ?? ''}|title:${normTitle}|body:${normalizedSnippet.slice(0, 140)}`,
       latencyMs,
     };
   } catch (err) {
@@ -394,10 +546,52 @@ export async function probeSubdomainHttp(
       titlePreview: null,
       redirectLocation: null,
       serverHeader: null,
+      vzTenantStatus: null,
+      isVzUnclaimedPage: false,
+      retried: false,
       fingerprint: '',
       latencyMs,
     };
   }
+}
+
+export async function probeSubdomainHttp(
+  slug: string,
+  rootDomain: WildcardRootDomain,
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs: number = DEFAULT_PROBE_TIMEOUT_MS
+): Promise<RawHttpProbe> {
+  if (!isStrictWildcardHostname(slug, rootDomain)) {
+    return {
+      ok: false,
+      timedOut: false,
+      statusCode: null,
+      hasContent: false,
+      bodyBytes: 0,
+      titlePreview: null,
+      redirectLocation: null,
+      serverHeader: null,
+      vzTenantStatus: null,
+      isVzUnclaimedPage: false,
+      retried: false,
+      fingerprint: '',
+      latencyMs: 0,
+    };
+  }
+
+  const first = await runSingleHttpAttempt(slug, rootDomain, fetchImpl, timeoutMs);
+  if (first.ok) {
+    return first;
+  }
+
+  // Automatic 1x retry on timeout, cold-start transient gateway status, or network error
+  await sleep(timeoutMs < 200 ? 0 : RETRY_BACKOFF_MS);
+  const second = await runSingleHttpAttempt(slug, rootDomain, fetchImpl, timeoutMs);
+  return {
+    ...second,
+    retried: true,
+    latencyMs: first.latencyMs + second.latencyMs,
+  };
 }
 
 export async function getWildcardBaseline(
@@ -408,7 +602,13 @@ export async function getWildcardBaseline(
 ): Promise<WildcardBaselineSnapshot> {
   const cache = getBaselineCache();
   const cached = cache.get(rootDomain);
-  if (!bypassCache && cached && Date.now() - cached.capturedAt < BASELINE_CACHE_TTL_MS) {
+  if (
+    !bypassCache &&
+    cached &&
+    cached.dns.ok &&
+    cached.http.ok &&
+    Date.now() - cached.capturedAt < BASELINE_CACHE_TTL_MS
+  ) {
     return cached;
   }
 
@@ -428,7 +628,8 @@ export async function getWildcardBaseline(
     capturedAt: Date.now(),
   };
 
-  if (!bypassCache) {
+  // Never poison the baseline cache with failed or timed-out probes
+  if (!bypassCache && dns.ok && http.ok) {
     cache.set(rootDomain, snapshot);
   }
   return snapshot;
@@ -487,8 +688,11 @@ function isSameDnsRecordSet(target: RawDnsProbe, baseline: RawDnsProbe): boolean
 }
 
 /**
- * Pure deterministic decision engine combining DNS, HTTP HEAD/GET, and Wildcard Baseline diffing.
- * Exported directly so unit tests can exhaustively verify every decision branch.
+ * Pure deterministic anti-flapping decision engine combining:
+ * 1. Dedicated DNS detection vs validated wildcard baseline
+ * 2. Explicit VZ Builder unclaimed recognition (HTTP 404 + X-VZ-Tenant-Status: unclaimed, plus legacy 200 unclaimed HTML)
+ * 3. External live HTTP 2xx / 3xx site detection
+ * 4. Fail-closed timeout handling after automatic 1x retry (canProceed = false -> mandatory re-check)
  */
 export function evaluateSubdomainSignals(params: {
   slug: string;
@@ -508,12 +712,14 @@ export function evaluateSubdomainSignals(params: {
   const dnsMatchesWildcard = Boolean(
     baseline && baseline.hasWildcardDns && isSameDnsRecordSet(params.dns, baseline.dns)
   );
+  const isVzUnclaimed = Boolean(params.http.ok && params.http.isVzUnclaimedPage);
   const httpMatchesWildcard = Boolean(
-    baseline &&
-      baseline.http.ok &&
-      params.http.ok &&
-      params.http.fingerprint.length > 0 &&
-      params.http.fingerprint === baseline.http.fingerprint
+    isVzUnclaimed ||
+      (baseline &&
+        baseline.http.ok &&
+        params.http.ok &&
+        params.http.fingerprint.length > 0 &&
+        params.http.fingerprint === baseline.http.fingerprint)
   );
 
   const dnsSummary: SubdomainDnsProbeSummary = {
@@ -525,6 +731,7 @@ export function evaluateSubdomainSignals(params: {
     aaaaRecords: params.dns.aaaaRecords,
     cnameRecords: params.dns.cnameRecords,
     matchesWildcardBaseline: dnsMatchesWildcard,
+    retried: Boolean(params.dns.retried),
     latencyMs: params.dns.latencyMs,
   };
 
@@ -538,6 +745,9 @@ export function evaluateSubdomainSignals(params: {
     titlePreview: params.http.titlePreview,
     redirectLocation: params.http.redirectLocation,
     serverHeader: params.http.serverHeader,
+    vzTenantStatus: params.http.vzTenantStatus ?? (isVzUnclaimed ? 'unclaimed' : null),
+    isVzUnclaimedPage: isVzUnclaimed,
+    retried: Boolean(params.http.retried),
     matchesWildcardBaseline: httpMatchesWildcard,
     latencyMs: params.http.latencyMs,
   };
@@ -548,55 +758,8 @@ export function evaluateSubdomainSignals(params: {
     params.existingHostnames
   );
 
-  // 1. Live HTTP 2xx with real content differing from wildcard baseline -> TAKEN
-  const httpIs2xx =
-    params.http.ok &&
-    params.http.statusCode !== null &&
-    params.http.statusCode >= 200 &&
-    params.http.statusCode < 300;
-  if (httpIs2xx && params.http.hasContent && !httpMatchesWildcard) {
-    return {
-      hostname,
-      normalizedSlug,
-      rootDomain: params.rootDomain,
-      status: 'taken',
-      canProceed: false,
-      reasonCode: 'TAKEN_LIVE_HTTP',
-      message: `Subdomain "${hostname}" sudah aktif (HTTP ${params.http.statusCode} dengan konten ${params.http.bodyBytes} B yang berbeda dari fallback wildcard).`,
-      internalTaken: false,
-      wildcardDetected,
-      dns: dnsSummary,
-      http: httpSummary,
-      suggestions,
-      checkedAt,
-    };
-  }
-
-  // 2. Live HTTP 3xx redirect pointing to a distinct destination vs wildcard baseline -> TAKEN
-  const httpIs3xx =
-    params.http.ok &&
-    params.http.statusCode !== null &&
-    params.http.statusCode >= 300 &&
-    params.http.statusCode < 400;
-  if (httpIs3xx && params.http.redirectLocation && !httpMatchesWildcard) {
-    return {
-      hostname,
-      normalizedSlug,
-      rootDomain: params.rootDomain,
-      status: 'taken',
-      canProceed: false,
-      reasonCode: 'TAKEN_LIVE_REDIRECT',
-      message: `Subdomain "${hostname}" sudah digunakan sebagai pengalihan aktif (HTTP ${params.http.statusCode}).`,
-      internalTaken: false,
-      wildcardDetected,
-      dns: dnsSummary,
-      http: httpSummary,
-      suggestions,
-      checkedAt,
-    };
-  }
-
-  // 3. Dedicated DNS record (CNAME / A / AAAA) distinct from wildcard baseline -> TAKEN
+  // 1. Dedicated DNS record (CNAME / A / AAAA) distinct from wildcard baseline -> TAKEN
+  //    Evaluated BEFORE HTTP unclaimed checks so a dedicated external DNS record cannot be bypassed.
   if (params.dns.ok && params.dns.hasRecords && !dnsMatchesWildcard) {
     const primaryRecord =
       params.dns.cnameRecords[0] ?? params.dns.aRecords[0] ?? params.dns.aaaaRecords[0] ?? 'DNS';
@@ -617,16 +780,38 @@ export function evaluateSubdomainSignals(params: {
     };
   }
 
-  // 4. Both DNS and HTTP probes failed or timed out -> WARNING (canProceed = true per user choice)
-  if (!params.dns.ok && !params.http.ok) {
+  // 2. Explicit VZ Builder Unclaimed response (HTTP 404 + X-VZ-Tenant-Status: unclaimed, or VZ unclaimed HTML)
+  //    Only succeeds when DNS also resolved cleanly (no DNS timeout).
+  if (isVzUnclaimed) {
+    if (!params.dns.ok) {
+      return {
+        hostname,
+        normalizedSlug,
+        rootDomain: params.rootDomain,
+        status: 'warning',
+        canProceed: false,
+        reasonCode: 'PROBE_TIMEOUT_WARNING',
+        message: `Verifikasi DNS ke "${hostname}" belum tuntas meski sudah dicoba ulang otomatis 1×. Klik Cek Ulang sebelum melanjutkan.`,
+        internalTaken: false,
+        wildcardDetected,
+        dns: dnsSummary,
+        http: httpSummary,
+        suggestions: [],
+        checkedAt,
+      };
+    }
+
     return {
       hostname,
       normalizedSlug,
       rootDomain: params.rootDomain,
-      status: 'warning',
+      status: 'available',
       canProceed: true,
-      reasonCode: 'PROBE_TIMEOUT_WARNING',
-      message: `Probe DNS/HTTP ke "${hostname}" mengalami timeout atau kendala jaringan. Pemeriksaan lokal & daftar reserved lolos — Anda tetap bisa melanjutkan dengan hati-hati.`,
+      reasonCode: 'AVAILABLE',
+      message:
+        params.http.statusCode === 404
+          ? `Subdomain "${hostname}" tersedia (terverifikasi HTTP 404 unclaimed oleh VZ Builder).`
+          : `Subdomain "${hostname}" tersedia (terverifikasi halaman belum terdaftar VZ Builder).`,
       internalTaken: false,
       wildcardDetected,
       dns: dnsSummary,
@@ -636,7 +821,131 @@ export function evaluateSubdomainSignals(params: {
     };
   }
 
-  // 5. Available!
+  // 3. Live HTTP 2xx with real non-VZ-Unclaimed content
+  const httpIs2xx =
+    params.http.ok &&
+    params.http.statusCode !== null &&
+    params.http.statusCode >= 200 &&
+    params.http.statusCode < 300;
+  if (httpIs2xx && params.http.hasContent && !httpMatchesWildcard) {
+    // Anti-flapping guard: if DNS matches wildcard but the baseline HTTP probe failed/timed out,
+    // never falsely mark as TAKEN_LIVE_HTTP — ask the user to re-check instead!
+    if (wildcardDetected && (!baseline || !baseline.http.ok)) {
+      return {
+        hostname,
+        normalizedSlug,
+        rootDomain: params.rootDomain,
+        status: 'warning',
+        canProceed: false,
+        reasonCode: 'PROBE_TIMEOUT_WARNING',
+        message: `Baseline wildcard untuk *.${params.rootDomain} mengalami timeout setelah 1× retry otomatis sehingga status HTTP belum dapat dipastikan. Klik Cek Ulang sebelum melanjutkan.`,
+        internalTaken: false,
+        wildcardDetected,
+        dns: dnsSummary,
+        http: httpSummary,
+        suggestions: [],
+        checkedAt,
+      };
+    }
+
+    return {
+      hostname,
+      normalizedSlug,
+      rootDomain: params.rootDomain,
+      status: 'taken',
+      canProceed: false,
+      reasonCode: 'TAKEN_LIVE_HTTP',
+      message: `Subdomain "${hostname}" sudah aktif digunakan layanan eksternal (HTTP ${params.http.statusCode}, ${params.http.bodyBytes} B).`,
+      internalTaken: false,
+      wildcardDetected,
+      dns: dnsSummary,
+      http: httpSummary,
+      suggestions,
+      checkedAt,
+    };
+  }
+
+  // 4. Live HTTP 3xx redirect pointing to a distinct destination vs wildcard baseline -> TAKEN
+  const httpIs3xx =
+    params.http.ok &&
+    params.http.statusCode !== null &&
+    params.http.statusCode >= 300 &&
+    params.http.statusCode < 400;
+  if (httpIs3xx && params.http.redirectLocation && !httpMatchesWildcard) {
+    if (wildcardDetected && (!baseline || !baseline.http.ok)) {
+      return {
+        hostname,
+        normalizedSlug,
+        rootDomain: params.rootDomain,
+        status: 'warning',
+        canProceed: false,
+        reasonCode: 'PROBE_TIMEOUT_WARNING',
+        message: `Baseline wildcard untuk *.${params.rootDomain} mengalami timeout setelah 1× retry otomatis. Klik Cek Ulang sebelum melanjutkan.`,
+        internalTaken: false,
+        wildcardDetected,
+        dns: dnsSummary,
+        http: httpSummary,
+        suggestions: [],
+        checkedAt,
+      };
+    }
+
+    return {
+      hostname,
+      normalizedSlug,
+      rootDomain: params.rootDomain,
+      status: 'taken',
+      canProceed: false,
+      reasonCode: 'TAKEN_LIVE_REDIRECT',
+      message: `Subdomain "${hostname}" sudah digunakan sebagai pengalihan aktif (HTTP ${params.http.statusCode}).`,
+      internalTaken: false,
+      wildcardDetected,
+      dns: dnsSummary,
+      http: httpSummary,
+      suggestions,
+      checkedAt,
+    };
+  }
+
+  // 5. Non-wildcard NXDOMAIN: DNS resolved cleanly with NO records, so HTTP naturally cannot connect -> AVAILABLE
+  if (params.dns.ok && !params.dns.hasRecords && !params.http.ok && !params.http.timedOut) {
+    return {
+      hostname,
+      normalizedSlug,
+      rootDomain: params.rootDomain,
+      status: 'available',
+      canProceed: true,
+      reasonCode: 'AVAILABLE',
+      message: `Subdomain "${hostname}" tersedia dan siap digunakan.`,
+      internalTaken: false,
+      wildcardDetected,
+      dns: dnsSummary,
+      http: httpSummary,
+      suggestions: [],
+      checkedAt,
+    };
+  }
+
+  // 6. Probe timeout / failure after automatic 1x retry -> WARNING (fail-closed: mandatory re-check)
+  if (!params.dns.ok || !params.http.ok) {
+    return {
+      hostname,
+      normalizedSlug,
+      rootDomain: params.rootDomain,
+      status: 'warning',
+      canProceed: false,
+      reasonCode: 'PROBE_TIMEOUT_WARNING',
+      message: `Probe DNS/HTTP ke "${hostname}" mengalami timeout atau kendala jaringan setelah 1× retry otomatis. Klik Cek Ulang sebelum melanjutkan.`,
+      internalTaken: false,
+      wildcardDetected,
+      dns: dnsSummary,
+      http: httpSummary,
+      suggestions: [],
+      checkedAt,
+    };
+  }
+
+  // 7. Available! (HTTP 404/410 or matches validated wildcard baseline)
   return {
     hostname,
     normalizedSlug,
@@ -666,6 +975,7 @@ function emptyDnsSummary(): SubdomainDnsProbeSummary {
     aaaaRecords: [],
     cnameRecords: [],
     matchesWildcardBaseline: false,
+    retried: false,
     latencyMs: 0,
   };
 }
@@ -681,6 +991,9 @@ function emptyHttpSummary(): SubdomainHttpProbeSummary {
     titlePreview: null,
     redirectLocation: null,
     serverHeader: null,
+    vzTenantStatus: null,
+    isVzUnclaimedPage: false,
+    retried: false,
     matchesWildcardBaseline: false,
     latencyMs: 0,
   };
@@ -838,7 +1151,7 @@ export async function checkSubdomainAvailability(params: {
     };
   }
 
-  // 5. Live DNS + HTTP HEAD/GET + Wildcard Baseline comparison
+  // 5. Live DNS + Single-Pass 32 KB HTTP + Validated Wildcard Baseline comparison (with automatic 1x retry)
   const fetchImpl = params.fetchImpl ?? fetch;
   const timeoutMs = params.timeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS;
   const [dns, http, baseline] = await Promise.all([

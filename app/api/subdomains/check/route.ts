@@ -39,6 +39,7 @@ export async function GET(req: NextRequest) {
       : undefined;
 
   const excludeHostname = searchParams.get('excludeHostname')?.trim() || undefined;
+  const bypassBaselineCache = searchParams.get('fresh') === '1';
   const { activeHostnames, recycledHostnames } = await listAllClaimedHostnames();
 
   const result = await checkSubdomainAvailability({
@@ -49,6 +50,7 @@ export async function GET(req: NextRequest) {
     existingHostnames: activeHostnames,
     recycledHostnames,
     excludeHostname,
+    bypassBaselineCache,
   });
 
   return NextResponse.json(result, {

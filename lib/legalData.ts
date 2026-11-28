@@ -178,6 +178,32 @@ export const LEGAL_DOCS: Record<
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: 'v0.7.1-dev',
+    date: '2026-11-28',
+    status: 'under_development',
+    category: 'security',
+    title: {
+      id: 'Perbaikan Anti-Flapping Subdomain Checker, HTTP 404 Unclaimed & Auto-Retry 1×',
+      en: 'Anti-Flapping Subdomain Checker, HTTP 404 Unclaimed & 1× Auto-Retry Fix',
+    },
+    summary: {
+      id: 'Menghilangkan hasil cek subdomain yang berubah-ubah pada zona wildcard (*.orgz.top, *.kaca.blog, *.kopi.pw, *.jajanan.online) melalui respons HTTP 404 + header X-VZ-Tenant-Status: unclaimed, pembacaan cerdas 32 KB sekali jalan, dan retry otomatis 1×.',
+      en: 'Eliminates inconsistent/flapping subdomain checks on wildcard-proxied zones via explicit HTTP 404 + X-VZ-Tenant-Status: unclaimed headers, single-pass 32 KB smart HTML inspection, and automatic 1× retry with mandatory re-check on timeout.',
+    },
+    items: {
+      id: [
+        'Halaman "Subdomain Belum Terdaftar" pada /preview/[host] dan Cloudflare Edge Worker kini mengembalikan HTTP 404 disertai header X-VZ-Tenant-Status: unclaimed dan X-Robots-Tag: noindex, nofollow.',
+        'Subdomain Checker diperbarui ke permintaan GET tunggal hingga 32 KB dengan pengenalan eksplisit halaman unclaimed VZ Builder serta pencegahan cache baseline yang gagal/timeout.',
+        'Ditambahkan retry otomatis 1× untuk DNS/HTTP probe; jika tetap timeout setelah retry, sistem menahan proses (wajib klik Cek Ulang) dan menyediakan tautan Buka di Browser.',
+      ],
+      en: [
+        'Unregistered subdomains on /preview/[host] and Cloudflare Edge Worker now return HTTP 404 with X-VZ-Tenant-Status: unclaimed and X-Robots-Tag: noindex, nofollow headers.',
+        'Upgraded Subdomain Checker to single-pass 32 KB bounded GET with explicit VZ Builder unclaimed detection, script-stripped structural fingerprinting, and non-poisoning baseline cache.',
+        'Added automatic 1× retry for DNS/HTTP probes; persistent timeouts fail closed with a mandatory Re-check button plus a direct Open in Browser link.',
+      ],
+    },
+  },
+  {
     version: 'v0.7.0-dev',
     date: '2026-11-28',
     status: 'under_development',

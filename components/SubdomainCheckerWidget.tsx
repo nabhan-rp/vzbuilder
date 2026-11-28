@@ -5,7 +5,9 @@ import {
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
+  ExternalLink,
   Loader2,
+  RefreshCw,
   Search,
   ShieldAlert,
   ShieldCheck,
@@ -45,7 +47,11 @@ export function SubdomainCheckerWidget({
   const [result, setResult] = useState<SubdomainAvailabilityResult | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const runProbe = async (targetSlug: string, targetRoot: WildcardRootDomain) => {
+  const runProbe = async (
+    targetSlug: string,
+    targetRoot: WildcardRootDomain,
+    forceFresh: boolean = true
+  ) => {
     const trimmed = targetSlug.trim();
     if (!trimmed) {
       setError(
@@ -64,6 +70,9 @@ export function SubdomainCheckerWidget({
         slug: trimmed,
         rootDomain: targetRoot,
       });
+      if (forceFresh) {
+        qs.set('fresh', '1');
+      }
       const res = await fetch(`/api/subdomains/check?${qs.toString()}`, {
         method: 'GET',
         cache: 'no-store',
@@ -88,7 +97,7 @@ export function SubdomainCheckerWidget({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    void runProbe(slugInput, rootDomain);
+    void runProbe(slugInput, rootDomain, true);
   };
 
   return (
@@ -105,13 +114,13 @@ export function SubdomainCheckerWidget({
           </h2>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
             {isId
-              ? 'Verifikasi langsung lintas Database Internal, Guard Reserved Sistem, DNS-over-HTTPS, dan HTTP Ping (200/3xx vs baseline wildcard).'
-              : 'Live check across Internal DB, System Reserved Guard, DNS-over-HTTPS, and HTTP Ping (200/3xx vs wildcard baseline).'}
+              ? 'Verifikasi anti-flapping lintas Database Internal, Guard Reserved, DNS-over-HTTPS, dan HTTP 404/Unclaimed dengan retry otomatis 1×.'
+              : 'Anti-flapping verification across Internal DB, Reserved Guard, DNS-over-HTTPS, and HTTP 404/Unclaimed detection with 1× auto-retry.'}
           </p>
         </div>
         <span className="inline-flex items-center gap-1.5 text-[11px] font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
           <ShieldCheck className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-          <span>DNS + HTTP + Wildcard Baseline</span>
+          <span>DNS + HTTP Smart + Retry 1×</span>
         </span>
       </div>
 
@@ -207,8 +216,8 @@ export function SubdomainCheckerWidget({
                         : 'Available'
                       : result.status === 'warning'
                         ? isId
-                          ? 'Peringatan Timeout'
-                          : 'Timeout Warning'
+                          ? 'Timeout — Wajib Cek Ulang'
+                          : 'Timeout — Re-check Required'
                         : result.status === 'reserved'
                           ? isId
                             ? 'Dicadangkan Sistem'
@@ -228,22 +237,48 @@ export function SubdomainCheckerWidget({
               </div>
             </div>
 
-            {result.canProceed && result.normalizedSlug && (
-              <button
-                type="button"
-                onClick={() =>
-                  onUseSubdomain({
-                    service: inferServiceForRootDomain(result.rootDomain),
-                    slug: result.normalizedSlug,
-                    rootDomain: result.rootDomain,
-                  })
-                }
-                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <span>{isId ? 'Gunakan & Buat Situs' : 'Use & Create Site'}</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            )}
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {result.hostname && (
+                <a
+                  href={`https://${result.hostname}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] hover:border-blue-500 text-slate-700 dark:text-slate-200 text-xs font-medium whitespace-nowrap"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>{isId ? 'Buka di Browser' : 'Open in Browser'}</span>
+                </a>
+              )}
+
+              {result.status === 'warning' && (
+                <button
+                  type="button"
+                  disabled={checking}
+                  onClick={() => void runProbe(slugInput, rootDomain, true)}
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-xs font-semibold whitespace-nowrap cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${checking ? 'animate-spin' : ''}`} />
+                  <span>{isId ? 'Cek Ulang' : 'Re-check'}</span>
+                </button>
+              )}
+
+              {result.canProceed && result.normalizedSlug && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUseSubdomain({
+                      service: inferServiceForRootDomain(result.rootDomain),
+                      slug: result.normalizedSlug,
+                      rootDomain: result.rootDomain,
+                    })
+                  }
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <span>{isId ? 'Gunakan & Buat Situs' : 'Use & Create Site'}</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
           </div>
 
           {/* 4-Signal Diagnostic Grid (clean hairline separators, no nested bordered cards) */}
@@ -284,16 +319,18 @@ export function SubdomainCheckerWidget({
             </div>
             <div>
               <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                HTTP Header &amp; Ping
+                HTTP Header &amp; Smart Probe
               </div>
               <div className="mt-0.5 font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
                 {!result.http.checked
                   ? 'Dilewati'
                   : result.http.timedOut
-                    ? `Timeout · ${result.http.latencyMs} ms`
-                    : result.http.statusCode
-                      ? `HTTP ${result.http.statusCode} · ${result.http.bodyBytes} B · ${result.http.latencyMs} ms`
-                      : `Tanpa Respons · ${result.http.latencyMs} ms`}
+                    ? `Timeout${result.http.retried ? ' (Retry 1×)' : ''} · ${result.http.latencyMs} ms`
+                    : result.http.isVzUnclaimedPage
+                      ? `HTTP ${result.http.statusCode ?? 404} · VZ Unclaimed · ${result.http.latencyMs} ms`
+                      : result.http.statusCode
+                        ? `HTTP ${result.http.statusCode} · ${result.http.bodyBytes} B · ${result.http.latencyMs} ms`
+                        : `Tanpa Respons · ${result.http.latencyMs} ms`}
               </div>
             </div>
           </div>
@@ -309,7 +346,7 @@ export function SubdomainCheckerWidget({
                   type="button"
                   onClick={() => {
                     setSlugInput(alt);
-                    void runProbe(alt, rootDomain);
+                    void runProbe(alt, rootDomain, true);
                   }}
                   className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-[#2A303E] hover:border-blue-500 font-mono text-xs text-blue-700 dark:text-blue-300 cursor-pointer"
                 >

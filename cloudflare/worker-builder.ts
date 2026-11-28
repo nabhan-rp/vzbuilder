@@ -548,6 +548,31 @@ const worker = {
       try {
         const ssrResponse = await openNextWorker.fetch(rewrittenReq, env, ctx);
         if (ssrResponse.status < 500 || !edgeSite) {
+          const responseHeaders = new Headers(ssrResponse.headers);
+          const isUnclaimed =
+            !edgeSite &&
+            (ssrResponse.status === 404 ||
+              responseHeaders.get('x-vz-tenant-status')?.toLowerCase() === 'unclaimed');
+
+          if (isUnclaimed) {
+            responseHeaders.set('X-VZ-Tenant-Status', 'unclaimed');
+            responseHeaders.set('X-Robots-Tag', 'noindex, nofollow');
+            return new Response(ssrResponse.body, {
+              status: 404,
+              statusText: 'Not Found',
+              headers: responseHeaders,
+            });
+          }
+
+          if (edgeSite && ssrResponse.status >= 200 && ssrResponse.status < 400) {
+            responseHeaders.set('X-VZ-Tenant-Status', 'active');
+            return new Response(ssrResponse.body, {
+              status: ssrResponse.status,
+              statusText: ssrResponse.statusText,
+              headers: responseHeaders,
+            });
+          }
+
           return ssrResponse;
         }
       } catch {
@@ -561,11 +586,24 @@ const worker = {
             'Cache-Control': 'public, max-age=60, s-maxage=300',
             'X-VZ-Service': edgeSite.service,
             'X-VZ-Render-Mode': 'edge-fallback',
+            'X-VZ-Tenant-Status': 'active',
           },
         });
       }
 
-      return new Response('Tenant site temporarily unavailable.', { status: 503 });
+      const safeHostText = escapeXml(tenantHostname);
+      return new Response(
+        `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex, nofollow"><meta name="vz-tenant-status" content="unclaimed"><title>${safeHostText} — Subdomain Tidak Ditemukan · VZ Builder</title></head><body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:system-ui,-apple-system,sans-serif;background:#fafafa;color:#0f172a;padding:24px"><main data-vz-tenant-status="unclaimed" style="max-width:420px;width:100%;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:24px;text-align:center"><p style="font-family:monospace;font-size:12px;color:#2563eb;margin:0 0 12px">${safeHostText}</p><h1 style="font-size:20px;margin:0 0 8px">Subdomain Belum Terdaftar</h1><p style="font-size:13px;color:#475569;margin:0 0 18px">Subdomain ini tersedia untuk diklaim melalui VZ Builder (builder.vz.gay).</p><a href="https://builder.vz.gay" style="display:inline-block;padding:10px 16px;border-radius:8px;background:#2563eb;color:#fff;font-size:12px;font-weight:600;text-decoration:none">Kembali ke VZ Builder</a></main></body></html>`,
+        {
+          status: 404,
+          headers: {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'no-store',
+            'X-VZ-Tenant-Status': 'unclaimed',
+            'X-Robots-Tag': 'noindex, nofollow',
+          },
+        }
+      );
     }
 
     // 3. Real-Time Collaborative WebSocket Room via Durable Objects (`/api/collab/ws?siteId=...&shareToken=...`)

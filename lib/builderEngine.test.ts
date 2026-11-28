@@ -19,6 +19,8 @@ import {
 import {
   buildSubdomainSuggestions,
   checkSubdomainAvailability,
+  clearWildcardBaselineCache,
+  detectVzUnclaimedResponse,
   evaluateSubdomainSignals,
 } from './subdomainChecker';
 import { summarizeServiceHealth } from './serviceHealth';
@@ -1640,7 +1642,7 @@ test('Subdomain Availability Checker distinguishes wildcard baseline fallback vs
   assert.equal(takenDedicatedDns.reasonCode, 'TAKEN_LIVE_DNS');
   assert.equal(takenDedicatedDns.canProceed, false);
 
-  // 5. Both DNS & HTTP timed out -> WARNING (canProceed = true per user choice)
+  // 5. Both DNS & HTTP timed out -> WARNING (fail-closed: mandatory re-check per user choice)
   const timeoutWarning = evaluateSubdomainSignals({
     slug: 'uji-timeout',
     rootDomain: 'kaca.blog',
@@ -1669,7 +1671,7 @@ test('Subdomain Availability Checker distinguishes wildcard baseline fallback vs
   });
   assert.equal(timeoutWarning.status, 'warning');
   assert.equal(timeoutWarning.reasonCode, 'PROBE_TIMEOUT_WARNING');
-  assert.equal(timeoutWarning.canProceed, true);
+  assert.equal(timeoutWarning.canProceed, false);
 
   // 6. Full pipeline short-circuits reserved & internal store without network
   const reservedDirect = await checkSubdomainAvailability({
@@ -2304,7 +2306,251 @@ test('Start from Scratch (DIY) mode: detachTemplateToScratch, chrome toggles, fu
   assert.equal(reTemplated.advancedDesign?.showSiteFooter, true);
   assert.ok(reTemplated.blocks.length > 0);
 
-  // 4. Top changelog entry is v0.7.0-dev
-  assert.equal(CHANGELOG_ENTRIES[0].version, 'v0.7.0-dev');
+  // 4. v0.7.0-dev changelog entry is present
+  assert.ok(CHANGELOG_ENTRIES.some((entry) => entry.version === 'v0.7.0-dev'));
 });
+
+test('Anti-Flapping Subdomain Checker: HTTP 404 unclaimed, >4KB streaming unclaimed, unpoisoned baseline cache, 1x auto-retry, and fail-closed timeout', async () => {
+  clearWildcardBaselineCache();
+
+  // 1. Explicit HTTP 404 + X-VZ-Tenant-Status: unclaimed header detection
+  assert.equal(
+    detectVzUnclaimedResponse({
+      statusCode: 404,
+      vzTenantStatusHeader: 'unclaimed',
+      openNextHeader: '1',
+      titlePreview: null,
+      rawHtml: '',
+    }),
+    true
+  );
+
+  // 2. Active header overrides HTML heuristics -> NOT unclaimed
+  assert.equal(
+    detectVzUnclaimedResponse({
+      statusCode: 200,
+      vzTenantStatusHeader: 'active',
+      openNextHeader: '1',
+      titlePreview: 'My Active Site',
+      rawHtml: '<h1>Subdomain Belum Terdaftar</h1><a href="https://builder.vz.gay">Ref</a>',
+    }),
+    false
+  );
+
+  // 3. Legacy HTTP 200 streaming HTML where "Subdomain Belum Terdaftar" appears past 4 KB (10 KB script padding) -> AVAILABLE (zero flapping!)
+  const streamingLegacyHtml =
+    '<!doctype html><html><head>' +
+    '<script>/* ' +
+    'x'.repeat(9500) +
+    ' */</script></head><body><main><h1>Subdomain Belum Terdaftar</h1><p>Subdomain ini tersedia untuk diklaim melalui VZ Builder (builder.vz.gay).</p></main></body></html>';
+
+  const mockLegacyFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.includes('cloudflare-dns.com/dns-query')) {
+      return new Response(JSON.stringify({ Status: 0, Answer: [{ data: '104.21.17.147' }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/dns-json' },
+      });
+    }
+    return new Response(streamingLegacyHtml, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'x-opennext': '1',
+      },
+    });
+  };
+
+  const legacyUnclaimed = await checkSubdomainAvailability({
+    slug: 'brand-baru-test',
+    rootDomain: 'orgz.top',
+    existingHostnames: [],
+    fetchImpl: mockLegacyFetch,
+    timeoutMs: 100,
+    bypassBaselineCache: true,
+  });
+  assert.equal(legacyUnclaimed.status, 'available');
+  assert.equal(legacyUnclaimed.canProceed, true);
+  assert.equal(legacyUnclaimed.http.isVzUnclaimedPage, true);
+
+  // 4. New HTTP 404 + X-VZ-Tenant-Status: unclaimed response -> AVAILABLE with 404 status
+  const mock404Fetch: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.includes('cloudflare-dns.com/dns-query')) {
+      return new Response(JSON.stringify({ Status: 0, Answer: [{ data: '104.21.17.147' }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/dns-json' },
+      });
+    }
+    return new Response('<main data-vz-tenant-status="unclaimed">Subdomain Belum Terdaftar</main>', {
+      status: 404,
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'X-VZ-Tenant-Status': 'unclaimed',
+      },
+    });
+  };
+
+  const unclaimed404 = await checkSubdomainAvailability({
+    slug: 'situs-kosong-404',
+    rootDomain: 'kopi.pw',
+    existingHostnames: [],
+    fetchImpl: mock404Fetch,
+    timeoutMs: 100,
+    bypassBaselineCache: true,
+  });
+  assert.equal(unclaimed404.status, 'available');
+  assert.equal(unclaimed404.canProceed, true);
+  assert.equal(unclaimed404.http.statusCode, 404);
+  assert.equal(unclaimed404.http.vzTenantStatus, 'unclaimed');
+
+  // 5. Automatic 1x retry recovers from 1st-attempt HTTP failure -> AVAILABLE with retried = true
+  const attemptCounts = new Map<string, number>();
+  const mockRetrySuccessFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.includes('cloudflare-dns.com/dns-query')) {
+      return new Response(JSON.stringify({ Status: 0, Answer: [{ data: '104.21.17.147' }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/dns-json' },
+      });
+    }
+    const prev = attemptCounts.get(url) ?? 0;
+    attemptCounts.set(url, prev + 1);
+    if (url.includes('retry-ok.orgz.top') && prev === 0) {
+      throw Object.assign(new Error('timeout'), { name: 'AbortError' });
+    }
+    return new Response('Subdomain Belum Terdaftar — VZ Builder', {
+      status: 404,
+      headers: { 'X-VZ-Tenant-Status': 'unclaimed' },
+    });
+  };
+
+  const retriedRes = await checkSubdomainAvailability({
+    slug: 'retry-ok',
+    rootDomain: 'orgz.top',
+    existingHostnames: [],
+    fetchImpl: mockRetrySuccessFetch,
+    timeoutMs: 100,
+    bypassBaselineCache: true,
+  });
+  assert.equal(retriedRes.status, 'available');
+  assert.equal(retriedRes.canProceed, true);
+  assert.equal(retriedRes.http.retried, true);
+
+  // 6. Persistent timeout on HTTP even when DNS matches wildcard -> WARNING with canProceed = false (mandatory re-check)
+  const mockPersistentTimeoutFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.includes('cloudflare-dns.com/dns-query')) {
+      return new Response(JSON.stringify({ Status: 0, Answer: [{ data: '104.21.17.147' }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/dns-json' },
+      });
+    }
+    throw Object.assign(new Error('timeout'), { name: 'AbortError' });
+  };
+
+  const persistentTimeout = await checkSubdomainAvailability({
+    slug: 'lambat-terus',
+    rootDomain: 'orgz.top',
+    existingHostnames: [],
+    fetchImpl: mockPersistentTimeoutFetch,
+    timeoutMs: 100,
+    bypassBaselineCache: true,
+  });
+  assert.equal(persistentTimeout.status, 'warning');
+  assert.equal(persistentTimeout.reasonCode, 'PROBE_TIMEOUT_WARNING');
+  assert.equal(persistentTimeout.canProceed, false);
+  assert.equal(persistentTimeout.http.retried, true);
+
+  // 7. Failed wildcard baseline NEVER causes false TAKEN_LIVE_HTTP on an unknown 200 host -> WARNING (canProceed = false)
+  const failedBaselineGuard = evaluateSubdomainSignals({
+    slug: 'toko-uji',
+    rootDomain: 'orgz.top',
+    baseline: {
+      rootDomain: 'orgz.top',
+      probeHostname: 'vz-wildprobe-9x7k4m2q.orgz.top',
+      hasWildcardDns: true,
+      capturedAt: Date.now(),
+      dns: {
+        ok: true,
+        timedOut: false,
+        aRecords: ['104.21.17.147'],
+        aaaaRecords: [],
+        cnameRecords: [],
+        hasRecords: true,
+        latencyMs: 30,
+      },
+      http: {
+        ok: false,
+        timedOut: true,
+        statusCode: null,
+        hasContent: false,
+        bodyBytes: 0,
+        titlePreview: null,
+        redirectLocation: null,
+        serverHeader: null,
+        fingerprint: '',
+        latencyMs: 4500,
+      },
+    },
+    dns: {
+      ok: true,
+      timedOut: false,
+      aRecords: ['104.21.17.147'],
+      aaaaRecords: [],
+      cnameRecords: [],
+      hasRecords: true,
+      latencyMs: 28,
+    },
+    http: {
+      ok: true,
+      timedOut: false,
+      statusCode: 200,
+      hasContent: true,
+      bodyBytes: 2400,
+      titlePreview: 'Some Page',
+      redirectLocation: null,
+      serverHeader: 'cloudflare',
+      isVzUnclaimedPage: false,
+      fingerprint: '200|loc:|title:some page|body:hello',
+      latencyMs: 180,
+    },
+  });
+  assert.equal(failedBaselineGuard.status, 'warning');
+  assert.equal(failedBaselineGuard.canProceed, false);
+
+  // 8. Non-wildcard NXDOMAIN where DNS has 0 records and HTTP cannot connect -> AVAILABLE
+  const nxAvailable = evaluateSubdomainSignals({
+    slug: 'belum-ada-dns',
+    rootDomain: 'kopi.pw',
+    baseline: null,
+    dns: {
+      ok: true,
+      timedOut: false,
+      aRecords: [],
+      aaaaRecords: [],
+      cnameRecords: [],
+      hasRecords: false,
+      latencyMs: 22,
+    },
+    http: {
+      ok: false,
+      timedOut: false,
+      statusCode: null,
+      hasContent: false,
+      bodyBytes: 0,
+      titlePreview: null,
+      redirectLocation: null,
+      serverHeader: null,
+      fingerprint: '',
+      latencyMs: 40,
+    },
+  });
+  assert.equal(nxAvailable.status, 'available');
+  assert.equal(nxAvailable.canProceed, true);
+
+  // 9. Top changelog entry is v0.7.1-dev
+  assert.equal(CHANGELOG_ENTRIES[0].version, 'v0.7.1-dev');
+});
+
 
