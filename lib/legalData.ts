@@ -178,6 +178,34 @@ export const LEGAL_DOCS: Record<
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: 'v0.7.0-dev',
+    date: '2026-11-28',
+    status: 'under_development',
+    category: 'builder',
+    title: {
+      id: 'Mode Mulai dari 0 (Tanpa Template / DIY) untuk Go-Blog, Web Builder & Marketplace',
+      en: 'Start from Scratch (No-Template DIY Mode) across Go-Blog, Web Builder & Marketplace',
+    },
+    summary: {
+      id: 'Pengguna kini tidak lagi diwajibkan memilih template saat membuat situs baru — tersedia opsi default Mulai dari 0 (Kanvas 0 Blok & Pure HTML/CSS/JS Halaman Penuh), kontrol bebas Header/Footer bawaan, serta tombol Lepas Template ke Mode DIY di Studio.',
+      en: 'Users are no longer required to pick a template when creating a new site — introducing default Start from Scratch options (0-Block Blank Canvas & Pure Full-Page HTML/CSS/JS DIY), toggleable Header/Footer chrome, and one-click Detach Template to DIY inside Studio.',
+    },
+    items: {
+      id: [
+        'Dua pilihan sejajar di modal Buat Situs Baru ("Mulai dari 0 / Tanpa Template" sebagai default & "Pilih Template") untuk Go-Blog, VZ Web Builder, dan VZ Business Marketplace.',
+        'Dua sub-mode kanvas bersih DIY: "Kanvas 0 Blok (Visual DIY)" tanpa blok/artikel/produk dummy, serta "Pure HTML/CSS/JS DIY" dengan halaman penuh sandbox terisolasi tanpa ketergantungan blok template.',
+        'Kontrol independen Tampilkan/Sembunyikan Header Bawaan dan Footer Bawaan saat pembuatan situs, di Editor Kode Kustom, maupun di panel Template & Desain.',
+        'Tombol "Lepas Template ke Mode DIY" dengan dialog konfirmasi aman di panel Template & Desain agar situs lama dapat dikosongkan ke mode DIY tanpa menghapus daftar artikel maupun produk.',
+      ],
+      en: [
+        'Side-by-side creation choices in Create Site Modal ("Start from Scratch / DIY" default & "Choose Template") across Go-Blog, VZ Web Builder, and VZ Business Marketplace.',
+        'Two clean DIY canvas modes: "0-Block Visual DIY Canvas" with zero demo blocks/posts/products, and "Pure HTML/CSS/JS DIY" full-viewport isolated sandbox mode.',
+        'Independent Show/Hide Default Header & Footer toggles during site creation, inside Code Studio, and inside Templates & Design.',
+        'One-click "Detach Template to DIY" safe confirmation modal inside Templates & Design so existing sites can return to a blank DIY slate while preserving posts and products.',
+      ],
+    },
+  },
+  {
     version: 'v0.6.0-dev',
     date: '2026-11-28',
     status: 'under_development',

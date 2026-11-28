@@ -23,15 +23,18 @@ import {
 } from '@/lib/serverStore';
 import { checkSubdomainAvailability } from '@/lib/subdomainChecker';
 import {
+  DEFAULT_ADVANCED_DESIGN,
   DEFAULT_BLOG_SETTINGS,
   DEFAULT_BUILDER_SETTINGS,
   DEFAULT_BUSINESS_SETTINGS,
+  DEFAULT_CUSTOM_CODE,
   findTemplateForService,
 } from '@/lib/templates';
 import type {
   BuilderAccountMode,
   ServiceType,
   SiteBlock,
+  SiteCreationMode,
   SiteProject,
   WildcardRootDomain,
 } from '@/lib/types';
@@ -172,7 +175,10 @@ export async function POST(req: NextRequest) {
       accountMode?: unknown;
       slug?: unknown;
       rootDomain?: unknown;
+      creationMode?: unknown;
       templateId?: unknown;
+      showSiteHeader?: unknown;
+      showSiteFooter?: unknown;
       seoDescription?: unknown;
       ownerEmail?: unknown;
       initialStatus?: unknown;
@@ -278,10 +284,35 @@ export async function POST(req: NextRequest) {
 
     const initialStatus = body.initialStatus === 'draft' ? 'draft' : 'published';
 
+    const creationMode: SiteCreationMode =
+      body.creationMode === 'scratch_blocks' ||
+      body.creationMode === 'scratch_code' ||
+      body.creationMode === 'template'
+        ? body.creationMode
+        : typeof body.templateId === 'string' && body.templateId.trim().length > 0
+          ? 'template'
+          : 'template';
+
+    const isScratchMode =
+      creationMode === 'scratch_blocks' || creationMode === 'scratch_code';
+
     // Strictly resolve starter template ONLY within effectiveService (rejects cross-service template IDs)
     const requestedTemplateId =
-      typeof body.templateId === 'string' ? body.templateId.trim().slice(0, 64) : undefined;
-    const starterTemplate = findTemplateForService(effectiveService, requestedTemplateId);
+      !isScratchMode && typeof body.templateId === 'string'
+        ? body.templateId.trim().slice(0, 64)
+        : undefined;
+    const starterTemplate = isScratchMode
+      ? null
+      : findTemplateForService(effectiveService, requestedTemplateId);
+
+    const showSiteHeader =
+      typeof body.showSiteHeader === 'boolean'
+        ? body.showSiteHeader
+        : creationMode !== 'scratch_code';
+    const showSiteFooter =
+      typeof body.showSiteFooter === 'boolean'
+        ? body.showSiteFooter
+        : creationMode !== 'scratch_code';
 
     const newSite: SiteProject = {
       id: siteId,
@@ -295,6 +326,7 @@ export async function POST(req: NextRequest) {
       ownerEmail,
       seoTitle: `${name} · ${validation.hostname}`,
       seoDescription: seoDesc,
+      creationMode,
       templateId: starterTemplate?.id,
       blogLimitConfig:
         effectiveService === 'blog'
@@ -322,19 +354,34 @@ export async function POST(req: NextRequest) {
             ? { ...starterTemplate.defaultSettings }
             : { ...DEFAULT_BLOG_SETTINGS }
           : undefined,
+      advancedDesign: {
+        ...DEFAULT_ADVANCED_DESIGN,
+        showSiteHeader,
+        showSiteFooter,
+      },
+      customCode:
+        creationMode === 'scratch_code'
+          ? {
+              ...DEFAULT_CUSTOM_CODE,
+              enabled: true,
+              fullPageMode: true,
+            }
+          : { ...DEFAULT_CUSTOM_CODE },
       theme: starterTemplate
         ? { ...starterTemplate.theme }
         : {
             accentHex: effectiveService === 'business' ? '#0F766E' : '#2563EB',
             surfaceMode: 'light',
-            fontStyle: effectiveService === 'blog' ? 'editorial' : 'modern',
+            fontStyle: 'modern',
             borderRadius: 'medium',
           },
-      blocks: starterTemplate
-        ? starterTemplate.buildBlocks(name, validation.hostname)
-        : createDefaultBlocks(name, validation.hostname, effectiveService),
+      blocks: isScratchMode
+        ? []
+        : starterTemplate
+          ? starterTemplate.buildBlocks(name, validation.hostname)
+          : createDefaultBlocks(name, validation.hostname, effectiveService),
       posts:
-        effectiveService === 'blog'
+        !isScratchMode && effectiveService === 'blog'
           ? [
               {
                 id: `post_${crypto.randomUUID().slice(0, 8)}`,
@@ -353,7 +400,7 @@ export async function POST(req: NextRequest) {
             ]
           : [],
       products:
-        effectiveService === 'business'
+        !isScratchMode && effectiveService === 'business'
           ? [
               {
                 id: `prod_${crypto.randomUUID().slice(0, 8)}`,

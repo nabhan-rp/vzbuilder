@@ -26,6 +26,7 @@ import {
   resolveBlogSettings,
   resolveBuilderSettings,
   resolveBusinessSettings,
+  resolveSiteCreationMode,
 } from '@/lib/templates';
 import type {
   AdSlotPlacement,
@@ -244,6 +245,18 @@ export function TenantSiteRenderer({
     ...DEFAULT_ADVANCED_DESIGN,
     ...(site.advancedDesign ?? {}),
   };
+  const showSiteHeader = advDesign.showSiteHeader !== false;
+  const showSiteFooter = advDesign.showSiteFooter !== false;
+  const creationMode = resolveSiteCreationMode(site);
+  const hasCustomCodeContent = Boolean(
+    site.customCode?.enabled &&
+      (site.customCode.html.trim() ||
+        site.customCode.css.trim() ||
+        site.customCode.js.trim())
+  );
+  const isPureCodeFullPage =
+    !activePost &&
+    Boolean(site.customCode?.enabled && site.customCode?.fullPageMode);
   const customBg =
     advDesign.customBgHex && /^#[0-9a-fA-F]{6}$/.test(advDesign.customBgHex)
       ? advDesign.customBgHex
@@ -1652,8 +1665,10 @@ export function TenantSiteRenderer({
   // ===========================================================================
   // HEADER RENDERER
   // ===========================================================================
-  const renderStandardHeader = () => (
-    <header
+  const renderStandardHeader = () => {
+    if (!showSiteHeader) return null;
+    return (
+      <header
       className={`${
         isNuxt
           ? 'sticky top-0 z-30 border-b border-white/10 bg-[#090D16]/80 backdrop-blur-md'
@@ -1745,6 +1760,29 @@ export function TenantSiteRenderer({
         </div>
       </div>
     </header>
+    );
+  };
+
+  const renderBlankCanvasNotice = () => (
+    <section
+      aria-label="Kanvas Kosong DIY"
+      className={`py-16 px-6 text-center border border-dashed ${radiusClass} ${
+        isDark
+          ? 'border-white/15 bg-white/[0.02] text-slate-300'
+          : 'border-slate-300 bg-white/70 text-slate-600'
+      }`}
+    >
+      <p className="font-mono text-xs mb-2" style={{ color: accent }}>
+        {primaryDisplayHost} · Mode DIY (0 Blok)
+      </p>
+      <h1 className="font-display text-2xl font-bold text-current">
+        {site.name}
+      </h1>
+      <p className={`mt-2 text-sm max-w-md mx-auto ${mutedTextClass}`}>
+        Kanvas ini dimulai dari 0 tanpa template bawaan. Tambahkan blok visual,
+        artikel, produk, atau kode HTML/CSS/JS Anda dari Studio.
+      </p>
+    </section>
   );
 
   // ===========================================================================
@@ -1753,10 +1791,11 @@ export function TenantSiteRenderer({
   return (
     <div
       data-layout-style={activeLayoutStyle}
+      data-creation-mode={creationMode}
       style={{
         ...(customBg ? { backgroundColor: customBg } : {}),
         ...(customText ? { color: customText } : {}),
-        ...(isNuxt && !customBg
+        ...(isNuxt && !customBg && !isPureCodeFullPage
           ? {
               backgroundImage: `radial-gradient(ellipse 70% 40% at 50% -10%, ${accent}24, transparent 70%)`,
             }
@@ -1766,8 +1805,58 @@ export function TenantSiteRenderer({
         compactFrame ? 'min-h-[600px]' : 'min-h-screen'
       } flex flex-col overflow-x-clip`}
     >
-      {/* 1. SPLIT-SCREEN STICKY LAYOUT SHELL */}
-      {isSplitScreen ? (
+      {/* Floating Return-to-Studio Escape Hatch when header is hidden in Preview */}
+      {onExitPreview && !showSiteHeader && (
+        <div className="fixed top-3 left-3 z-40">
+          <button
+            type="button"
+            onClick={onExitPreview}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900/90 text-white text-xs font-semibold shadow-sm hover:bg-slate-800 cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Studio</span>
+          </button>
+        </div>
+      )}
+
+      {/* 0. PURE HTML/CSS/JS FULL-PAGE DIY SHELL */}
+      {isPureCodeFullPage ? (
+        <>
+          {renderStandardHeader()}
+          <main className="flex-1 flex flex-col w-full">
+            {hasCustomCodeContent ? (
+              <iframe
+                title={`Kanvas DIY ${site.name}`}
+                sandbox="allow-scripts"
+                srcDoc={buildSandboxedCodeSrcDoc({
+                  html: site.customCode?.html ?? '',
+                  css: site.customCode?.css ?? '',
+                  js: site.customCode?.js ?? '',
+                  channelId: `tenant_diy_${site.id}`,
+                  surfaceMode: site.theme.surfaceMode,
+                  accentHex: accent,
+                })}
+                className={`w-full flex-1 block border-0 bg-transparent ${
+                  compactFrame ? 'min-h-[560px]' : 'min-h-screen'
+                }`}
+              />
+            ) : (
+              <div className="flex-1 flex items-center justify-center p-8">
+                <div className="max-w-md text-center space-y-2">
+                  <p className="font-mono text-xs" style={{ color: accent }}>
+                    {primaryDisplayHost} · Pure HTML/CSS/JS DIY
+                  </p>
+                  <h1 className="font-display text-2xl font-bold">{site.name}</h1>
+                  <p className={`text-sm ${mutedTextClass}`}>
+                    Kanvas kode kosong penuh siap diisi. Tulis HTML, CSS, dan
+                    JavaScript Anda di tab Kode Kustom pada Studio.
+                  </p>
+                </div>
+              </div>
+            )}
+          </main>
+        </>
+      ) : isSplitScreen ? (
         <div className="flex-1 grid grid-cols-1 lg:grid-cols-12">
           <aside
             className={`lg:col-span-4 p-6 sm:p-8 border-b lg:border-b-0 lg:border-r flex flex-col justify-between gap-6 ${
@@ -1866,54 +1955,56 @@ export function TenantSiteRenderer({
             }`}
           >
             {/* Classic Portal Top Banner */}
-            <header
-              className="px-5 py-4 flex flex-wrap items-center justify-between gap-3"
-              style={{ backgroundColor: accent, color: accentTextColor }}
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                {onExitPreview && (
-                  <button
-                    type="button"
-                    onClick={onExitPreview}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold bg-black/25 hover:bg-black/35 text-white cursor-pointer"
-                  >
-                    <ArrowLeft className="w-3.5 h-3.5" />
-                    <span>Studio</span>
-                  </button>
-                )}
-                <div className="min-w-0">
-                  <div className="font-display text-lg font-bold truncate">
-                    {site.name}
-                  </div>
-                  <div className="font-mono text-[11px] opacity-85 truncate">
-                    https://{primaryDisplayHost}
+            {showSiteHeader && (
+              <header
+                className="px-5 py-4 flex flex-wrap items-center justify-between gap-3"
+                style={{ backgroundColor: accent, color: accentTextColor }}
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  {onExitPreview && (
+                    <button
+                      type="button"
+                      onClick={onExitPreview}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold bg-black/25 hover:bg-black/35 text-white cursor-pointer"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      <span>Studio</span>
+                    </button>
+                  )}
+                  <div className="min-w-0">
+                    <div className="font-display text-lg font-bold truncate">
+                      {site.name}
+                    </div>
+                    <div className="font-mono text-[11px] opacity-85 truncate">
+                      https://{primaryDisplayHost}
+                    </div>
                   </div>
                 </div>
-              </div>
-              <div className="flex items-center gap-3 text-xs">
-                {showHeaderRss && (
-                  <a
-                    href={`/api/tenant/${encodeURIComponent(site.hostname)}?format=rss`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 opacity-90 hover:opacity-100 font-medium"
-                  >
-                    <Rss className="w-3.5 h-3.5" />
-                    <span>RSS</span>
-                  </a>
-                )}
-                {site.service === 'business' && (
-                  <button
-                    type="button"
-                    onClick={() => setCartOpen(true)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white text-slate-900 font-bold cursor-pointer"
-                  >
-                    <ShoppingCart className="w-3.5 h-3.5" />
-                    <span className="tabular-nums">Keranjang ({cartCount})</span>
-                  </button>
-                )}
-              </div>
-            </header>
+                <div className="flex items-center gap-3 text-xs">
+                  {showHeaderRss && (
+                    <a
+                      href={`/api/tenant/${encodeURIComponent(site.hostname)}?format=rss`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 opacity-90 hover:opacity-100 font-medium"
+                    >
+                      <Rss className="w-3.5 h-3.5" />
+                      <span>RSS</span>
+                    </a>
+                  )}
+                  {site.service === 'business' && (
+                    <button
+                      type="button"
+                      onClick={() => setCartOpen(true)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white text-slate-900 font-bold cursor-pointer"
+                    >
+                      <ShoppingCart className="w-3.5 h-3.5" />
+                      <span className="tabular-nums">Keranjang ({cartCount})</span>
+                    </button>
+                  )}
+                </div>
+              </header>
+            )}
 
             {/* Classic Horizontal Sub-Navbar */}
             <nav
@@ -2056,62 +2147,81 @@ export function TenantSiteRenderer({
             {renderAdsForPlacement('header_banner')}
             {activePost
               ? renderArticleView(activePost)
-              : visibleBlocks.map((block, idx) => renderSingleBlock(block, idx))}
+              : visibleBlocks.length === 0 && !hasCustomCodeContent
+                ? renderBlankCanvasNotice()
+                : visibleBlocks.map((block, idx) => renderSingleBlock(block, idx))}
             {renderTailExtras()}
           </main>
         </>
       )}
 
-      {/* Tenant Footer */}
-      <footer
-        style={customSurface ? { backgroundColor: customSurface } : undefined}
-        className={`border-t mt-8 ${
-          isDark
-            ? 'border-white/10 bg-[#0D1017] text-slate-400'
-            : isEditorialPaper
-              ? 'border-stone-300 bg-[#F4F0E8] text-stone-600'
-              : 'border-slate-200 bg-white text-slate-500'
-        }`}
-      >
-        <div
-          className={`${containerWidthClass} mx-auto px-5 py-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs`}
-        >
-          <div>
-            <span className="font-semibold text-current">
-              {advDesign.customFooterText || site.name}
-            </span>
-            <span className="mx-2" aria-hidden="true">
-              ·
-            </span>
-            <span className="font-mono">{site.hostname}</span>
-          </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <span>Ditenagai oleh VZ Builder (vz.gay)</span>
-            <span aria-hidden="true">·</span>
-            <a
-              href={`/api/tenant/${encodeURIComponent(site.hostname)}?format=sitemap`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hover:underline"
-            >
-              Sitemap XML
-            </a>
-            {site.rssEnabled && (
-              <>
-                <span aria-hidden="true">·</span>
-                <a
-                  href={`/api/tenant/${encodeURIComponent(site.hostname)}?format=rss`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="hover:underline"
-                >
-                  RSS 2.0
-                </a>
-              </>
-            )}
-          </div>
+      {/* Minimal Floating Cart Trigger when Header is Hidden on Business Storefront */}
+      {site.service === 'business' && !showSiteHeader && cartCount > 0 && (
+        <div className="fixed bottom-4 right-4 z-40">
+          <button
+            type="button"
+            onClick={() => setCartOpen(true)}
+            className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold shadow-md ${radiusClass} cursor-pointer`}
+            style={{ backgroundColor: accent, color: accentTextColor }}
+          >
+            <ShoppingCart className="w-4 h-4" />
+            <span className="tabular-nums">Keranjang ({cartCount})</span>
+          </button>
         </div>
-      </footer>
+      )}
+
+      {/* Tenant Footer */}
+      {showSiteFooter && (
+        <footer
+          style={customSurface ? { backgroundColor: customSurface } : undefined}
+          className={`border-t mt-8 ${
+            isDark
+              ? 'border-white/10 bg-[#0D1017] text-slate-400'
+              : isEditorialPaper
+                ? 'border-stone-300 bg-[#F4F0E8] text-stone-600'
+                : 'border-slate-200 bg-white text-slate-500'
+          }`}
+        >
+          <div
+            className={`${containerWidthClass} mx-auto px-5 py-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs`}
+          >
+            <div>
+              <span className="font-semibold text-current">
+                {advDesign.customFooterText || site.name}
+              </span>
+              <span className="mx-2" aria-hidden="true">
+                ·
+              </span>
+              <span className="font-mono">{site.hostname}</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <span>Ditenagai oleh VZ Builder (vz.gay)</span>
+              <span aria-hidden="true">·</span>
+              <a
+                href={`/api/tenant/${encodeURIComponent(site.hostname)}?format=sitemap`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hover:underline"
+              >
+                Sitemap XML
+              </a>
+              {site.rssEnabled && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <a
+                    href={`/api/tenant/${encodeURIComponent(site.hostname)}?format=rss`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="hover:underline"
+                  >
+                    RSS 2.0
+                  </a>
+                </>
+              )}
+            </div>
+          </div>
+        </footer>
+      )}
 
       {/* Storefront Interactive Cart Drawer (VZ Business *.jajanan.online) */}
       {cartOpen && (

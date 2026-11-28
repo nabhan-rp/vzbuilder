@@ -34,7 +34,11 @@ import {
   getEffectiveBlogLimitConfig,
   sanitizeSlug,
 } from '@/lib/domainRules';
-import { duplicateBlockAt, reorderBlocks } from '@/lib/templates';
+import {
+  duplicateBlockAt,
+  reorderBlocks,
+  resolveSiteCreationMode,
+} from '@/lib/templates';
 import type {
   BlockType,
   BlogPost,
@@ -225,8 +229,17 @@ export function VisualBuilder({
   collaboratorDisplayName,
   collaboratorEmail,
 }: VisualBuilderProps) {
+  const initialCreationMode = resolveSiteCreationMode(site);
   const [studioTab, setStudioTab] = useState<StudioTab>(
-    site.service === 'blog' ? 'posts' : site.service === 'business' ? 'products' : 'canvas'
+    initialCreationMode === 'scratch_code'
+      ? 'code'
+      : initialCreationMode === 'scratch_blocks' && site.blocks.length === 0
+        ? 'canvas'
+        : site.service === 'blog'
+          ? 'posts'
+          : site.service === 'business'
+            ? 'products'
+            : 'canvas'
   );
   const [initialSavedHostname] = useState<string>(site.hostname);
   const [selectedBlockId, setSelectedBlockId] = useState<string>(site.blocks[0]?.id ?? '');
@@ -860,8 +873,70 @@ export function VisualBuilder({
                 addBlock(paletteType);
               }
             }}
-            className="flex-1 min-w-0 bg-slate-100 dark:bg-[#080A0E] overflow-y-auto p-4 sm:p-6"
+            className="flex-1 min-w-0 bg-slate-100 dark:bg-[#080A0E] overflow-y-auto p-4 sm:p-6 space-y-4"
           >
+            {site.blocks.length === 0 &&
+              !(site.customCode?.enabled && site.customCode?.fullPageMode) && (
+                <div
+                  className={`mx-auto ${frameWidthClass} p-4 rounded-xl border border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] flex flex-col sm:flex-row sm:items-center justify-between gap-3`}
+                >
+                  <div>
+                    <div className="text-xs font-bold text-slate-900 dark:text-white">
+                      {lang === 'id'
+                        ? 'Kanvas Kosong DIY (0 Blok)'
+                        : 'Blank DIY Canvas (0 Blocks)'}
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                      {lang === 'id'
+                        ? 'Mulai susun halaman bebas dari nol: tambahkan blok visual, tulis kode HTML/CSS/JS murni, atau tambah konten perdana.'
+                        : 'Compose freely from zero: add your first visual block, switch to pure HTML/CSS/JS, or publish your first item.'}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => addBlock('hero')}
+                      className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>{lang === 'id' ? 'Blok Hero' : 'Hero Block'}</span>
+                    </button>
+                    {site.service === 'blog' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          addBlock('blog_feed');
+                          setStudioTab('posts');
+                        }}
+                        className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-[#2A303E] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-blue-500 whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        {lang === 'id' ? 'Tulis Artikel Pertama' : 'Write First Post'}
+                      </button>
+                    )}
+                    {site.service === 'business' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          addBlock('catalog');
+                          setStudioTab('products');
+                        }}
+                        className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-[#2A303E] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-blue-500 whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        {lang === 'id' ? 'Tambah Produk Pertama' : 'Add First Product'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setStudioTab('code')}
+                      className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-[#2A303E] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-blue-500 inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Code2 className="w-3.5 h-3.5" />
+                      <span>{lang === 'id' ? 'Editor HTML/CSS/JS' : 'Code Studio'}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
             <div
               className={`mx-auto transition-all duration-150 ${frameWidthClass} rounded-xl border border-slate-200 dark:border-[#232732] overflow-hidden shadow-xs`}
             >
@@ -1175,10 +1250,12 @@ export function VisualBuilder({
           <TemplatesThemesPanel
             lang={lang}
             site={site}
-            onApplySiteUpdate={(updated, msg) => {
+            onApplySiteUpdate={(updated, msg, targetTab) => {
               onChangeSite(updated);
               setSelectedBlockId(updated.blocks[0]?.id ?? '');
-              setStudioTab('canvas');
+              if (targetTab !== 'templates') {
+                setStudioTab(targetTab ?? 'canvas');
+              }
               onNotify(msg);
             }}
           />
@@ -1192,6 +1269,9 @@ export function VisualBuilder({
             lang={lang}
             site={site}
             onUpdateCustomCode={(nextCode) => onChangeSite({ ...site, customCode: nextCode })}
+            onUpdateAdvancedDesign={(nextDesign) =>
+              onChangeSite({ ...site, advancedDesign: nextDesign })
+            }
             onSaveNow={() => {
               void onSaveSite(site);
             }}

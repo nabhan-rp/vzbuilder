@@ -3,6 +3,8 @@
 import { useEffect, useState } from 'react';
 import {
   Check,
+  Code2,
+  Layers,
   LayoutGrid,
   LayoutTemplate,
   Loader2,
@@ -13,6 +15,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
+  Unlink,
   Users,
   X,
 } from 'lucide-react';
@@ -33,6 +36,7 @@ import {
   DEFAULT_BLOG_SETTINGS,
   DEFAULT_BUILDER_SETTINGS,
   DEFAULT_BUSINESS_SETTINGS,
+  detachTemplateToScratch,
   findTemplateForService,
   getTemplateCategoriesForService,
   getTemplatesForService,
@@ -40,6 +44,7 @@ import {
   resolveBlogSettings,
   resolveBuilderSettings,
   resolveBusinessSettings,
+  resolveSiteCreationMode,
   type SiteTemplateDefinition,
 } from '@/lib/templates';
 import type {
@@ -60,7 +65,11 @@ import type {
 interface TemplatesThemesPanelProps {
   lang: Language;
   site: SiteProject;
-  onApplySiteUpdate: (updated: SiteProject, toastMsg: string) => void;
+  onApplySiteUpdate: (
+    updated: SiteProject,
+    toastMsg: string,
+    targetTab?: 'canvas' | 'code' | 'templates'
+  ) => void;
 }
 
 const SERVICE_META: Record<
@@ -475,6 +484,7 @@ export function TemplatesThemesPanel({
   const [selectedStyleFamily, setSelectedStyleFamily] = useState<'all' | TemplateStyleFamily>('all');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [pendingTemplate, setPendingTemplate] = useState<SiteTemplateDefinition | null>(null);
+  const [showDetachDialog, setShowDetachDialog] = useState(false);
   const [communityTemplates, setCommunityTemplates] = useState<CommunityTemplateRecord[]>([]);
   const [showSubmitForm, setShowSubmitForm] = useState(false);
   const [submitName, setSubmitName] = useState('');
@@ -487,15 +497,16 @@ export function TemplatesThemesPanel({
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!pendingTemplate) return;
+    if (!pendingTemplate && !showDetachDialog) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setPendingTemplate(null);
+        setShowDetachDialog(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [pendingTemplate]);
+  }, [pendingTemplate, showDetachDialog]);
 
   useEffect(() => {
     let active = true;
@@ -685,8 +696,176 @@ export function TemplatesThemesPanel({
     );
   };
 
+  const creationMode = resolveSiteCreationMode(site);
+  const isScratchSite =
+    creationMode === 'scratch_blocks' || creationMode === 'scratch_code';
+
   return (
     <div className="max-w-5xl mx-auto space-y-8">
+      {/* DIY / Detach Template Status Bar */}
+      <section className="p-4 rounded-xl border border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="space-y-1 min-w-0">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+            <span className="font-semibold text-slate-900 dark:text-white">
+              {isScratchSite
+                ? creationMode === 'scratch_code'
+                  ? lang === 'id'
+                    ? 'Mode Aktif: Pure HTML/CSS/JS DIY (Tanpa Template)'
+                    : 'Active Mode: Pure HTML/CSS/JS DIY (No Template)'
+                  : lang === 'id'
+                    ? 'Mode Aktif: Kanvas 0 Blok DIY (Tanpa Template)'
+                    : 'Active Mode: 0-Block DIY Canvas (No Template)'
+                : lang === 'id'
+                  ? `Template Aktif: ${activeTemplate?.name ?? 'Bawaan Layanan'}`
+                  : `Active Template: ${activeTemplate?.name ?? 'Service Default'}`}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono tabular-nums">{site.blocks.length} blok</span>
+          </div>
+          <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+            {lang === 'id'
+              ? 'Ingin membangun situs 100% dari nol tanpa terikat gaya bawaan template? Lepas template ke mode DIY kapan saja—artikel dan produk Anda tetap aman.'
+              : 'Want to build 100% from scratch without template defaults? Detach to DIY mode anytime—your posts and products remain safe.'}
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setShowDetachDialog(true)}
+          className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-[#2A303E] hover:border-blue-600 text-xs font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+        >
+          <Unlink className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+          <span>
+            {isScratchSite
+              ? lang === 'id'
+                ? 'Ubah / Reset Mode DIY'
+                : 'Switch / Reset DIY Mode'
+              : lang === 'id'
+                ? 'Lepas Template ke Mode DIY'
+                : 'Detach Template to DIY'}
+          </span>
+        </button>
+      </section>
+
+      {/* Detach Template -> DIY Confirmation Modal */}
+      {showDetachDialog && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={
+            lang === 'id' ? 'Lepas Template ke Mode DIY' : 'Detach Template to DIY Mode'
+          }
+        >
+          <div className="w-full max-w-md rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] p-5 space-y-4 shadow-lg">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="font-mono text-[11px] text-blue-600 dark:text-blue-400">
+                  {meta.name} · Mode Mulai dari 0 (DIY)
+                </p>
+                <h4 className="mt-0.5 font-display text-base font-bold text-slate-900 dark:text-white">
+                  {lang === 'id'
+                    ? 'Lepas Template & Mulai Bersih?'
+                    : 'Detach Template & Start Clean?'}
+                </h4>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowDetachDialog(false)}
+                aria-label="Tutup dialog lepas template"
+                className="p-1 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-[#1E2330] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+              {lang === 'id'
+                ? 'Pilih bentuk kanvas kosong yang Anda inginkan. Daftar artikel, produk, domain kustom, dan metadata SEO tetap disimpan aman.'
+                : 'Choose the clean DIY canvas you prefer. Your articles, products, custom domains, and SEO metadata remain safely preserved.'}
+            </p>
+
+            <div className="space-y-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  const updated = detachTemplateToScratch(site, 'scratch_blocks', {
+                    clearBlocks: true,
+                    hideChrome: false,
+                  });
+                  setShowDetachDialog(false);
+                  onApplySiteUpdate(
+                    updated,
+                    lang === 'id'
+                      ? `Template dilepas — ${site.hostname} kini di Mode DIY Kanvas 0 Blok.`
+                      : `Template detached — ${site.hostname} is now on a 0-Block DIY Canvas.`,
+                    'canvas'
+                  );
+                }}
+                className="w-full p-3 rounded-lg border-2 border-blue-600 bg-blue-600/5 hover:bg-blue-600/10 text-left transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-2 text-xs font-bold text-blue-700 dark:text-blue-300">
+                  <Layers className="w-4 h-4 shrink-0" />
+                  <span>
+                    {lang === 'id'
+                      ? 'Kosongkan ke Kanvas 0 Blok (Visual DIY)'
+                      : 'Clear to 0-Block Visual DIY Canvas'}
+                  </span>
+                </div>
+                <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-400">
+                  {lang === 'id'
+                    ? 'Menghapus blok bawaan template, mempertahankan Header/Footer layanan (bisa di-toggle bebas).'
+                    : 'Clears template blocks while keeping toggleable Header/Footer chrome.'}
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const updated = detachTemplateToScratch(site, 'scratch_code', {
+                    clearBlocks: true,
+                    hideChrome: true,
+                  });
+                  setShowDetachDialog(false);
+                  onApplySiteUpdate(
+                    updated,
+                    lang === 'id'
+                      ? `Template dilepas — ${site.hostname} kini di Mode Pure HTML/CSS/JS DIY.`
+                      : `Template detached — ${site.hostname} is now in Pure HTML/CSS/JS DIY mode.`,
+                    'code'
+                  );
+                }}
+                className="w-full p-3 rounded-lg border border-slate-200 dark:border-[#2A303E] hover:border-blue-500 text-left transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
+                  <Code2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span>
+                    {lang === 'id'
+                      ? 'Alihkan ke Pure HTML/CSS/JS DIY (Halaman Penuh)'
+                      : 'Switch to Pure HTML/CSS/JS Full-Page DIY'}
+                  </span>
+                </div>
+                <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-400">
+                  {lang === 'id'
+                    ? 'Menonaktifkan Header/Footer bawaan dan membuka Editor Kode Kustom halaman penuh.'
+                    : 'Hides default Header/Footer chrome and opens full-page Code Studio.'}
+                </p>
+              </button>
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setShowDetachDialog(false)}
+                className="px-3.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#1E2330] cursor-pointer"
+              >
+                {lang === 'id' ? 'Batal' : 'Cancel'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Section 1: Service-Isolated Template Catalog */}
       <section className="space-y-4">
         <div className="flex flex-col gap-3">
@@ -2000,6 +2179,70 @@ export function TemplatesThemesPanel({
                   </button>
                 ))}
               </div>
+            </div>
+          </div>
+
+          {/* Default Site Header & Footer Visibility Toggles */}
+          <div className="p-3.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                {lang === 'id'
+                  ? 'Visibilitas Header & Footer Bawaan'
+                  : 'Default Header & Footer Chrome'}
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                {lang === 'id'
+                  ? 'Matikan header atau footer bawaan layanan jika ingin membangun navigasi dan kaki halaman 100% sendiri.'
+                  : 'Toggle built-in service header or footer off when crafting 100% custom navigation and footer.'}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-4 shrink-0 text-xs text-slate-700 dark:text-slate-200">
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={advDesign.showSiteHeader !== false}
+                  onChange={(e) =>
+                    onApplySiteUpdate(
+                      {
+                        ...site,
+                        advancedDesign: {
+                          ...advDesign,
+                          showSiteHeader: e.target.checked,
+                        },
+                      },
+                      e.target.checked
+                        ? 'Header bawaan situs ditampilkan.'
+                        : 'Header bawaan situs disembunyikan.',
+                      'templates'
+                    )
+                  }
+                  className="rounded border-slate-300"
+                />
+                <span>{lang === 'id' ? 'Tampilkan Header Bawaan' : 'Show Header'}</span>
+              </label>
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={advDesign.showSiteFooter !== false}
+                  onChange={(e) =>
+                    onApplySiteUpdate(
+                      {
+                        ...site,
+                        advancedDesign: {
+                          ...advDesign,
+                          showSiteFooter: e.target.checked,
+                        },
+                      },
+                      e.target.checked
+                        ? 'Footer bawaan situs ditampilkan.'
+                        : 'Footer bawaan situs disembunyikan.',
+                      'templates'
+                    )
+                  }
+                  className="rounded border-slate-300"
+                />
+                <span>{lang === 'id' ? 'Tampilkan Footer Bawaan' : 'Show Footer'}</span>
+              </label>
             </div>
           </div>
 

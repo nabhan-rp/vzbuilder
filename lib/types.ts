@@ -232,6 +232,8 @@ export interface AdvancedDesignConfig {
   customFooterText: string;
   faviconUrl?: string;
   ogImageUrl?: string;
+  showSiteHeader?: boolean;
+  showSiteFooter?: boolean;
 }
 
 export interface CustomCodeConfig {
@@ -241,7 +243,10 @@ export interface CustomCodeConfig {
   js: string;
   headMeta: string;
   sandboxHeightPx?: number;
+  fullPageMode?: boolean;
 }
+
+export type SiteCreationMode = 'scratch_blocks' | 'scratch_code' | 'template';
 
 export interface CustomDomainDnsSnapshot {
   txtRecords: string[];
@@ -430,6 +435,7 @@ export interface SiteProject {
   seoTitle: string;
   seoDescription: string;
   shortUrl?: string;
+  creationMode?: SiteCreationMode;
   templateId?: string;
   blogLimitConfig?: BlogPostLimitConfig;
   builderSettings?: BuilderTemplateSettings;

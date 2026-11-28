@@ -17,8 +17,13 @@ import {
   validateAllCustomCode,
   type CodeDiagnostic,
 } from '@/lib/codeValidator';
-import { DEFAULT_CUSTOM_CODE } from '@/lib/templates';
-import type { CustomCodeConfig, Language, SiteProject } from '@/lib/types';
+import { DEFAULT_ADVANCED_DESIGN, DEFAULT_CUSTOM_CODE } from '@/lib/templates';
+import type {
+  AdvancedDesignConfig,
+  CustomCodeConfig,
+  Language,
+  SiteProject,
+} from '@/lib/types';
 
 export interface SandboxConsoleEntry {
   id: string;
@@ -33,6 +38,7 @@ interface CodeStudioPanelProps {
   site: SiteProject;
   initialTab?: 'html' | 'css' | 'js' | 'headMeta';
   onUpdateCustomCode: (nextCode: CustomCodeConfig) => void;
+  onUpdateAdvancedDesign?: (nextDesign: AdvancedDesignConfig) => void;
   onSaveNow: () => void;
   onSandboxLog?: (entry: SandboxConsoleEntry) => void;
 }
@@ -43,6 +49,18 @@ const STARTER_SNIPPETS: Array<{
   labelEn: string;
   patch: Partial<CustomCodeConfig>;
 }> = [
+  {
+    id: 'pure_diy_page',
+    labelId: 'Kerangka Halaman Penuh DIY',
+    labelEn: 'Full-Page DIY Skeleton',
+    patch: {
+      enabled: true,
+      fullPageMode: true,
+      html: `<main class="page">\n  <header class="top">\n    <strong>Situs DIY Saya</strong>\n    <nav><a href="#tentang">Tentang</a> <a href="#kontak">Kontak</a></nav>\n  </header>\n  <section class="hero">\n    <h1>Dibangun 100% dari Nol</h1>\n    <p>Tanpa template bawaan — bebas atur struktur HTML, gaya CSS, dan interaksi JavaScript sendiri.</p>\n    <button id="diy-cta" type="button">Tes Interaksi JS</button>\n  </section>\n</main>`,
+      css: `body {\n  margin: 0;\n  background: #fafafa;\n  color: #0f172a;\n  font-family: system-ui, -apple-system, sans-serif;\n}\n.page {\n  max-width: 960px;\n  margin: 0 auto;\n  padding: 32px 20px;\n}\n.top {\n  display: flex;\n  justify-content: space-between;\n  align-items: center;\n  padding-bottom: 16px;\n  border-bottom: 1px solid #e2e8f0;\n}\n.top a {\n  color: #475569;\n  text-decoration: none;\n  margin-left: 16px;\n  font-size: 14px;\n}\n.hero {\n  padding: 64px 0;\n}\n.hero h1 {\n  font-size: clamp(2rem, 5vw, 3rem);\n  margin: 0 0 12px;\n}\n#diy-cta {\n  margin-top: 16px;\n  padding: 10px 18px;\n  border: 0;\n  border-radius: 8px;\n  background: #0f172a;\n  color: #fff;\n  font-weight: 600;\n  cursor: pointer;\n}`,
+      js: `const btn = document.getElementById('diy-cta');\nif (btn) {\n  let clicks = 0;\n  btn.addEventListener('click', () => {\n    clicks += 1;\n    btn.textContent = 'Aktif · Diklik ' + clicks + 'x';\n  });\n}`,
+    },
+  },
   {
     id: 'announcement',
     labelId: 'Widget Hitung Mundur Promo',
@@ -69,6 +87,7 @@ export function CodeStudioPanel({
   site,
   initialTab = 'html',
   onUpdateCustomCode,
+  onUpdateAdvancedDesign,
   onSaveNow,
   onSandboxLog,
 }: CodeStudioPanelProps) {
@@ -81,6 +100,14 @@ export function CodeStudioPanel({
       ...(site.customCode ?? {}),
     }),
     [site.customCode]
+  );
+
+  const advDesign: AdvancedDesignConfig = useMemo(
+    () => ({
+      ...DEFAULT_ADVANCED_DESIGN,
+      ...(site.advancedDesign ?? {}),
+    }),
+    [site.advancedDesign]
   );
 
   const channelId = useMemo(() => `vz_sb_${site.id}_${runVersion}`, [site.id, runVersion]);
@@ -170,7 +197,7 @@ export function CodeStudioPanel({
             role="switch"
             aria-checked={code.enabled}
             onClick={() => updateField({ enabled: !code.enabled })}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer border ${
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer border whitespace-nowrap shrink-0 ${
               code.enabled
                 ? 'border-emerald-600 bg-emerald-600 text-white'
                 : 'border-slate-300 dark:border-[#2A303E] text-slate-700 dark:text-slate-300'
@@ -178,7 +205,7 @@ export function CodeStudioPanel({
           >
             {code.enabled
               ? lang === 'id'
-                ? 'Blok Kode Aktif di Situs'
+                ? 'Kode Aktif di Situs'
                 : 'Custom Code Active'
               : lang === 'id'
                 ? 'Aktifkan di Halaman Situs'
@@ -187,13 +214,79 @@ export function CodeStudioPanel({
 
           <button
             type="button"
+            role="switch"
+            aria-checked={Boolean(code.fullPageMode)}
+            onClick={() =>
+              updateField({
+                enabled: !code.fullPageMode ? true : code.enabled,
+                fullPageMode: !code.fullPageMode,
+              })
+            }
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer border whitespace-nowrap shrink-0 ${
+              code.fullPageMode
+                ? 'border-blue-600 bg-blue-600/10 text-blue-700 dark:text-blue-300'
+                : 'border-slate-300 dark:border-[#2A303E] text-slate-700 dark:text-slate-300'
+            }`}
+          >
+            {code.fullPageMode
+              ? lang === 'id'
+                ? 'Mode Halaman Penuh DIY: Aktif'
+                : 'Full-Page DIY: On'
+              : lang === 'id'
+                ? 'Jadikan Halaman Penuh (Pure DIY)'
+                : 'Use Full-Page DIY Mode'}
+          </button>
+
+          <button
+            type="button"
             onClick={onSaveNow}
-            className="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
+            className="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
           >
             {lang === 'id' ? 'Simpan Kode' : 'Save Code'}
           </button>
         </div>
       </div>
+
+      {/* Pure DIY Chrome Quick Toggles when Full-Page DIY is active */}
+      {code.fullPageMode && onUpdateAdvancedDesign && (
+        <div className="p-3 rounded-xl bg-blue-50/60 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-900/50 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <p className="text-slate-700 dark:text-slate-200">
+            {lang === 'id'
+              ? 'Mode Pure HTML/CSS/JS DIY aktif — kode Anda mengisi seluruh halaman publik tanpa bergantung pada blok template.'
+              : 'Pure HTML/CSS/JS DIY mode active — your code fills the entire live page independently of template blocks.'}
+          </p>
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-700 dark:text-slate-200">
+              <input
+                type="checkbox"
+                checked={advDesign.showSiteHeader !== false}
+                onChange={(e) =>
+                  onUpdateAdvancedDesign({
+                    ...advDesign,
+                    showSiteHeader: e.target.checked,
+                  })
+                }
+                className="rounded border-slate-300"
+              />
+              <span>{lang === 'id' ? 'Header Bawaan' : 'Default Header'}</span>
+            </label>
+            <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-700 dark:text-slate-200">
+              <input
+                type="checkbox"
+                checked={advDesign.showSiteFooter !== false}
+                onChange={(e) =>
+                  onUpdateAdvancedDesign({
+                    ...advDesign,
+                    showSiteFooter: e.target.checked,
+                  })
+                }
+                className="rounded border-slate-300"
+              />
+              <span>{lang === 'id' ? 'Footer Bawaan' : 'Default Footer'}</span>
+            </label>
+          </div>
+        </div>
+      )}
 
       {/* Quick Starter Snippets */}
       <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732]">

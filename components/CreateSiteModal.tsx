@@ -2,7 +2,7 @@
 
 import Image from 'next/image';
 import { useEffect, useState } from 'react';
-import { Lock, X } from 'lucide-react';
+import { Code2, Layers, LayoutTemplate, Lock, X } from 'lucide-react';
 import {
   getAllowedDomainsForService,
   sanitizeSlug,
@@ -17,6 +17,7 @@ import type {
   Language,
   LegalConsentRecord,
   ServiceType,
+  SiteCreationMode,
   SiteProject,
   SiteStatus,
   SubdomainAvailabilityResult,
@@ -67,6 +68,12 @@ export function CreateSiteModal({
 
   const [service, setService] = useState<ServiceType>(initialService);
   const [accountMode, setAccountMode] = useState<BuilderAccountMode>(initialMode);
+  const [startMode, setStartMode] = useState<'scratch' | 'template'>('scratch');
+  const [scratchVariant, setScratchVariant] = useState<'scratch_blocks' | 'scratch_code'>(
+    'scratch_blocks'
+  );
+  const [showSiteHeader, setShowSiteHeader] = useState<boolean>(true);
+  const [showSiteFooter, setShowSiteFooter] = useState<boolean>(true);
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>(
     initialTemplates[0]?.id ?? ''
   );
@@ -163,6 +170,8 @@ export function CreateSiteModal({
     setSubmitting(true);
     try {
       const authHeaders = getAuthHeaders ? await getAuthHeaders() : {};
+      const creationMode: SiteCreationMode =
+        startMode === 'template' ? 'template' : scratchVariant;
       const res = await fetch('/api/sites', {
         method: 'POST',
         headers: { ...authHeaders, 'Content-Type': 'application/json' },
@@ -172,7 +181,10 @@ export function CreateSiteModal({
           accountMode,
           slug: liveValidation.normalizedSlug,
           rootDomain,
-          templateId: effectiveTemplateId,
+          creationMode,
+          templateId: startMode === 'template' ? effectiveTemplateId : null,
+          showSiteHeader: startMode === 'scratch' ? showSiteHeader : true,
+          showSiteFooter: startMode === 'scratch' ? showSiteFooter : true,
           seoDescription: seoDescription.trim(),
           ownerEmail,
           initialStatus,
@@ -312,39 +324,194 @@ export function CreateSiteModal({
             </div>
           )}
 
-          {/* Service-Isolated Initial Template Selector */}
-          <div className="space-y-1.5">
+          {/* Step 2: Start from Scratch (DIY Default) vs Service-Isolated Template */}
+          <div className="space-y-2.5">
             <div className="flex items-center justify-between gap-2">
-              <label
-                htmlFor="create-site-template"
-                className="block text-xs font-semibold text-slate-700 dark:text-slate-200"
-              >
-                {lang === 'id'
-                  ? `Template Awal Khusus ${
-                      effectiveService === 'blog'
-                        ? 'Go-Blog'
-                        : effectiveService === 'business'
-                          ? 'Marketplace'
-                          : 'Web Builder'
-                    } (${serviceTemplates.length})`
-                  : `Starter Template (${serviceTemplates.length})`}
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                {lang === 'id' ? 'Cara Memulai Situs' : 'How Would You Like to Start?'}
               </label>
               <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
-                {lang === 'id' ? 'Setelan terpisah per layanan' : 'Isolated per service'}
+                {lang === 'id' ? 'Template tidak wajib' : 'Template optional'}
               </span>
             </div>
-            <select
-              id="create-site-template"
-              value={effectiveTemplateId}
-              onChange={(e) => setSelectedTemplateId(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
-            >
-              {serviceTemplates.map((tpl) => (
-                <option key={tpl.id} value={tpl.id}>
-                  {tpl.name} — {tpl.category}
-                </option>
-              ))}
-            </select>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setStartMode('scratch')}
+                aria-pressed={startMode === 'scratch'}
+                className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                  startMode === 'scratch'
+                    ? 'border-blue-600 bg-blue-600/5 dark:bg-blue-500/10'
+                    : 'border-slate-200 dark:border-[#2A303E] hover:border-slate-300 dark:hover:border-[#394154]'
+                }`}
+              >
+                <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-white">
+                  <Code2 className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                  <span>
+                    {lang === 'id'
+                      ? 'Mulai dari 0 (Tanpa Template)'
+                      : 'Start from Scratch (DIY)'}
+                  </span>
+                </div>
+                <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-400 leading-snug">
+                  {lang === 'id'
+                    ? 'Kanvas bersih 0 blok atau kode HTML/CSS/JS murni tanpa bawaan template.'
+                    : 'Clean 0-block canvas or pure HTML/CSS/JS without template defaults.'}
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setStartMode('template')}
+                aria-pressed={startMode === 'template'}
+                className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                  startMode === 'template'
+                    ? 'border-blue-600 bg-blue-600/5 dark:bg-blue-500/10'
+                    : 'border-slate-200 dark:border-[#2A303E] hover:border-slate-300 dark:hover:border-[#394154]'
+                }`}
+              >
+                <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-white">
+                  <LayoutTemplate className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span>
+                    {lang === 'id'
+                      ? `Pilih Template (${serviceTemplates.length})`
+                      : `Choose Template (${serviceTemplates.length})`}
+                  </span>
+                </div>
+                <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-400 leading-snug">
+                  {lang === 'id'
+                    ? `Koleksi khusus ${
+                        effectiveService === 'blog'
+                          ? 'Go-Blog'
+                          : effectiveService === 'business'
+                            ? 'Marketplace'
+                            : 'Web Builder'
+                      } dengan blok siap pakai.`
+                    : 'Service-isolated starter layouts with ready-to-edit sections.'}
+                </p>
+              </button>
+            </div>
+
+            {startMode === 'scratch' ? (
+              <div className="p-3 rounded-xl border border-slate-200 dark:border-[#232732] bg-[#FAFAFA] dark:bg-[#0B0D11] space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setScratchVariant('scratch_blocks');
+                      setShowSiteHeader(true);
+                      setShowSiteFooter(true);
+                    }}
+                    aria-pressed={scratchVariant === 'scratch_blocks'}
+                    className={`px-3 py-2 rounded-lg border text-left transition-colors cursor-pointer ${
+                      scratchVariant === 'scratch_blocks'
+                        ? 'border-blue-600 bg-blue-600/10 text-blue-700 dark:text-blue-300'
+                        : 'border-slate-200 dark:border-[#2A303E] text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 text-xs font-semibold">
+                      <Layers className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {lang === 'id' ? 'Kanvas 0 Blok (Visual DIY)' : '0-Block Blank Canvas'}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-[11px] opacity-80 leading-snug">
+                      {lang === 'id'
+                        ? '0 blok & 0 konten contoh. Susun blok visual sendiri.'
+                        : '0 starter blocks & 0 demo items. Build visually from zero.'}
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setScratchVariant('scratch_code');
+                      setShowSiteHeader(false);
+                      setShowSiteFooter(false);
+                    }}
+                    aria-pressed={scratchVariant === 'scratch_code'}
+                    className={`px-3 py-2 rounded-lg border text-left transition-colors cursor-pointer ${
+                      scratchVariant === 'scratch_code'
+                        ? 'border-blue-600 bg-blue-600/10 text-blue-700 dark:text-blue-300'
+                        : 'border-slate-200 dark:border-[#2A303E] text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 text-xs font-semibold">
+                      <Code2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {lang === 'id' ? 'Pure HTML/CSS/JS DIY' : 'Pure HTML/CSS/JS DIY'}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-[11px] opacity-80 leading-snug">
+                      {lang === 'id'
+                        ? 'Halaman penuh polos berbasis kode kustom terisolasi.'
+                        : 'Full-viewport blank canvas powered by your custom code.'}
+                    </p>
+                  </button>
+                </div>
+
+                <div className="pt-2 border-t border-slate-200/80 dark:border-[#232732] flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-300">
+                  <span className="font-medium">
+                    {lang === 'id' ? 'Elemen bawaan layanan:' : 'Default site chrome:'}
+                  </span>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={showSiteHeader}
+                        onChange={(e) => setShowSiteHeader(e.target.checked)}
+                        className="rounded border-slate-300"
+                      />
+                      <span>{lang === 'id' ? 'Tampilkan Header' : 'Show Header'}</span>
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={showSiteFooter}
+                        onChange={(e) => setShowSiteFooter(e.target.checked)}
+                        className="rounded border-slate-300"
+                      />
+                      <span>{lang === 'id' ? 'Tampilkan Footer' : 'Show Footer'}</span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="create-site-template"
+                    className="block text-xs font-medium text-slate-700 dark:text-slate-200"
+                  >
+                    {lang === 'id'
+                      ? `Pilih Template ${
+                          effectiveService === 'blog'
+                            ? 'Go-Blog'
+                            : effectiveService === 'business'
+                              ? 'Marketplace'
+                              : 'Web Builder'
+                        }`
+                      : 'Select Starter Template'}
+                  </label>
+                  <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                    {lang === 'id' ? 'Setelan terpisah per layanan' : 'Isolated per service'}
+                  </span>
+                </div>
+                <select
+                  id="create-site-template"
+                  value={effectiveTemplateId}
+                  onChange={(e) => setSelectedTemplateId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                >
+                  {serviceTemplates.map((tpl) => (
+                    <option key={tpl.id} value={tpl.id}>
+                      {tpl.name} — {tpl.category}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
 
           {/* Site Name */}

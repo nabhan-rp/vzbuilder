@@ -19,6 +19,7 @@ import type {
   SiteAdSlot,
   SiteAdsConfig,
   SiteBlock,
+  SiteCreationMode,
   SiteProject,
   SiteThemeConfig,
   TemplateStyleFamily,
@@ -226,6 +227,8 @@ export const DEFAULT_ADVANCED_DESIGN: AdvancedDesignConfig = {
   faviconUrl: '',
   ogImageUrl: '',
   customNavLinks: [],
+  showSiteHeader: true,
+  showSiteFooter: true,
 };
 
 function sanitizeHexColor(val: unknown): string {
@@ -314,6 +317,14 @@ export function sanitizeAdvancedDesign(
         ? sanitizeSafeAssetOrHref(input.ogImageUrl, true)
         : fallback.ogImageUrl,
     customNavLinks: rawLinks,
+    showSiteHeader:
+      typeof input.showSiteHeader === 'boolean'
+        ? input.showSiteHeader
+        : (fallback.showSiteHeader ?? true),
+    showSiteFooter:
+      typeof input.showSiteFooter === 'boolean'
+        ? input.showSiteFooter
+        : (fallback.showSiteFooter ?? true),
   };
 }
 
@@ -324,6 +335,7 @@ export const DEFAULT_CUSTOM_CODE: CustomCodeConfig = {
   js: '',
   headMeta: '',
   sandboxHeightPx: 320,
+  fullPageMode: false,
 };
 
 export function sanitizeCustomCode(
@@ -342,8 +354,12 @@ export function sanitizeCustomCode(
         : fallback.headMeta,
     sandboxHeightPx:
       typeof input.sandboxHeightPx === 'number' && Number.isFinite(input.sandboxHeightPx)
-        ? Math.max(120, Math.min(900, Math.floor(input.sandboxHeightPx)))
+        ? Math.max(120, Math.min(1600, Math.floor(input.sandboxHeightPx)))
         : fallback.sandboxHeightPx,
+    fullPageMode:
+      typeof input.fullPageMode === 'boolean'
+        ? input.fullPageMode
+        : (fallback.fullPageMode ?? false),
   };
 }
 
@@ -2939,6 +2955,22 @@ export type TemplateApplyMode = 'style_only' | 'replace_blocks';
  * When `options.mode === 'style_only'`, theme + layoutStyle + service settings
  * are applied while preserving existing `site.blocks`, `site.posts`, and `site.products`.
  */
+export function resolveSiteCreationMode(
+  site: Pick<SiteProject, 'creationMode' | 'templateId' | 'customCode'>
+): SiteCreationMode {
+  if (
+    site.creationMode === 'scratch_blocks' ||
+    site.creationMode === 'scratch_code' ||
+    site.creationMode === 'template'
+  ) {
+    return site.creationMode;
+  }
+  if (site.customCode?.enabled && site.customCode?.fullPageMode) {
+    return 'scratch_code';
+  }
+  return 'template';
+}
+
 export function applyTemplateToSite(
   site: SiteProject,
   templateId: string,
@@ -2948,11 +2980,22 @@ export function applyTemplateToSite(
   if (!tpl) return site;
 
   const mode: TemplateApplyMode = options?.mode ?? 'replace_blocks';
+  const prevAdv = sanitizeAdvancedDesign(site.advancedDesign, DEFAULT_ADVANCED_DESIGN);
+  const prevCode = sanitizeCustomCode(site.customCode, DEFAULT_CUSTOM_CODE);
 
   const baseUpdated: SiteProject = {
     ...site,
+    creationMode: 'template',
     templateId: tpl.id,
     theme: { ...tpl.theme },
+    advancedDesign: {
+      ...prevAdv,
+      showSiteHeader: true,
+      showSiteFooter: true,
+    },
+    customCode: prevCode.fullPageMode
+      ? { ...prevCode, fullPageMode: false }
+      : site.customCode,
     blocks:
       mode === 'style_only' && site.blocks.length > 0
         ? site.blocks
@@ -2981,6 +3024,75 @@ export function applyTemplateToSite(
   return {
     ...baseUpdated,
     blogSettings: sanitizeBlogSettings(tpl.defaultSettings),
+    builderSettings: undefined,
+    businessSettings: undefined,
+  };
+}
+
+/**
+ * Detaches a site from any active template and puts it cleanly into DIY
+ * Start-from-Scratch mode (`scratch_blocks` or `scratch_code`) while safely
+ * preserving posts, products, custom domains, analytics, and SEO metadata.
+ */
+export function detachTemplateToScratch(
+  site: SiteProject,
+  variant: 'scratch_blocks' | 'scratch_code',
+  options?: { clearBlocks?: boolean; hideChrome?: boolean }
+): SiteProject {
+  const clearBlocks = options?.clearBlocks ?? true;
+  const hideChrome = options?.hideChrome ?? variant === 'scratch_code';
+  const prevAdv = sanitizeAdvancedDesign(site.advancedDesign, DEFAULT_ADVANCED_DESIGN);
+  const prevCode = sanitizeCustomCode(site.customCode, DEFAULT_CUSTOM_CODE);
+
+  const baseUpdated: SiteProject = {
+    ...site,
+    creationMode: variant,
+    templateId: undefined,
+    theme: {
+      accentHex: site.theme.accentHex || (site.service === 'business' ? '#0F766E' : '#2563EB'),
+      surfaceMode: 'light',
+      fontStyle: 'modern',
+      borderRadius: 'medium',
+    },
+    advancedDesign: {
+      ...prevAdv,
+      showSiteHeader: hideChrome ? false : true,
+      showSiteFooter: hideChrome ? false : true,
+    },
+    customCode:
+      variant === 'scratch_code'
+        ? {
+            ...prevCode,
+            enabled: true,
+            fullPageMode: true,
+          }
+        : {
+            ...prevCode,
+            fullPageMode: false,
+          },
+    blocks: clearBlocks ? [] : site.blocks,
+    updatedAt: new Date().toISOString(),
+  };
+
+  if (site.service === 'builder') {
+    return {
+      ...baseUpdated,
+      builderSettings: { ...DEFAULT_BUILDER_SETTINGS, layoutStyle: 'classic_stack' },
+      businessSettings: undefined,
+      blogSettings: undefined,
+    };
+  }
+  if (site.service === 'business') {
+    return {
+      ...baseUpdated,
+      businessSettings: { ...DEFAULT_BUSINESS_SETTINGS, layoutStyle: 'classic_stack' },
+      builderSettings: undefined,
+      blogSettings: undefined,
+    };
+  }
+  return {
+    ...baseUpdated,
+    blogSettings: { ...DEFAULT_BLOG_SETTINGS, layoutStyle: 'classic_stack' },
     builderSettings: undefined,
     businessSettings: undefined,
   };

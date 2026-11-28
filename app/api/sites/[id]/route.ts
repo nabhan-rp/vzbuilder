@@ -186,9 +186,23 @@ export async function PATCH(
         ? patch.status
         : current.status;
 
-    // Strictly prevent cross-service templateId assignment via API
-    const nextTemplateId =
-      typeof patch.templateId === 'string'
+    const nextCreationMode =
+      patch.creationMode === 'scratch_blocks' ||
+      patch.creationMode === 'scratch_code' ||
+      patch.creationMode === 'template'
+        ? patch.creationMode
+        : current.creationMode;
+
+    // Strictly prevent cross-service templateId assignment via API,
+    // while allowing explicit template detachment (null / '' / scratch modes).
+    const wantsDetachTemplate =
+      nextCreationMode === 'scratch_blocks' ||
+      nextCreationMode === 'scratch_code' ||
+      patch.templateId === null ||
+      patch.templateId === '';
+    const nextTemplateId = wantsDetachTemplate
+      ? undefined
+      : typeof patch.templateId === 'string'
         ? findTemplateForService(current.service, patch.templateId)?.id ?? current.templateId
         : current.templateId;
 
@@ -232,6 +246,7 @@ export async function PATCH(
           : current.seoDescription,
       shortUrl:
         typeof patch.shortUrl === 'string' ? patch.shortUrl.slice(0, 160) : current.shortUrl,
+      creationMode: nextCreationMode,
       templateId: nextTemplateId,
       blogLimitConfig: nextBlogLimitConfig,
       builderSettings: nextBuilderSettings,

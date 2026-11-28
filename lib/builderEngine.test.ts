@@ -84,15 +84,19 @@ import {
 } from './serviceBrand';
 import {
   applyTemplateToSite,
+  detachTemplateToScratch,
   duplicateBlockAt,
   findTemplateForService,
   getTemplateCategoriesForService,
   getTemplatesForService,
   getThemePresetsForService,
   reorderBlocks,
+  resolveSiteCreationMode,
+  sanitizeAdvancedDesign,
   sanitizeBlogSettings,
   sanitizeBuilderSettings,
   sanitizeBusinessSettings,
+  sanitizeCustomCode,
   SITE_TEMPLATES,
 } from './templates';
 import {
@@ -2178,6 +2182,129 @@ test('24 new creative templates enforce per-service layoutStyle isolation, safe 
   assert.equal(getContrastTextHex('#2563EB'), '#FFFFFF');
   assert.equal(getContrastTextHex('#0F766E'), '#FFFFFF');
 
-  // 5. Changelog top entry is v0.6.0-dev
-  assert.equal(CHANGELOG_ENTRIES[0].version, 'v0.6.0-dev');
+  // 5. Changelog includes v0.6.0-dev
+  assert.ok(CHANGELOG_ENTRIES.some((entry) => entry.version === 'v0.6.0-dev'));
 });
+
+test('Start from Scratch (DIY) mode: detachTemplateToScratch, chrome toggles, fullPageMode sanitization, and v0.7.0-dev changelog', () => {
+  // 1. Advanced design sanitizes showSiteHeader & showSiteFooter booleans with true defaults
+  const advDefault = sanitizeAdvancedDesign({});
+  assert.equal(advDefault.showSiteHeader, true);
+  assert.equal(advDefault.showSiteFooter, true);
+
+  const advHidden = sanitizeAdvancedDesign({
+    showSiteHeader: false,
+    showSiteFooter: false,
+  });
+  assert.equal(advHidden.showSiteHeader, false);
+  assert.equal(advHidden.showSiteFooter, false);
+
+  // 2. Custom code sanitizes fullPageMode boolean & allows up to 1600px height
+  const codePure = sanitizeCustomCode({
+    enabled: true,
+    fullPageMode: true,
+    html: '<main><h1>Pure DIY</h1></main>',
+    sandboxHeightPx: 1400,
+  });
+  assert.equal(codePure.enabled, true);
+  assert.equal(codePure.fullPageMode, true);
+  assert.equal(codePure.sandboxHeightPx, 1400);
+
+  // 3. Existing templated site detaches cleanly to 0-block DIY while preserving posts/products
+  const templatedShop: SiteProject = {
+    id: 'site_diy_test',
+    name: 'Toko DIY',
+    service: 'business',
+    accountMode: 'business',
+    slug: 'tokodiy',
+    rootDomain: 'jajanan.online',
+    hostname: 'tokodiy.jajanan.online',
+    status: 'published',
+    ownerEmail: 'owner@vz.gay',
+    seoTitle: 'Toko DIY',
+    seoDescription: 'Deskripsi toko DIY.',
+    creationMode: 'template',
+    templateId: 'biz-php-katalog',
+    businessSettings: {
+      layoutStyle: 'marketplace_portal',
+      catalogColumns: 2,
+      showStockCount: true,
+      showSku: true,
+      buyButtonLabel: 'Beli',
+      promoBanner: 'Promo',
+    },
+    theme: {
+      accentHex: '#0F766E',
+      surfaceMode: 'light',
+      fontStyle: 'modern',
+      borderRadius: 'sharp',
+    },
+    blocks: [
+      {
+        id: 'b_tpl_1',
+        type: 'hero',
+        visible: true,
+        heading: 'Blok Bawaan Template',
+      },
+    ],
+    posts: [],
+    products: [
+      {
+        id: 'prod_keep_1',
+        sku: 'DIY-01',
+        name: 'Produk Asli User',
+        category: 'Kerajinan',
+        priceIdr: 50000,
+        stock: 10,
+        summary: 'Harus tetap aman saat lepas template.',
+        checkoutUrl: 'https://tokodiy.jajanan.online/#checkout',
+        qrisNote: 'QRIS',
+        status: 'active',
+        featured: true,
+        publishedAt: '2026-11-28T00:00:00.000Z',
+      },
+    ],
+    webhookEnabled: true,
+    webhookTokenPreview: 'vzb_***diy',
+    rssEnabled: false,
+    monthlyViews: 5,
+    createdAt: '2026-11-28T00:00:00.000Z',
+    updatedAt: '2026-11-28T00:00:00.000Z',
+    publishedAt: '2026-11-28T00:00:00.000Z',
+  };
+
+  assert.equal(resolveSiteCreationMode(templatedShop), 'template');
+
+  const detachedBlocks = detachTemplateToScratch(templatedShop, 'scratch_blocks');
+  assert.equal(resolveSiteCreationMode(detachedBlocks), 'scratch_blocks');
+  assert.equal(detachedBlocks.templateId, undefined);
+  assert.equal(detachedBlocks.blocks.length, 0);
+  assert.equal(detachedBlocks.products.length, 1);
+  assert.equal(detachedBlocks.businessSettings?.layoutStyle, 'classic_stack');
+  assert.equal(detachedBlocks.advancedDesign?.showSiteHeader, true);
+  assert.equal(detachedBlocks.advancedDesign?.showSiteFooter, true);
+  assert.equal(detachedBlocks.customCode?.fullPageMode, false);
+
+  const detachedPureCode = detachTemplateToScratch(templatedShop, 'scratch_code');
+  assert.equal(resolveSiteCreationMode(detachedPureCode), 'scratch_code');
+  assert.equal(detachedPureCode.templateId, undefined);
+  assert.equal(detachedPureCode.blocks.length, 0);
+  assert.equal(detachedPureCode.products.length, 1);
+  assert.equal(detachedPureCode.customCode?.enabled, true);
+  assert.equal(detachedPureCode.customCode?.fullPageMode, true);
+  assert.equal(detachedPureCode.advancedDesign?.showSiteHeader, false);
+  assert.equal(detachedPureCode.advancedDesign?.showSiteFooter, false);
+
+  // Re-applying a service template later switches cleanly back to template mode and restores chrome
+  const reTemplated = applyTemplateToSite(detachedPureCode, 'biz-nuxt-drop');
+  assert.equal(resolveSiteCreationMode(reTemplated), 'template');
+  assert.equal(reTemplated.templateId, 'biz-nuxt-drop');
+  assert.equal(reTemplated.customCode?.fullPageMode, false);
+  assert.equal(reTemplated.advancedDesign?.showSiteHeader, true);
+  assert.equal(reTemplated.advancedDesign?.showSiteFooter, true);
+  assert.ok(reTemplated.blocks.length > 0);
+
+  // 4. Top changelog entry is v0.7.0-dev
+  assert.equal(CHANGELOG_ENTRIES[0].version, 'v0.7.0-dev');
+});
+

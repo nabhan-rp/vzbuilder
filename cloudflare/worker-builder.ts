@@ -228,6 +228,16 @@ function renderTenantHtml(site: SiteProject, postSlug?: string): string {
       </article>`
     : '';
 
+  const showHeader = site.advancedDesign?.showSiteHeader !== false;
+  const showFooter = site.advancedDesign?.showSiteFooter !== false;
+  const isPureCodeFullPage =
+    !singlePostHtml &&
+    Boolean(site.customCode?.enabled && site.customCode?.fullPageMode);
+
+  const fullPageSandboxSrcDoc = isPureCodeFullPage
+    ? `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;padding:0;min-height:100vh;font-family:system-ui,-apple-system,sans-serif}${site.customCode?.css || ''}</style></head><body>${site.customCode?.html || ''}${site.customCode?.js ? `<script>${site.customCode.js.replace(/<\/script>/gi, '<\\/script>')}<\/script>` : ''}</body></html>`
+    : '';
+
   return `<!doctype html>
 <html lang="id" prefix="og: https://ogp.me/ns#">
 <head>
@@ -250,10 +260,13 @@ ${socialHeadTags}
     .meta{font-size:13px;color:#64748B;margin-bottom:16px}
     .article-body{font-size:16px;color:#1E293B}
     footer{max-width:960px;margin:32px auto;padding:20px;font-size:13px;color:#64748B;border-top:1px solid #E2E8F0}
+    .diy-frame{display:block;width:100%;min-height:100vh;border:0;background:#FFF}
   </style>
 </head>
 <body>
-  <header>
+  ${
+    showHeader
+      ? `<header>
     <div class="brand">
       <div class="brand-left">
         <img class="brand-icon" src="${escapeXml(seo.favicon.url)}" alt="${escapeXml(site.name)}" />
@@ -261,16 +274,26 @@ ${socialHeadTags}
       </div>
       <a class="accent" href="https://${host}/">${host}</a>
     </div>
-  </header>
-  <main>
+  </header>`
+      : ''
+  }
+  ${
+    isPureCodeFullPage
+      ? `<iframe class="diy-frame" title="DIY Canvas ${escapeXml(site.name)}" sandbox="allow-scripts" srcdoc="${escapeXml(fullPageSandboxSrcDoc)}"></iframe>`
+      : `<main>
     ${
       singlePostHtml ||
       `${sectionsHtml}
       ${postsHtml ? `<section class="block"><h2>Publikasi</h2>${postsHtml}</section>` : ''}
       ${productsHtml ? `<section class="block"><h2>Katalog Produk</h2>${productsHtml}</section>` : ''}`
     }
-  </main>
-  <footer>Diterbitkan melalui ekosistem vz.gay · PT Galeri Langkah Bahagia Yuwana (galbay) · Sponsor JajanServer</footer>
+  </main>`
+  }
+  ${
+    showFooter
+      ? `<footer>Diterbitkan melalui ekosistem vz.gay · PT Galeri Langkah Bahagia Yuwana (galbay) · Sponsor JajanServer</footer>`
+      : ''
+  }
 </body>
 </html>`;
 }
