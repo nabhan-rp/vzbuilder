@@ -76,7 +76,7 @@ interface MediaLibraryPanelProps {
   actorEmail?: string;
   getAuthHeaders?: () => Promise<Record<string, string>>;
   onOpenRecycleBin?: () => void;
-  onMediaUploaded: (asset: SiteMediaAsset) => void;
+  onMediaUploaded: (asset: SiteMediaAsset, storageSummary?: StorageUsageSummary) => void;
   onMediaUpdated?: (asset: SiteMediaAsset) => void;
   onMediaDeleted: (mediaId: string) => void;
   onFoldersChanged: (folders: MediaFolder[]) => void;
@@ -219,30 +219,40 @@ export function MediaLibraryPanel({
   };
 
   const handleDeleteFolder = async (folderId: string) => {
+    setErrorMsg(null);
     const authHeaders = getAuthHeaders ? await getAuthHeaders() : {};
     const res = await fetch(`/api/media/folders?id=${encodeURIComponent(folderId)}`, {
       method: 'DELETE',
       headers: authHeaders,
     });
-    const data = (await res.json()) as { folders?: MediaFolder[] };
+    const data = (await res.json()) as { folders?: MediaFolder[]; error?: string };
     if (res.ok && data.folders) {
       onFoldersChanged(data.folders);
       if (selectedFolderKey === folderId) {
         setSelectedFolderKey('all');
       }
+    } else {
+      setErrorMsg(
+        data.error ?? (lang === 'id' ? 'Gagal menghapus folder.' : 'Failed to delete folder.')
+      );
     }
   };
 
   const handleMoveAsset = async (assetId: string, nextFolderId: string) => {
+    setErrorMsg(null);
     const authHeaders = getAuthHeaders ? await getAuthHeaders() : {};
     const res = await fetch(`/api/media/${encodeURIComponent(assetId)}`, {
       method: 'PATCH',
       headers: { ...authHeaders, 'Content-Type': 'application/json' },
       body: JSON.stringify({ folderId: nextFolderId || null }),
     });
-    const data = (await res.json()) as { asset?: SiteMediaAsset };
+    const data = (await res.json()) as { asset?: SiteMediaAsset; error?: string };
     if (res.ok && data.asset) {
       onMediaUpdated?.(data.asset);
+    } else {
+      setErrorMsg(
+        data.error ?? (lang === 'id' ? 'Gagal memindahkan aset.' : 'Failed to move asset.')
+      );
     }
   };
 
@@ -407,6 +417,7 @@ export function MediaLibraryPanel({
         existingAsset?: SiteMediaAsset;
         folderPath?: string;
         asset?: SiteMediaAsset;
+        storageSummary?: StorageUsageSummary;
         error?: string;
         messageEn?: string;
         requiresVzFilesHandoff?: boolean;
@@ -414,6 +425,7 @@ export function MediaLibraryPanel({
       };
 
       if (data.requiresVzFilesHandoff) {
+        setLastSummary(null);
         setVzFilesNotice({
           filename: file.name,
           sizeBytes: file.size,
@@ -426,6 +438,7 @@ export function MediaLibraryPanel({
       }
 
       if (res.status === 409 && data.duplicate && data.existingAsset) {
+        setLastSummary(null);
         setDuplicateNotice({
           matchKind: data.matchKind ?? 'same_name',
           existingAsset: data.existingAsset,
@@ -438,16 +451,19 @@ export function MediaLibraryPanel({
         return;
       }
 
-      if (!res.ok || !data.asset) {
+      if (!res.ok || data.ok === false || !data.asset) {
+        setLastSummary(null);
         setErrorMsg(
           data.error ??
-            (lang === 'id' ? 'Gagal mengunggah aset.' : 'Failed to upload asset.')
+            (lang === 'id'
+              ? 'Gagal menyimpan aset ke penyimpanan cloud.'
+              : 'Failed to persist asset to cloud storage.')
         );
         return;
       }
 
       setLibraryScope('owned');
-      onMediaUploaded(data.asset);
+      onMediaUploaded(data.asset, data.storageSummary);
       const savedPct =
         originalBytes > 0
           ? Math.max(

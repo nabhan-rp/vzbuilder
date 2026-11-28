@@ -5,9 +5,19 @@ import {
   DEFAULT_BLOG_FIXED_CAP_FALLBACK,
   LEGACY_BLOG_DAILY_FAIR_USE_LIMIT,
 } from './domainRules';
+import { normalizeFolderPath } from './mediaManager';
 import { isEligibleForAutoPurge } from './recycleBin';
 import { createInitialWorkspaceStore } from './seedData';
-import type { SiteMediaAsset, SiteProject, WorkspaceStoreData } from './types';
+import type {
+  MediaAssetKind,
+  MediaAssetShareEntry,
+  MediaAssetVisibility,
+  MediaFolder,
+  MediaQualityPreset,
+  SiteMediaAsset,
+  SiteProject,
+  WorkspaceStoreData,
+} from './types';
 
 const STORE_DIR = path.resolve(process.cwd(), '.vz-builder-data');
 const STORE_FILE = path.resolve(STORE_DIR, 'workspace.store');
@@ -21,6 +31,7 @@ interface StoredBinaryMedia {
 declare global {
   var __vzBuilderMemoryStore: WorkspaceStoreData | undefined;
   var __vzBuilderMediaMemory: Map<string, StoredBinaryMedia> | undefined;
+  var __vzBuilderTestCloudflareBindings: CloudflareBindings | null | undefined;
 }
 
 function getMediaMemoryMap(): Map<string, StoredBinaryMedia> {
@@ -379,7 +390,7 @@ export function detectSafeAudioMagicMime(bytes: Uint8Array): string | null {
   return null;
 }
 
-interface CloudflareR2BucketLike {
+export interface CloudflareR2BucketLike {
   put(
     key: string,
     value: ArrayBuffer | Uint8Array,
@@ -395,31 +406,56 @@ interface CloudflareR2BucketLike {
   delete(key: string): Promise<void>;
 }
 
-interface CloudflareKVLike {
+export interface CloudflareKVLike {
   get(key: string, type?: 'text' | 'json'): Promise<unknown>;
   put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
   delete(key: string): Promise<void>;
   list(options?: { prefix?: string; limit?: number }): Promise<{ keys: Array<{ name: string }> }>;
 }
 
-interface CloudflareD1StatementLike {
+export interface CloudflareD1StatementLike {
   bind(...values: unknown[]): CloudflareD1StatementLike;
   all<T = Record<string, unknown>>(): Promise<{ results: T[] }>;
   first<T = Record<string, unknown>>(): Promise<T | null>;
   run(): Promise<{ success: boolean }>;
 }
 
-interface CloudflareD1Like {
+export interface CloudflareD1Like {
   prepare(query: string): CloudflareD1StatementLike;
 }
 
-interface CloudflareBindings {
+export interface CloudflareBindings {
   r2: CloudflareR2BucketLike | null;
   kv: CloudflareKVLike | null;
   db: CloudflareD1Like | null;
 }
 
-async function getCloudflareBindings(): Promise<CloudflareBindings> {
+export interface CloudMediaSyncResult {
+  d1Synced: boolean;
+  kvSynced: boolean;
+  cloudRequired: boolean;
+  persisted: boolean;
+}
+
+const initializedD1Instances = new WeakSet<object>();
+
+export function setCloudflareBindingsOverrideForTests(
+  bindings: CloudflareBindings | null
+): void {
+  globalThis.__vzBuilderTestCloudflareBindings = bindings;
+}
+
+export function resetIsolateMemoryStoreForTests(): void {
+  globalThis.__vzBuilderMemoryStore = undefined;
+  globalThis.__vzBuilderMediaMemory = undefined;
+}
+
+export async function getCloudflareBindings(): Promise<CloudflareBindings> {
+  if (globalThis.__vzBuilderTestCloudflareBindings !== undefined) {
+    return (
+      globalThis.__vzBuilderTestCloudflareBindings ?? { r2: null, kv: null, db: null }
+    );
+  }
   try {
     const cf = await import('@opennextjs/cloudflare');
     if (typeof cf.getCloudflareContext === 'function') {
@@ -440,6 +476,67 @@ async function getCloudflareBindings(): Promise<CloudflareBindings> {
   return { r2: null, kv: null, db: null };
 }
 
+/**
+ * Automatically ensures `media_assets` and `media_folders` tables exist in Cloudflare D1
+ * so production uploads & custom folders persist immediately even if migration-002 was not run manually.
+ */
+async function ensureCloudflareMediaTables(db: CloudflareD1Like): Promise<boolean> {
+  if (initializedD1Instances.has(db)) return true;
+  try {
+    await db
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS media_assets (
+          id TEXT PRIMARY KEY,
+          site_id TEXT NOT NULL,
+          owner_email TEXT NOT NULL,
+          filename TEXT NOT NULL,
+          url TEXT NOT NULL,
+          mime_type TEXT NOT NULL,
+          original_mime_type TEXT NOT NULL,
+          original_bytes INTEGER NOT NULL DEFAULT 0,
+          compressed_bytes INTEGER NOT NULL DEFAULT 0,
+          asset_kind TEXT NOT NULL DEFAULT 'image',
+          visibility TEXT NOT NULL DEFAULT 'private',
+          shared_with_json TEXT NOT NULL DEFAULT '[]',
+          metadata_json TEXT NOT NULL DEFAULT '{}',
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          deleted_at TEXT,
+          purge_at TEXT,
+          deleted_by TEXT
+        )`
+      )
+      .run();
+    await db
+      .prepare('CREATE INDEX IF NOT EXISTS idx_media_owner ON media_assets(owner_email)')
+      .run();
+    await db
+      .prepare('CREATE INDEX IF NOT EXISTS idx_media_purge ON media_assets(deleted_at, purge_at)')
+      .run();
+    await db
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS media_folders (
+          id TEXT PRIMARY KEY,
+          owner_email TEXT NOT NULL,
+          name TEXT NOT NULL,
+          parent_id TEXT,
+          path TEXT NOT NULL,
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )`
+      )
+      .run();
+    await db
+      .prepare(
+        'CREATE INDEX IF NOT EXISTS idx_media_folders_owner ON media_folders(owner_email)'
+      )
+      .run();
+    initializedD1Instances.add(db);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function getOptionalR2Bucket(): Promise<CloudflareR2BucketLike | null> {
   const { r2 } = await getCloudflareBindings();
   return r2;
@@ -456,7 +553,7 @@ export async function saveMediaBinary(
   const safeId = sanitizeMediaId(asset.id);
   const r2Key = `media/${safeId}`;
 
-  // 1. Prefer Cloudflare R2 bucket when bound in production
+  // 1. Prefer Cloudflare R2 bucket when bound in production (fail closed on write error!)
   const r2 = await getOptionalR2Bucket();
   if (r2) {
     await r2.put(r2Key, bytes, {
@@ -470,6 +567,12 @@ export async function saveMediaBinary(
         preset: asset.preset,
       },
     });
+    const mem = getMediaMemoryMap();
+    mem.set(safeId, { bytes, mimeType: asset.mimeType });
+    if (mem.size > 60) {
+      const oldestKey = mem.keys().next().value;
+      if (oldestKey) mem.delete(oldestKey);
+    }
     return 'r2';
   }
 
@@ -803,69 +906,283 @@ export async function removeSiteFromCloudflareEdge(
   return { kvDeleted, d1Deleted };
 }
 
-export async function syncMediaToCloudflareD1(asset: SiteMediaAsset): Promise<boolean> {
-  const { db } = await getCloudflareBindings();
-  if (!db) return false;
-  try {
-    await db
-      .prepare(
-        `INSERT INTO media_assets (
-          id, site_id, owner_email, filename, url, mime_type, original_mime_type,
-          original_bytes, compressed_bytes, asset_kind, visibility, shared_with_json,
-          metadata_json, created_at, deleted_at, purge_at, deleted_by
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET
-          filename = excluded.filename,
-          visibility = excluded.visibility,
-          shared_with_json = excluded.shared_with_json,
-          metadata_json = excluded.metadata_json,
-          deleted_at = excluded.deleted_at,
-          purge_at = excluded.purge_at,
-          deleted_by = excluded.deleted_by`
-      )
-      .bind(
-        asset.id,
-        asset.siteId,
-        (asset.ownerEmail || 'owner@vz.gay').toLowerCase(),
-        asset.filename,
-        asset.url,
-        asset.mimeType,
-        asset.originalMimeType,
-        asset.originalBytes,
-        asset.compressedBytes,
-        asset.assetKind || 'image',
-        asset.visibility || 'private',
-        JSON.stringify(asset.sharedWith ?? []),
-        JSON.stringify({
-          width: asset.width,
-          height: asset.height,
-          durationSeconds: asset.durationSeconds,
-          bitrateKbps: asset.bitrateKbps,
-          codecLabel: asset.codecLabel,
-          folderPath: asset.folderPath,
-        }),
-        asset.createdAt,
-        asset.deletedAt ?? null,
-        asset.purgeAt ?? null,
-        asset.deletedBy ?? null
-      )
-      .run();
-    return true;
-  } catch {
-    return false;
+function assembleMediaFromD1Row(row: Record<string, unknown>): SiteMediaAsset | null {
+  const id = String(row.id || '').trim();
+  if (!id) return null;
+
+  const meta = safeJsonParse<Record<string, unknown>>(row.metadata_json, {});
+  const sharedWith = safeJsonParse<MediaAssetShareEntry[]>(row.shared_with_json, []);
+  const rawAssetKind = String(row.asset_kind || 'image');
+  const assetKind: MediaAssetKind =
+    rawAssetKind === 'audio' || rawAssetKind === 'pdf' || rawAssetKind === 'svg'
+      ? rawAssetKind
+      : 'image';
+  const rawVis = String(row.visibility || 'private');
+  const visibility: MediaAssetVisibility =
+    rawVis === 'shared' || rawVis === 'public_site' ? rawVis : 'private';
+  const rawPreset = String(meta.preset || 'standard');
+  const preset: MediaQualityPreset =
+    rawPreset === 'high' || rawPreset === 'saver' || rawPreset === 'jxl'
+      ? rawPreset
+      : 'standard';
+
+  return {
+    id,
+    siteId: String(row.site_id || 'account_shared'),
+    ownerEmail: String(row.owner_email || 'owner@vz.gay').trim().toLowerCase(),
+    filename: String(row.filename || 'asset'),
+    url: String(row.url || `/api/media/${id}`),
+    mimeType: String(row.mime_type || 'image/webp'),
+    originalMimeType: String(row.original_mime_type || row.mime_type || 'image/webp'),
+    originalBytes: Number(row.original_bytes || 0),
+    compressedBytes: Number(row.compressed_bytes || 0),
+    width: Number(meta.width || 0),
+    height: Number(meta.height || 0),
+    durationSeconds:
+      typeof meta.durationSeconds === 'number' && meta.durationSeconds > 0
+        ? meta.durationSeconds
+        : undefined,
+    bitrateKbps:
+      typeof meta.bitrateKbps === 'number' && meta.bitrateKbps > 0
+        ? meta.bitrateKbps
+        : undefined,
+    preset,
+    assetKind,
+    codecLabel: typeof meta.codecLabel === 'string' ? meta.codecLabel : undefined,
+    usedFallbackCodec: Boolean(meta.usedFallbackCodec),
+    folderId:
+      typeof meta.folderId === 'string' && meta.folderId.trim() ? meta.folderId.trim() : null,
+    folderPath: normalizeFolderPath(
+      typeof meta.folderPath === 'string' ? meta.folderPath : '/'
+    ),
+    originalSha256:
+      typeof meta.originalSha256 === 'string' ? meta.originalSha256 : undefined,
+    compressedSha256:
+      typeof meta.compressedSha256 === 'string' ? meta.compressedSha256 : undefined,
+    visibility,
+    sharedWith: Array.isArray(sharedWith) ? sharedWith : [],
+    createdAt: String(row.created_at || new Date().toISOString()),
+    updatedAt:
+      typeof meta.updatedAt === 'string' && meta.updatedAt
+        ? meta.updatedAt
+        : String(row.created_at || new Date().toISOString()),
+    deletedAt: typeof row.deleted_at === 'string' && row.deleted_at ? row.deleted_at : null,
+    purgeAt: typeof row.purge_at === 'string' && row.purge_at ? row.purge_at : null,
+    deletedBy: typeof row.deleted_by === 'string' && row.deleted_by ? row.deleted_by : null,
+  };
+}
+
+/**
+ * Dual-syncs media metadata to Cloudflare D1 (auto-initialized primary store, strongly consistent)
+ * AND Cloudflare KV (`media:<id>`, resilient fallback across Worker isolates).
+ */
+export async function syncMediaToCloudflareEdge(
+  asset: SiteMediaAsset
+): Promise<CloudMediaSyncResult> {
+  const { r2, kv, db } = await getCloudflareBindings();
+  const cloudRequired = Boolean(r2 || kv || db);
+  let d1Synced = false;
+  let kvSynced = false;
+
+  const normalizedAsset: SiteMediaAsset = {
+    ...asset,
+    ownerEmail: (asset.ownerEmail || 'owner@vz.gay').trim().toLowerCase(),
+    folderPath: normalizeFolderPath(asset.folderPath),
+    updatedAt: asset.updatedAt || new Date().toISOString(),
+  };
+
+  if (db) {
+    try {
+      await ensureCloudflareMediaTables(db);
+      const runResult = await db
+        .prepare(
+          `INSERT INTO media_assets (
+            id, site_id, owner_email, filename, url, mime_type, original_mime_type,
+            original_bytes, compressed_bytes, asset_kind, visibility, shared_with_json,
+            metadata_json, created_at, deleted_at, purge_at, deleted_by
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET
+            filename = excluded.filename,
+            visibility = excluded.visibility,
+            shared_with_json = excluded.shared_with_json,
+            metadata_json = excluded.metadata_json,
+            deleted_at = excluded.deleted_at,
+            purge_at = excluded.purge_at,
+            deleted_by = excluded.deleted_by`
+        )
+        .bind(
+          normalizedAsset.id,
+          normalizedAsset.siteId,
+          normalizedAsset.ownerEmail,
+          normalizedAsset.filename,
+          normalizedAsset.url,
+          normalizedAsset.mimeType,
+          normalizedAsset.originalMimeType,
+          normalizedAsset.originalBytes,
+          normalizedAsset.compressedBytes,
+          normalizedAsset.assetKind || 'image',
+          normalizedAsset.visibility || 'private',
+          JSON.stringify(normalizedAsset.sharedWith ?? []),
+          JSON.stringify({
+            width: normalizedAsset.width,
+            height: normalizedAsset.height,
+            durationSeconds: normalizedAsset.durationSeconds,
+            bitrateKbps: normalizedAsset.bitrateKbps,
+            codecLabel: normalizedAsset.codecLabel,
+            usedFallbackCodec: normalizedAsset.usedFallbackCodec,
+            preset: normalizedAsset.preset,
+            folderId: normalizedAsset.folderId ?? null,
+            folderPath: normalizedAsset.folderPath ?? '/',
+            originalSha256: normalizedAsset.originalSha256,
+            compressedSha256: normalizedAsset.compressedSha256,
+            updatedAt: normalizedAsset.updatedAt,
+          }),
+          normalizedAsset.createdAt,
+          normalizedAsset.deletedAt ?? null,
+          normalizedAsset.purgeAt ?? null,
+          normalizedAsset.deletedBy ?? null
+        )
+        .run();
+      d1Synced = runResult?.success !== false;
+    } catch {
+      d1Synced = false;
+    }
   }
+
+  if (kv) {
+    try {
+      await kv.put(`media:${normalizedAsset.id}`, JSON.stringify(normalizedAsset));
+      kvSynced = true;
+    } catch {
+      kvSynced = false;
+    }
+  }
+
+  return {
+    d1Synced,
+    kvSynced,
+    cloudRequired,
+    persisted: !cloudRequired || d1Synced || kvSynced,
+  };
+}
+
+export async function syncMediaToCloudflareD1(asset: SiteMediaAsset): Promise<boolean> {
+  const res = await syncMediaToCloudflareEdge(asset);
+  return res.d1Synced || res.kvSynced;
 }
 
 export async function deleteMediaFromCloudflareD1AndR2(assetId: string): Promise<void> {
   await deleteMediaBinary(assetId);
-  const { db } = await getCloudflareBindings();
+  const { kv, db } = await getCloudflareBindings();
+  if (kv) {
+    try {
+      await kv.delete(`media:${assetId}`);
+    } catch {
+      // ignore
+    }
+  }
   if (db) {
     try {
+      await ensureCloudflareMediaTables(db);
       await db.prepare('DELETE FROM media_assets WHERE id = ?').bind(assetId).run();
     } catch {
       // ignore
     }
   }
+}
+
+/**
+ * Dual-syncs custom media folders per account to Cloudflare D1 (`media_folders`)
+ * and Cloudflare KV (`media_folders:<ownerEmail>`).
+ */
+export async function syncMediaFoldersToCloudflareEdge(
+  folders: MediaFolder[],
+  ownerEmail: string
+): Promise<CloudMediaSyncResult> {
+  const { r2, kv, db } = await getCloudflareBindings();
+  const cloudRequired = Boolean(r2 || kv || db);
+  const normalizedOwner = (ownerEmail || 'owner@vz.gay').trim().toLowerCase();
+  const nowIso = new Date().toISOString();
+  const normalizedFolders: MediaFolder[] = folders
+    .map((f) => ({
+      ...f,
+      ownerEmail: normalizedOwner,
+      path: normalizeFolderPath(f.path),
+      updatedAt: f.updatedAt || nowIso,
+    }))
+    .sort((a, b) => a.path.localeCompare(b.path));
+
+  let d1Synced = false;
+  let kvSynced = false;
+
+  if (db) {
+    try {
+      await ensureCloudflareMediaTables(db);
+      const keepIds = new Set(normalizedFolders.map((f) => f.id));
+
+      for (const folder of normalizedFolders) {
+        await db
+          .prepare(
+            `INSERT INTO media_folders (
+              id, owner_email, name, parent_id, path, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+              owner_email = excluded.owner_email,
+              name = excluded.name,
+              parent_id = excluded.parent_id,
+              path = excluded.path,
+              updated_at = excluded.updated_at`
+          )
+          .bind(
+            folder.id,
+            normalizedOwner,
+            folder.name,
+            folder.parentId ?? null,
+            folder.path,
+            folder.createdAt || nowIso,
+            folder.updatedAt || nowIso
+          )
+          .run();
+      }
+
+      const existingRows = await db
+        .prepare('SELECT id FROM media_folders WHERE owner_email = ?')
+        .bind(normalizedOwner)
+        .all<{ id: string }>();
+
+      for (const row of existingRows.results) {
+        if (!keepIds.has(row.id)) {
+          await db
+            .prepare('DELETE FROM media_folders WHERE id = ? AND owner_email = ?')
+            .bind(row.id, normalizedOwner)
+            .run();
+        }
+      }
+
+      d1Synced = true;
+    } catch {
+      d1Synced = false;
+    }
+  }
+
+  if (kv) {
+    try {
+      await kv.put(
+        `media_folders:${normalizedOwner}`,
+        JSON.stringify({ folders: normalizedFolders, updatedAt: nowIso })
+      );
+      kvSynced = true;
+    } catch {
+      kvSynced = false;
+    }
+  }
+
+  return {
+    d1Synced,
+    kvSynced,
+    cloudRequired,
+    persisted: !cloudRequired || d1Synced || kvSynced,
+  };
 }
 
 /**
@@ -947,7 +1264,7 @@ export async function listAllClaimedHostnames(
 export async function purgeExpiredRecycleBinOnServer(
   nowMs: number = Date.now()
 ): Promise<{ purgedSiteIds: string[]; purgedMediaIds: string[] }> {
-  const store = readWorkspaceStore();
+  const store = await hydrateWorkspaceStoreFromEdge();
   const expiredSites = store.sites.filter((s) => isEligibleForAutoPurge(s, nowMs));
   const expiredMedia = (store.media ?? []).filter((m) => isEligibleForAutoPurge(m, nowMs));
 
@@ -1092,12 +1409,239 @@ async function assembleSiteFromD1Row(
   };
 }
 
+function mediaTimestampMs(asset: SiteMediaAsset): number {
+  const raw = asset.updatedAt || asset.deletedAt || asset.createdAt || '1970-01-01';
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
 /**
- * Hydrates workspace sites from Cloudflare D1 (BUILDER_DB) and KV (TENANT_ROUTING_KV)
- * into the current Worker isolate so sites created or edited on any edge isolate remain
- * consistent across GET /api/sites, PATCH /api/sites/[id], and /preview/[host].
+ * Hydrates media assets & custom folders from Cloudflare D1 (primary, strongly consistent)
+ * and Cloudflare KV (fallback) into the current Worker isolate so uploads, folders, shares,
+ * and Recycle Bin items never disappear across isolates or page refreshes.
  */
-export async function hydrateWorkspaceStoreFromEdge(): Promise<WorkspaceStoreData> {
+export async function hydrateMediaStoreFromEdge(
+  ownerEmail?: string | null
+): Promise<WorkspaceStoreData> {
+  const store = readWorkspaceStore();
+  const { kv, db } = await getCloudflareBindings();
+  if (!kv && !db) return store;
+
+  const normalizedOwner = ownerEmail?.trim().toLowerCase() || null;
+  let d1ReadOk = false;
+  let kvReadOk = false;
+
+  const kvMediaList: SiteMediaAsset[] = [];
+  if (kv) {
+    try {
+      const list = await kv.list({ prefix: 'media:', limit: 500 });
+      const fetched = await Promise.all(
+        list.keys.slice(0, 200).map(async (k) => {
+          const item = (await kv.get(k.name, 'json')) as SiteMediaAsset | null;
+          return item && typeof item.id === 'string' ? item : null;
+        })
+      );
+      for (const item of fetched) {
+        if (item) kvMediaList.push(item);
+      }
+      kvReadOk = true;
+    } catch {
+      kvReadOk = false;
+    }
+  }
+
+  const d1MediaList: SiteMediaAsset[] = [];
+  if (db) {
+    try {
+      await ensureCloudflareMediaTables(db);
+      const res = await db
+        .prepare(
+          'SELECT id, site_id, owner_email, filename, url, mime_type, original_mime_type, original_bytes, compressed_bytes, asset_kind, visibility, shared_with_json, metadata_json, created_at, deleted_at, purge_at, deleted_by FROM media_assets ORDER BY created_at DESC LIMIT 500'
+        )
+        .all<Record<string, unknown>>();
+      for (const row of res.results) {
+        const assembled = assembleMediaFromD1Row(row);
+        if (assembled) d1MediaList.push(assembled);
+      }
+      d1ReadOk = true;
+    } catch {
+      d1ReadOk = false;
+    }
+  }
+
+  const byId = new Map<string, SiteMediaAsset>();
+  const mergeMedia = (incoming: SiteMediaAsset, preferIncomingOnTie = false) => {
+    if (!incoming || !incoming.id) return;
+    const existing = byId.get(incoming.id);
+    if (!existing) {
+      byId.set(incoming.id, incoming);
+      return;
+    }
+    const existingTime = mediaTimestampMs(existing);
+    const incomingTime = mediaTimestampMs(incoming);
+    if (
+      incomingTime > existingTime ||
+      (preferIncomingOnTie && incomingTime >= existingTime)
+    ) {
+      byId.set(incoming.id, incoming);
+    }
+  };
+
+  // When D1 read succeeded, cloud stores (D1 + KV) are authoritative so permanently purged
+  // items do not resurrect from stale isolate memory. If D1 is unavailable (KV-only fallback),
+  // retain same-isolate memory items alongside KV to shield against KV list eventual consistency.
+  if (!d1ReadOk) {
+    for (const localItem of store.media ?? []) {
+      mergeMedia(localItem, false);
+    }
+  }
+  for (const kvItem of kvMediaList) {
+    mergeMedia(kvItem, true);
+  }
+  for (const d1Item of d1MediaList) {
+    mergeMedia(d1Item, true);
+  }
+
+  const mergedMedia =
+    d1ReadOk || kvReadOk
+      ? Array.from(byId.values()).sort(
+          (a, b) => Date.parse(b.createdAt || '1970-01-01') - Date.parse(a.createdAt || '1970-01-01')
+        )
+      : store.media ?? [];
+
+  // Hydrate custom folders (per-owner when ownerEmail is provided)
+  let nextFolders = store.mediaFolders ?? [];
+  if (normalizedOwner) {
+    let d1Folders: MediaFolder[] = [];
+    let d1FolderReadOk = false;
+    if (db) {
+      try {
+        await ensureCloudflareMediaTables(db);
+        const fRes = await db
+          .prepare(
+            'SELECT id, owner_email, name, parent_id, path, created_at, updated_at FROM media_folders WHERE owner_email = ? ORDER BY path ASC LIMIT 200'
+          )
+          .bind(normalizedOwner)
+          .all<Record<string, unknown>>();
+        d1Folders = fRes.results.map((r) => ({
+          id: String(r.id),
+          ownerEmail: String(r.owner_email || normalizedOwner).trim().toLowerCase(),
+          name: String(r.name || 'Folder'),
+          parentId: r.parent_id ? String(r.parent_id) : null,
+          path: normalizeFolderPath(String(r.path || '/')),
+          createdAt: String(r.created_at || new Date().toISOString()),
+          updatedAt: r.updated_at ? String(r.updated_at) : undefined,
+        }));
+        d1FolderReadOk = true;
+      } catch {
+        d1FolderReadOk = false;
+      }
+    }
+
+    let kvFolderSnap: { folders?: MediaFolder[]; updatedAt?: string } | null = null;
+    if (kv) {
+      try {
+        const raw = (await kv.get(`media_folders:${normalizedOwner}`, 'json')) as
+          | { folders?: MediaFolder[]; updatedAt?: string }
+          | MediaFolder[]
+          | null;
+        if (Array.isArray(raw)) {
+          kvFolderSnap = { folders: raw };
+        } else if (raw && Array.isArray(raw.folders)) {
+          kvFolderSnap = raw;
+        }
+      } catch {
+        kvFolderSnap = null;
+      }
+    }
+
+    if (d1FolderReadOk && d1Folders.length > 0) {
+      nextFolders = d1Folders;
+    } else if (kvFolderSnap && Array.isArray(kvFolderSnap.folders)) {
+      nextFolders = kvFolderSnap.folders;
+    }
+  } else if (db) {
+    try {
+      await ensureCloudflareMediaTables(db);
+      const fRes = await db
+        .prepare(
+          'SELECT id, owner_email, name, parent_id, path, created_at, updated_at FROM media_folders ORDER BY path ASC LIMIT 200'
+        )
+        .all<Record<string, unknown>>();
+      if (fRes.results.length > 0) {
+        nextFolders = fRes.results.map((r) => ({
+          id: String(r.id),
+          ownerEmail: String(r.owner_email || 'owner@vz.gay').trim().toLowerCase(),
+          name: String(r.name || 'Folder'),
+          parentId: r.parent_id ? String(r.parent_id) : null,
+          path: normalizeFolderPath(String(r.path || '/')),
+          createdAt: String(r.created_at || new Date().toISOString()),
+          updatedAt: r.updated_at ? String(r.updated_at) : undefined,
+        }));
+      }
+    } catch {
+      // Keep default/local folders
+    }
+  }
+
+  const nextStore: WorkspaceStoreData = {
+    ...store,
+    media: mergedMedia,
+    mediaFolders: nextFolders,
+  };
+  globalThis.__vzBuilderMemoryStore = cloneStore(nextStore);
+  return nextStore;
+}
+
+/**
+ * Fast-path single media lookup by ID across D1 (strongly consistent), KV fallback,
+ * and isolate memory/local store for serving /api/media/[id] reliably across isolates.
+ */
+export async function findMediaByIdFromEdge(id: string): Promise<SiteMediaAsset | null> {
+  const safeId = sanitizeMediaId(id);
+  if (!safeId) return null;
+
+  const { kv, db } = await getCloudflareBindings();
+
+  if (db) {
+    try {
+      await ensureCloudflareMediaTables(db);
+      const row = await db
+        .prepare(
+          'SELECT id, site_id, owner_email, filename, url, mime_type, original_mime_type, original_bytes, compressed_bytes, asset_kind, visibility, shared_with_json, metadata_json, created_at, deleted_at, purge_at, deleted_by FROM media_assets WHERE id = ?'
+        )
+        .bind(safeId)
+        .first<Record<string, unknown>>();
+      if (row) {
+        const assembled = assembleMediaFromD1Row(row);
+        if (assembled) return assembled;
+      }
+    } catch {
+      // Fall through to KV / local store
+    }
+  }
+
+  if (kv) {
+    try {
+      const cached = (await kv.get(`media:${safeId}`, 'json')) as SiteMediaAsset | null;
+      if (cached && cached.id) return cached;
+    } catch {
+      // Fall through to local store
+    }
+  }
+
+  const store = readWorkspaceStore();
+  return (store.media ?? []).find((m) => m.id === safeId) ?? null;
+}
+
+/**
+ * Hydrates workspace sites, media assets, and custom folders from Cloudflare D1 (BUILDER_DB)
+ * and KV (TENANT_ROUTING_KV) into the current Worker isolate so sites & assets remain
+ * consistent across GET /api/sites, /api/media/*, /api/trash, SSR, and /preview/[host].
+ */
+export async function hydrateWorkspaceStoreFromEdge(
+  ownerEmail?: string | null
+): Promise<WorkspaceStoreData> {
   const store = readWorkspaceStore();
   const { kv, db } = await getCloudflareBindings();
   if (!kv && !db) return store;
@@ -1177,12 +1721,12 @@ export async function hydrateWorkspaceStoreFromEdge(): Promise<WorkspaceStoreDat
   const mergedSites = Array.from(byId.values()).sort(
     (a, b) => Date.parse(b.updatedAt || b.createdAt) - Date.parse(a.updatedAt || a.createdAt)
   );
-  const nextStore: WorkspaceStoreData = {
+  const withSites: WorkspaceStoreData = {
     ...store,
     sites: mergedSites,
   };
-  globalThis.__vzBuilderMemoryStore = cloneStore(nextStore);
-  return nextStore;
+  globalThis.__vzBuilderMemoryStore = cloneStore(withSites);
+  return hydrateMediaStoreFromEdge(ownerEmail);
 }
 
 /**

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   getAuth0AccessToken,
   initializeAuth0Session,
@@ -128,6 +128,7 @@ export function BuilderShell({
   const [mediaFolders, setMediaFolders] = useState<MediaFolder[]>(
     initialData.mediaFolders ?? []
   );
+  const mediaSyncEpochRef = useRef<number>(0);
   const [shortlinks, setShortlinks] = useState<ShortlinkEntry[]>(
     initialData.shortlinks ?? []
   );
@@ -207,12 +208,14 @@ export function BuilderShell({
   }, [user.isAuthenticated, user.email, auth0Domain, auth0ClientId]);
 
   const refreshAccountMediaAndTrash = useCallback(async () => {
+    const reqEpoch = ++mediaSyncEpochRef.current;
     try {
       const headers = await getAuthHeaders();
       const [mediaRes, trashRes] = await Promise.all([
         fetch('/api/media/upload?scope=account', { headers, cache: 'no-store' }),
         fetch('/api/trash', { headers, cache: 'no-store' }),
       ]);
+      if (reqEpoch !== mediaSyncEpochRef.current) return;
       if (mediaRes.ok) {
         const mediaData = (await mediaRes.json()) as {
           media?: SiteMediaAsset[];
@@ -220,6 +223,7 @@ export function BuilderShell({
           folders?: MediaFolder[];
           storageSummary?: StorageUsageSummary;
         };
+        if (reqEpoch !== mediaSyncEpochRef.current) return;
         if (Array.isArray(mediaData.media)) setMedia(mediaData.media);
         if (Array.isArray(mediaData.sharedWithMe)) setSharedWithMeMedia(mediaData.sharedWithMe);
         if (Array.isArray(mediaData.folders)) setMediaFolders(mediaData.folders);
@@ -227,6 +231,7 @@ export function BuilderShell({
       }
       if (trashRes.ok) {
         const trashData = (await trashRes.json()) as { totalItems?: number };
+        if (reqEpoch !== mediaSyncEpochRef.current) return;
         if (typeof trashData.totalItems === 'number') {
           setTrashedCount(trashData.totalItems);
         }
@@ -724,22 +729,25 @@ export function BuilderShell({
               actorEmail={user.email || 'nabhan@vz.gay'}
               getAuthHeaders={getAuthHeaders}
               onOpenRecycleBin={() => navigateView('trash')}
-              onMediaUploaded={(asset) => {
+              onMediaUploaded={(asset, serverSummary) => {
+                mediaSyncEpochRef.current += 1;
                 setMedia((prev) => {
-                  const next = [asset, ...prev];
-                  setStorageSummary(computeAccountStorageUsage(next));
+                  const next = [asset, ...prev.filter((m) => m.id !== asset.id)];
+                  setStorageSummary(serverSummary ?? computeAccountStorageUsage(next));
                   return next;
                 });
                 void refreshAccountMediaAndTrash();
                 showToast(`Aset ${asset.filename} tersimpan di ${asset.folderPath || '/'}.`);
               }}
               onMediaUpdated={(updatedAsset) => {
+                mediaSyncEpochRef.current += 1;
                 setMedia((prev) =>
                   prev.map((m) => (m.id === updatedAsset.id ? updatedAsset : m))
                 );
                 showToast(`Pengaturan aset "${updatedAsset.filename}" diperbarui.`);
               }}
               onMediaDeleted={(mediaId) => {
+                mediaSyncEpochRef.current += 1;
                 setMedia((prev) => {
                   const next = prev.filter((m) => m.id !== mediaId);
                   setStorageSummary(computeAccountStorageUsage(next));
@@ -748,7 +756,10 @@ export function BuilderShell({
                 setTrashedCount((prev) => prev + 1);
                 showToast('Aset dipindahkan ke Recycle Bin (14 hari).');
               }}
-              onFoldersChanged={(nextFolders) => setMediaFolders(nextFolders)}
+              onFoldersChanged={(nextFolders) => {
+                mediaSyncEpochRef.current += 1;
+                setMediaFolders(nextFolders);
+              }}
             />
           )}
 
@@ -765,19 +776,22 @@ export function BuilderShell({
               getAuthHeaders={getAuthHeaders}
               onOpenRecycleBin={() => navigateView('trash')}
               onMediaUploaded={(asset) => {
+                mediaSyncEpochRef.current += 1;
                 setMedia((prev) => {
-                  const next = [asset, ...prev];
+                  const next = [asset, ...prev.filter((m) => m.id !== asset.id)];
                   setStorageSummary(computeAccountStorageUsage(next));
                   return next;
                 });
                 void refreshAccountMediaAndTrash();
               }}
-              onMediaUpdated={(updatedAsset) =>
+              onMediaUpdated={(updatedAsset) => {
+                mediaSyncEpochRef.current += 1;
                 setMedia((prev) =>
                   prev.map((m) => (m.id === updatedAsset.id ? updatedAsset : m))
-                )
-              }
+                );
+              }}
               onMediaDeleted={(mediaId) => {
+                mediaSyncEpochRef.current += 1;
                 setMedia((prev) => {
                   const next = prev.filter((m) => m.id !== mediaId);
                   setStorageSummary(computeAccountStorageUsage(next));
@@ -786,7 +800,10 @@ export function BuilderShell({
                 setTrashedCount((prev) => prev + 1);
                 showToast('Aset dipindahkan ke Recycle Bin (14 hari).');
               }}
-              onFoldersChanged={(nextFolders) => setMediaFolders(nextFolders)}
+              onFoldersChanged={(nextFolders) => {
+                mediaSyncEpochRef.current += 1;
+                setMediaFolders(nextFolders);
+              }}
               onChangeSite={(updated) =>
                 setSites((prev) => prev.map((s) => (s.id === updated.id ? updated : s)))
               }

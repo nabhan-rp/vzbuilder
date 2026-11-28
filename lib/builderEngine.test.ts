@@ -60,9 +60,21 @@ import {
   validateEmptyTrashConfirmation,
 } from './recycleBin';
 import {
+  deleteMediaFromCloudflareD1AndR2,
   detectSafeAudioMagicMime,
   detectSafeImageMagicMime,
   detectSafePdfMagicMime,
+  findMediaByIdFromEdge,
+  hydrateMediaStoreFromEdge,
+  readMediaBinary,
+  resetIsolateMemoryStoreForTests,
+  saveMediaBinary,
+  setCloudflareBindingsOverrideForTests,
+  syncMediaFoldersToCloudflareEdge,
+  syncMediaToCloudflareEdge,
+  type CloudflareD1Like,
+  type CloudflareKVLike,
+  type CloudflareR2BucketLike,
 } from './serverStore';
 import {
   applyCommunityTemplateToSite,
@@ -2549,8 +2561,370 @@ test('Anti-Flapping Subdomain Checker: HTTP 404 unclaimed, >4KB streaming unclai
   assert.equal(nxAvailable.status, 'available');
   assert.equal(nxAvailable.canProceed, true);
 
-  // 9. Top changelog entry is v0.7.1-dev
-  assert.equal(CHANGELOG_ENTRIES[0].version, 'v0.7.1-dev');
+  // 9. Changelog contains v0.7.1-dev
+  assert.ok(CHANGELOG_ENTRIES.some((e) => e.version === 'v0.7.1-dev'));
 });
+
+test('v0.7.2-dev: Dual-Sync D1 auto-init + KV fallback persists uploaded media, custom folders, and Recycle Bin across cold Worker isolates and fails closed on storage outage', async () => {
+  const ddlExecuted: string[] = [];
+  const d1MediaRows = new Map<string, Record<string, unknown>>();
+  const d1FolderRows = new Map<string, Record<string, unknown>>();
+  const kvStore = new Map<string, string>();
+  const r2Store = new Map<string, { bytes: Uint8Array; contentType: string }>();
+
+  const createMockD1 = (failAll = false): CloudflareD1Like => ({
+    prepare(query: string) {
+      let boundValues: unknown[] = [];
+      const stmt = {
+        bind(...values: unknown[]) {
+          boundValues = values;
+          return stmt;
+        },
+        async run() {
+          if (failAll) throw new Error('Simulated D1 outage');
+          const trimmed = query.trim();
+          if (trimmed.startsWith('CREATE TABLE IF NOT EXISTS') || trimmed.startsWith('CREATE INDEX IF NOT EXISTS')) {
+            ddlExecuted.push(trimmed);
+            return { success: true };
+          }
+          if (trimmed.startsWith('INSERT INTO media_assets')) {
+            const [
+              id,
+              site_id,
+              owner_email,
+              filename,
+              url,
+              mime_type,
+              original_mime_type,
+              original_bytes,
+              compressed_bytes,
+              asset_kind,
+              visibility,
+              shared_with_json,
+              metadata_json,
+              created_at,
+              deleted_at,
+              purge_at,
+              deleted_by,
+            ] = boundValues;
+            d1MediaRows.set(String(id), {
+              id,
+              site_id,
+              owner_email,
+              filename,
+              url,
+              mime_type,
+              original_mime_type,
+              original_bytes,
+              compressed_bytes,
+              asset_kind,
+              visibility,
+              shared_with_json,
+              metadata_json,
+              created_at,
+              deleted_at,
+              purge_at,
+              deleted_by,
+            });
+            return { success: true };
+          }
+          if (trimmed.startsWith('DELETE FROM media_assets WHERE id = ?')) {
+            d1MediaRows.delete(String(boundValues[0]));
+            return { success: true };
+          }
+          if (trimmed.startsWith('INSERT INTO media_folders')) {
+            const [id, owner_email, name, parent_id, path, created_at, updated_at] = boundValues;
+            d1FolderRows.set(String(id), {
+              id,
+              owner_email,
+              name,
+              parent_id,
+              path,
+              created_at,
+              updated_at,
+            });
+            return { success: true };
+          }
+          if (trimmed.startsWith('DELETE FROM media_folders WHERE id = ?')) {
+            d1FolderRows.delete(String(boundValues[0]));
+            return { success: true };
+          }
+          return { success: true };
+        },
+        async all<T = Record<string, unknown>>() {
+          if (failAll) throw new Error('Simulated D1 outage');
+          const trimmed = query.trim();
+          if (trimmed.includes('FROM media_assets')) {
+            return { results: Array.from(d1MediaRows.values()) as T[] };
+          }
+          if (trimmed.includes('FROM media_folders WHERE owner_email = ?')) {
+            const owner = String(boundValues[0] || '').toLowerCase();
+            return {
+              results: Array.from(d1FolderRows.values()).filter(
+                (r) => String(r.owner_email || '').toLowerCase() === owner
+              ) as T[],
+            };
+          }
+          if (trimmed.includes('FROM media_folders')) {
+            return { results: Array.from(d1FolderRows.values()) as T[] };
+          }
+          return { results: [] };
+        },
+        async first<T = Record<string, unknown>>() {
+          if (failAll) throw new Error('Simulated D1 outage');
+          if (query.includes('FROM media_assets WHERE id = ?')) {
+            return (d1MediaRows.get(String(boundValues[0])) as T | undefined) ?? null;
+          }
+          return null;
+        },
+      };
+      return stmt;
+    },
+  });
+
+  const createMockKv = (failAll = false): CloudflareKVLike => ({
+    async get(key: string, type?: 'text' | 'json') {
+      if (failAll) throw new Error('Simulated KV outage');
+      const val = kvStore.get(key);
+      if (val === undefined) return null;
+      return type === 'json' ? JSON.parse(val) : val;
+    },
+    async put(key: string, value: string) {
+      if (failAll) throw new Error('Simulated KV outage');
+      kvStore.set(key, value);
+    },
+    async delete(key: string) {
+      if (failAll) throw new Error('Simulated KV outage');
+      kvStore.delete(key);
+    },
+    async list(options?: { prefix?: string; limit?: number }) {
+      if (failAll) throw new Error('Simulated KV outage');
+      const prefix = options?.prefix ?? '';
+      const keys = Array.from(kvStore.keys())
+        .filter((k) => k.startsWith(prefix))
+        .slice(0, options?.limit ?? 500)
+        .map((name) => ({ name }));
+      return { keys };
+    },
+  });
+
+  const createMockR2 = (failPut = false): CloudflareR2BucketLike => ({
+    async put(key: string, value: ArrayBuffer | Uint8Array, options) {
+      if (failPut) throw new Error('Simulated R2 write error');
+      const bytes = value instanceof Uint8Array ? new Uint8Array(value) : new Uint8Array(value);
+      r2Store.set(key, {
+        bytes,
+        contentType: options?.httpMetadata?.contentType || 'image/webp',
+      });
+    },
+    async get(key: string) {
+      const hit = r2Store.get(key);
+      if (!hit) return null;
+      return {
+        async arrayBuffer() {
+          return hit.bytes.buffer.slice(
+            hit.bytes.byteOffset,
+            hit.bytes.byteOffset + hit.bytes.byteLength
+          );
+        },
+        httpMetadata: { contentType: hit.contentType },
+      };
+    },
+    async delete(key: string) {
+      r2Store.delete(key);
+    },
+  });
+
+  const sampleWebpBytes = new Uint8Array([
+    0x52, 0x49, 0x46, 0x46, 0x10, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20,
+  ]);
+  const owner = 'cloudtest@vz.gay';
+  const testAssetId = `med_cloud_${Date.now().toString(36)}`;
+  const testAsset: SiteMediaAsset = {
+    id: testAssetId,
+    siteId: 'account_shared',
+    filename: 'foto-produk.webp',
+    url: `/api/media/${testAssetId}`,
+    mimeType: 'image/webp',
+    originalMimeType: 'image/png',
+    originalBytes: 364700,
+    compressedBytes: 47000,
+    width: 1200,
+    height: 800,
+    preset: 'standard',
+    assetKind: 'image',
+    codecLabel: 'WEBP',
+    folderId: 'fld_promo_2026',
+    folderPath: '/Promo 2026',
+    originalSha256: 'a'.repeat(64),
+    compressedSha256: 'b'.repeat(64),
+    ownerEmail: owner,
+    visibility: 'private',
+    sharedWith: [],
+    deletedAt: null,
+    purgeAt: null,
+    deletedBy: null,
+    createdAt: '2026-11-28T10:00:00.000Z',
+    updatedAt: '2026-11-28T10:00:00.000Z',
+  };
+
+  try {
+    // 1. Dual-Sync (D1 auto-init + KV + R2) on Isolate A -> Cold Isolate B still sees asset + folder + binary!
+    setCloudflareBindingsOverrideForTests({
+      r2: createMockR2(false),
+      kv: createMockKv(false),
+      db: createMockD1(false),
+    });
+
+    const backend = await saveMediaBinary(testAsset, sampleWebpBytes);
+    assert.equal(backend, 'r2');
+
+    const syncRes = await syncMediaToCloudflareEdge(testAsset);
+    assert.equal(syncRes.d1Synced, true);
+    assert.equal(syncRes.kvSynced, true);
+    assert.equal(syncRes.persisted, true);
+    assert.ok(
+      ddlExecuted.some((q) => q.includes('CREATE TABLE IF NOT EXISTS media_assets')),
+      'D1 auto-init must create media_assets table'
+    );
+    assert.ok(
+      ddlExecuted.some((q) => q.includes('CREATE TABLE IF NOT EXISTS media_folders')),
+      'D1 auto-init must create media_folders table'
+    );
+
+    const folderSync = await syncMediaFoldersToCloudflareEdge(
+      [
+        {
+          id: 'fld_promo_2026',
+          name: 'Promo 2026',
+          parentId: null,
+          path: '/Promo 2026',
+          ownerEmail: owner,
+          createdAt: '2026-11-28T09:55:00.000Z',
+          updatedAt: '2026-11-28T09:55:00.000Z',
+        },
+      ],
+      owner
+    );
+    assert.equal(folderSync.d1Synced, true);
+    assert.equal(folderSync.kvSynced, true);
+
+    // Simulate switching to a brand-new cold Worker isolate (empty memory!)
+    resetIsolateMemoryStoreForTests();
+
+    const hydrated = await hydrateMediaStoreFromEdge(owner);
+    const recovered = (hydrated.media ?? []).find((m) => m.id === testAssetId);
+    assert.ok(recovered, 'Uploaded asset must survive cold Worker isolate hydration');
+    assert.equal(recovered?.folderId, 'fld_promo_2026');
+    assert.equal(recovered?.folderPath, '/Promo 2026');
+    assert.equal(recovered?.originalSha256, 'a'.repeat(64));
+    assert.ok(
+      (hydrated.mediaFolders ?? []).some((f) => f.id === 'fld_promo_2026' && f.path === '/Promo 2026'),
+      'Custom folder must survive cold Worker isolate hydration'
+    );
+
+    const byId = await findMediaByIdFromEdge(testAssetId);
+    assert.equal(byId?.filename, 'foto-produk.webp');
+    const binary = await readMediaBinary(testAssetId);
+    assert.ok(binary);
+    assert.equal(binary?.bytes.byteLength, sampleWebpBytes.byteLength);
+
+    // 2. Soft-delete to Recycle Bin & Restore across cold isolates
+    const softDel = buildSoftDeleteMetadata(owner);
+    const trashed: SiteMediaAsset = {
+      ...testAsset,
+      ...softDel,
+      updatedAt: '2026-11-28T10:05:00.000Z',
+    };
+    const trashSync = await syncMediaToCloudflareEdge(trashed);
+    assert.equal(trashSync.persisted, true);
+
+    resetIsolateMemoryStoreForTests();
+    const afterTrash = await hydrateMediaStoreFromEdge(owner);
+    const trashedFound = (afterTrash.media ?? []).find((m) => m.id === testAssetId);
+    assert.ok(trashedFound?.deletedAt, 'Soft-deleted asset must remain in Recycle Bin across isolates');
+
+    const restored: SiteMediaAsset = {
+      ...trashed,
+      deletedAt: null,
+      purgeAt: null,
+      deletedBy: null,
+      updatedAt: '2026-11-28T10:06:00.000Z',
+    };
+    await syncMediaToCloudflareEdge(restored);
+    resetIsolateMemoryStoreForTests();
+    const afterRestore = await hydrateMediaStoreFromEdge(owner);
+    assert.equal(
+      (afterRestore.media ?? []).find((m) => m.id === testAssetId)?.deletedAt,
+      null,
+      'Restored asset must return to active library across isolates'
+    );
+
+    // 3. KV Fallback when D1 experiences an outage
+    setCloudflareBindingsOverrideForTests({
+      r2: createMockR2(false),
+      kv: createMockKv(false),
+      db: createMockD1(true),
+    });
+    const kvOnlyAssetId = `med_kvonly_${Date.now().toString(36)}`;
+    const kvOnlyAsset: SiteMediaAsset = {
+      ...testAsset,
+      id: kvOnlyAssetId,
+      url: `/api/media/${kvOnlyAssetId}`,
+      filename: 'kv-fallback.webp',
+    };
+    const kvFallbackSync = await syncMediaToCloudflareEdge(kvOnlyAsset);
+    assert.equal(kvFallbackSync.d1Synced, false);
+    assert.equal(kvFallbackSync.kvSynced, true);
+    assert.equal(kvFallbackSync.persisted, true);
+
+    resetIsolateMemoryStoreForTests();
+    const kvHydrated = await hydrateMediaStoreFromEdge(owner);
+    assert.ok(
+      (kvHydrated.media ?? []).some((m) => m.id === kvOnlyAssetId),
+      'KV fallback must recover uploaded asset when D1 is down'
+    );
+
+    // 4. Fail-closed when BOTH D1 and KV fail, and when R2 write throws
+    setCloudflareBindingsOverrideForTests({
+      r2: createMockR2(true),
+      kv: createMockKv(true),
+      db: createMockD1(true),
+    });
+    await assert.rejects(
+      () => saveMediaBinary(testAsset, sampleWebpBytes),
+      /Simulated R2 write error/,
+      'R2 write failure must throw instead of silently faking success'
+    );
+    const doubleFailureSync = await syncMediaToCloudflareEdge(testAsset);
+    assert.equal(doubleFailureSync.cloudRequired, true);
+    assert.equal(doubleFailureSync.d1Synced, false);
+    assert.equal(doubleFailureSync.kvSynced, false);
+    assert.equal(doubleFailureSync.persisted, false);
+
+    // 5. Permanent delete wipes R2 + D1 + KV so item NEVER resurrects
+    setCloudflareBindingsOverrideForTests({
+      r2: createMockR2(false),
+      kv: createMockKv(false),
+      db: createMockD1(false),
+    });
+    await deleteMediaFromCloudflareD1AndR2(testAssetId);
+    resetIsolateMemoryStoreForTests();
+    const afterPurge = await hydrateMediaStoreFromEdge(owner);
+    assert.equal(
+      (afterPurge.media ?? []).some((m) => m.id === testAssetId),
+      false,
+      'Permanently deleted asset must not resurrect after edge hydration'
+    );
+    assert.equal(await readMediaBinary(testAssetId), null);
+
+    // 6. Top changelog entry is v0.7.2-dev
+    assert.equal(CHANGELOG_ENTRIES[0].version, 'v0.7.2-dev');
+  } finally {
+    setCloudflareBindingsOverrideForTests(null);
+    resetIsolateMemoryStoreForTests();
+  }
+});
+
 
 

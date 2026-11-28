@@ -6,7 +6,7 @@ import {
   buildPortalJsonLd,
   resolvePortalBrandFromHostHeader,
 } from '@/lib/serviceBrand';
-import { readWorkspaceStore } from '@/lib/serverStore';
+import { hydrateWorkspaceStoreFromEdge } from '@/lib/serverStore';
 
 export const dynamic = 'force-dynamic';
 
@@ -99,7 +99,7 @@ export default async function HomePage({
 }: {
   searchParams: PageSearchParams;
 }) {
-  const rawStore = readWorkspaceStore();
+  const rawStore = await hydrateWorkspaceStoreFromEdge();
   const store = {
     ...rawStore,
     sites: rawStore.sites.filter((s) => !s.deletedAt),

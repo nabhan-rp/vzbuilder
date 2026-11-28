@@ -57,6 +57,18 @@ CREATE TABLE IF NOT EXISTS media_assets (
 CREATE INDEX IF NOT EXISTS idx_media_owner ON media_assets(owner_email);
 CREATE INDEX IF NOT EXISTS idx_media_purge ON media_assets(deleted_at, purge_at);
 
+CREATE TABLE IF NOT EXISTS media_folders (
+  id TEXT PRIMARY KEY,
+  owner_email TEXT NOT NULL,
+  name TEXT NOT NULL,
+  parent_id TEXT,
+  path TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_media_folders_owner ON media_folders(owner_email);
+
 CREATE TABLE IF NOT EXISTS blog_posts (
   id TEXT PRIMARY KEY,
   site_id TEXT NOT NULL,

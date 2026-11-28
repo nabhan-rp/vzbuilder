@@ -19,13 +19,15 @@ import {
   isSoftDeleted,
 } from '@/lib/recycleBin';
 import {
+  deleteMediaBinary,
   detectSafeAudioMagicMime,
   detectSafeImageMagicMime,
   detectSafePdfMagicMime,
+  getCloudflareBindings,
+  hydrateMediaStoreFromEdge,
   purgeExpiredRecycleBinOnServer,
-  readWorkspaceStore,
   saveMediaBinary,
-  syncMediaToCloudflareD1,
+  syncMediaToCloudflareEdge,
   writeWorkspaceStore,
 } from '@/lib/serverStore';
 import type {
@@ -50,7 +52,7 @@ export async function GET(req: NextRequest) {
   const siteId = req.nextUrl.searchParams.get('siteId');
   const scope = req.nextUrl.searchParams.get('scope');
   const folderId = req.nextUrl.searchParams.get('folderId');
-  const store = readWorkspaceStore();
+  const store = await hydrateMediaStoreFromEdge(callerEmail);
   const allMedia = store.media ?? [];
   const folders = store.mediaFolders ?? [];
 
@@ -143,7 +145,7 @@ export async function POST(req: NextRequest) {
     const codecLabelInput = String(formData.get('codecLabel') ?? '').trim().slice(0, 64) || undefined;
     const usedFallbackCodec = formData.get('usedFallbackCodec') === 'true';
 
-    const store = readWorkspaceStore();
+    const store = await hydrateMediaStoreFromEdge(ownerEmail);
     const resolvedSiteId =
       siteId && store.sites.some((s) => s.id === siteId && !s.deletedAt)
         ? siteId
@@ -356,10 +358,49 @@ export async function POST(req: NextRequest) {
       purgeAt: null,
       deletedBy: null,
       createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
     };
 
-    const storageBackend = await saveMediaBinary(asset, bytes);
-    await syncMediaToCloudflareD1(asset);
+    const { r2, kv, db } = await getCloudflareBindings();
+    const cloudRequired = Boolean(r2 || kv || db);
+
+    let storageBackend: 'r2' | 'local' | 'memory';
+    try {
+      storageBackend = await saveMediaBinary(asset, bytes);
+    } catch {
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            'Gagal menyimpan file ke penyimpanan cloud (R2). Unggahan dibatalkan — silakan coba lagi beberapa saat.',
+        },
+        { status: 503 }
+      );
+    }
+
+    if (cloudRequired && storageBackend === 'memory') {
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            'Penyimpanan objek cloud (R2) belum terhubung pada Worker. Unggahan dibatalkan agar file tidak hilang.',
+        },
+        { status: 503 }
+      );
+    }
+
+    const syncResult = await syncMediaToCloudflareEdge(asset);
+    if (syncResult.cloudRequired && !syncResult.persisted) {
+      await deleteMediaBinary(asset.id);
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            'Gagal menyimpan metadata aset ke database cloud (D1/KV). Unggahan dibatalkan agar data tetap konsisten.',
+        },
+        { status: 503 }
+      );
+    }
 
     store.media = [asset, ...existingMedia].slice(0, 500);
     writeWorkspaceStore(store);
@@ -367,12 +408,21 @@ export async function POST(req: NextRequest) {
     const storageSummary = computeAccountStorageUsage(store.media, ownerEmail);
 
     return NextResponse.json(
-      { ok: true, asset, storageBackend, storageSummary },
+      {
+        ok: true,
+        asset,
+        storageBackend,
+        storageSummary,
+        cloudSync: {
+          d1Synced: syncResult.d1Synced,
+          kvSynced: syncResult.kvSynced,
+        },
+      },
       { status: 201 }
     );
   } catch {
     return NextResponse.json(
-      { error: 'Gagal memproses unggahan aset media.' },
+      { ok: false, error: 'Gagal memproses unggahan aset media.' },
       { status: 400 }
     );
   }

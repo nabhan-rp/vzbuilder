@@ -8,9 +8,11 @@ import {
 } from '@/lib/recycleBin';
 import {
   deleteMediaFromCloudflareD1AndR2,
+  findMediaByIdFromEdge,
+  hydrateMediaStoreFromEdge,
+  hydrateWorkspaceStoreFromEdge,
   readMediaBinary,
-  readWorkspaceStore,
-  syncMediaToCloudflareD1,
+  syncMediaToCloudflareEdge,
   writeWorkspaceStore,
 } from '@/lib/serverStore';
 import type { MediaAssetVisibility } from '@/lib/types';
@@ -37,26 +39,33 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   const { id } = await context.params;
-  const store = readWorkspaceStore();
-  const assetRecord = (store.media ?? []).find((m) => m.id === id);
+  const assetRecord = await findMediaByIdFromEdge(id);
 
   if (assetRecord) {
     // Soft-deleted assets in Recycle Bin are not publicly accessible
     const actor = await resolveRequestActor(req);
-    const isReferencedByPublishedSite = store.sites.some(
-      (s) =>
-        !s.deletedAt &&
-        s.status === 'published' &&
-        (s.blocks.some((b) => b.imageUrl?.includes(`/api/media/${id}`)) ||
-          s.posts.some((p) => p.imageUrl?.includes(`/api/media/${id}`) || p.content.includes(`/api/media/${id}`)) ||
-          s.products.some((p) => p.imageUrl?.includes(`/api/media/${id}`)) ||
-          s.advancedDesign?.faviconUrl?.includes(`/api/media/${id}`) ||
-          s.advancedDesign?.ogImageUrl?.includes(`/api/media/${id}`))
-    );
-
-    const access = canUserAccessMediaAsset(assetRecord, actor.email, {
-      isPublicSiteEmbed: isReferencedByPublishedSite,
+    let access = canUserAccessMediaAsset(assetRecord, actor.email, {
+      isPublicSiteEmbed: false,
     });
+
+    if (!access.allowed && !isSoftDeleted(assetRecord)) {
+      const store = await hydrateWorkspaceStoreFromEdge();
+      const isReferencedByPublishedSite = store.sites.some(
+        (s) =>
+          !s.deletedAt &&
+          s.status === 'published' &&
+          (s.blocks.some((b) => b.imageUrl?.includes(`/api/media/${id}`)) ||
+            s.posts.some((p) => p.imageUrl?.includes(`/api/media/${id}`) || p.content.includes(`/api/media/${id}`)) ||
+            s.products.some((p) => p.imageUrl?.includes(`/api/media/${id}`)) ||
+            s.advancedDesign?.faviconUrl?.includes(`/api/media/${id}`) ||
+            s.advancedDesign?.ogImageUrl?.includes(`/api/media/${id}`))
+      );
+      if (isReferencedByPublishedSite) {
+        access = canUserAccessMediaAsset(assetRecord, actor.email, {
+          isPublicSiteEmbed: true,
+        });
+      }
+    }
 
     if (!access.allowed) {
       if (isSoftDeleted(assetRecord)) {
@@ -119,7 +128,7 @@ export async function PATCH(
       filename?: string;
       visibility?: MediaAssetVisibility;
     };
-    const store = readWorkspaceStore();
+    const store = await hydrateMediaStoreFromEdge(actor.email);
     const currentMedia = store.media ?? [];
     const index = currentMedia.findIndex((m) => m.id === id);
     if (index === -1) {
@@ -173,12 +182,20 @@ export async function PATCH(
       folderId: nextFolderId,
       folderPath: nextFolderPath,
       visibility: nextVisibility,
+      updatedAt: new Date().toISOString(),
     };
+
+    const syncResult = await syncMediaToCloudflareEdge(updated);
+    if (syncResult.cloudRequired && !syncResult.persisted) {
+      return NextResponse.json(
+        { error: 'Gagal menyimpan pembaruan aset ke database cloud (D1/KV).' },
+        { status: 503 }
+      );
+    }
 
     currentMedia[index] = updated;
     store.media = currentMedia;
     writeWorkspaceStore(store);
-    await syncMediaToCloudflareD1(updated);
 
     return NextResponse.json({ asset: updated });
   } catch {
@@ -200,7 +217,7 @@ export async function DELETE(
 
   const { id } = await context.params;
   const permanent = req.nextUrl.searchParams.get('permanent') === 'true';
-  const store = readWorkspaceStore();
+  const store = await hydrateMediaStoreFromEdge(actor.email);
   const currentMedia = store.media ?? [];
   const index = currentMedia.findIndex((m) => m.id === id);
   if (index === -1) {
@@ -217,9 +234,9 @@ export async function DELETE(
   }
 
   if (permanent) {
+    await deleteMediaFromCloudflareD1AndR2(id);
     store.media = currentMedia.filter((m) => m.id !== id);
     writeWorkspaceStore(store);
-    await deleteMediaFromCloudflareD1AndR2(id);
     return NextResponse.json({ deleted: true, permanent: true, id });
   }
 
@@ -228,11 +245,19 @@ export async function DELETE(
   const trashedAsset = {
     ...existing,
     ...softDelete,
+    updatedAt: new Date().toISOString(),
   };
+  const syncResult = await syncMediaToCloudflareEdge(trashedAsset);
+  if (syncResult.cloudRequired && !syncResult.persisted) {
+    return NextResponse.json(
+      { error: 'Gagal memindahkan aset ke Recycle Bin di database cloud (D1/KV).' },
+      { status: 503 }
+    );
+  }
+
   currentMedia[index] = trashedAsset;
   store.media = currentMedia;
   writeWorkspaceStore(store);
-  await syncMediaToCloudflareD1(trashedAsset);
 
   return NextResponse.json({
     deleted: true,

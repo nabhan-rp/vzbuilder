@@ -1,9 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { resolveRequestActor } from '@/lib/auth0ServerAuth';
 import { findDuplicateMediaByHash } from '@/lib/mediaManager';
-import { readWorkspaceStore } from '@/lib/serverStore';
+import { isSoftDeleted } from '@/lib/recycleBin';
+import { hydrateMediaStoreFromEdge } from '@/lib/serverStore';
 
 export async function POST(req: NextRequest) {
   try {
+    const actor = await resolveRequestActor(req);
+    if (!actor.authenticated || !actor.email) {
+      return NextResponse.json(
+        { error: 'Autentikasi akun SSO diperlukan untuk memeriksa aset media.' },
+        { status: 401 }
+      );
+    }
+
     const body = (await req.json()) as {
       sha256?: string;
       filename?: string;
@@ -18,12 +28,15 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const store = readWorkspaceStore();
-    const match = findDuplicateMediaByHash(
-      store.media ?? [],
-      sha256,
-      filename
+    const callerEmail = actor.email.trim().toLowerCase();
+    const store = await hydrateMediaStoreFromEdge(callerEmail);
+    const ownerActiveMedia = (store.media ?? []).filter(
+      (m) =>
+        !isSoftDeleted(m) &&
+        (m.ownerEmail || 'owner@vz.gay').trim().toLowerCase() === callerEmail
     );
+
+    const match = findDuplicateMediaByHash(ownerActiveMedia, sha256, filename);
 
     if (!match) {
       return NextResponse.json({ duplicate: false });

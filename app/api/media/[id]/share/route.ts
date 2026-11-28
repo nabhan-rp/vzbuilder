@@ -2,8 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { resolveRequestActor } from '@/lib/auth0ServerAuth';
 import { validateCollaboratorSsoEmail } from '@/lib/collabEngine';
 import {
-  readWorkspaceStore,
-  syncMediaToCloudflareD1,
+  hydrateMediaStoreFromEdge,
+  syncMediaToCloudflareEdge,
   writeWorkspaceStore,
 } from '@/lib/serverStore';
 import type { MediaAssetShareEntry, MediaAssetVisibility } from '@/lib/types';
@@ -22,7 +22,7 @@ export async function POST(
     }
 
     const { id } = await context.params;
-    const store = readWorkspaceStore();
+    const store = await hydrateMediaStoreFromEdge(actor.email);
     const mediaList = store.media ?? [];
     const index = mediaList.findIndex((m) => m.id === id && !m.deletedAt);
     if (index === -1) {
@@ -104,12 +104,20 @@ export async function POST(
       ...asset,
       visibility: nextVisibility,
       sharedWith: nextShared,
+      updatedAt: new Date().toISOString(),
     };
+
+    const syncResult = await syncMediaToCloudflareEdge(updatedAsset);
+    if (syncResult.cloudRequired && !syncResult.persisted) {
+      return NextResponse.json(
+        { error: 'Gagal menyimpan pengaturan berbagi aset ke database cloud (D1/KV).' },
+        { status: 503 }
+      );
+    }
 
     mediaList[index] = updatedAsset;
     store.media = mediaList;
     writeWorkspaceStore(store);
-    await syncMediaToCloudflareD1(updatedAsset);
 
     return NextResponse.json({ ok: true, asset: updatedAsset });
   } catch {

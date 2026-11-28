@@ -44,7 +44,9 @@ export interface MediaFolder {
   name: string;
   parentId: string | null;
   path: string; // e.g. "/Brand/Logo"
+  ownerEmail?: string;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface SiteMediaAsset {
@@ -75,6 +77,7 @@ export interface SiteMediaAsset {
   purgeAt?: string | null;
   deletedBy?: string | null;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface StorageUsageSummary {

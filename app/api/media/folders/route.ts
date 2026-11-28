@@ -1,14 +1,29 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { resolveRequestActor } from '@/lib/auth0ServerAuth';
 import {
   buildChildFolderPath,
   normalizeFolderPath,
   sanitizeFolderName,
 } from '@/lib/mediaManager';
-import { readWorkspaceStore, writeWorkspaceStore } from '@/lib/serverStore';
+import {
+  hydrateMediaStoreFromEdge,
+  syncMediaFoldersToCloudflareEdge,
+  syncMediaToCloudflareEdge,
+  writeWorkspaceStore,
+} from '@/lib/serverStore';
 import type { MediaFolder } from '@/lib/types';
 
-export async function GET() {
-  const store = readWorkspaceStore();
+export async function GET(req: NextRequest) {
+  const actor = await resolveRequestActor(req);
+  if (!actor.authenticated || !actor.email) {
+    return NextResponse.json(
+      { error: 'Autentikasi akun SSO diperlukan untuk melihat folder aset.' },
+      { status: 401, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
+
+  const ownerEmail = actor.email.trim().toLowerCase();
+  const store = await hydrateMediaStoreFromEdge(ownerEmail);
   return NextResponse.json(
     { folders: store.mediaFolders ?? [] },
     { headers: { 'Cache-Control': 'no-store' } }
@@ -17,6 +32,14 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
+    const actor = await resolveRequestActor(req);
+    if (!actor.authenticated || !actor.email) {
+      return NextResponse.json(
+        { error: 'Autentikasi akun SSO diperlukan untuk membuat folder aset.' },
+        { status: 401 }
+      );
+    }
+
     const body = (await req.json()) as { name?: string; parentId?: string | null };
     const cleanName = sanitizeFolderName(String(body.name ?? ''));
     if (!cleanName) {
@@ -26,7 +49,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const store = readWorkspaceStore();
+    const ownerEmail = actor.email.trim().toLowerCase();
+    const store = await hydrateMediaStoreFromEdge(ownerEmail);
     const folders = store.mediaFolders ?? [];
     const parentId =
       typeof body.parentId === 'string' && body.parentId.trim()
@@ -51,17 +75,30 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const nowIso = new Date().toISOString();
     const created: MediaFolder = {
       id: `fld_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
       name: cleanName,
       parentId: parent ? parent.id : null,
       path: nextPath,
-      createdAt: new Date().toISOString(),
+      ownerEmail,
+      createdAt: nowIso,
+      updatedAt: nowIso,
     };
 
-    store.mediaFolders = [...folders, created].sort((a, b) =>
+    const nextFolders = [...folders, created].sort((a, b) =>
       a.path.localeCompare(b.path)
     );
+
+    const syncResult = await syncMediaFoldersToCloudflareEdge(nextFolders, ownerEmail);
+    if (syncResult.cloudRequired && !syncResult.persisted) {
+      return NextResponse.json(
+        { error: 'Gagal menyimpan folder aset ke database cloud (D1/KV).' },
+        { status: 503 }
+      );
+    }
+
+    store.mediaFolders = nextFolders;
     writeWorkspaceStore(store);
 
     return NextResponse.json({ folder: created, folders: store.mediaFolders }, { status: 201 });
@@ -72,6 +109,14 @@ export async function POST(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
+    const actor = await resolveRequestActor(req);
+    if (!actor.authenticated || !actor.email) {
+      return NextResponse.json(
+        { error: 'Autentikasi akun SSO diperlukan untuk mengubah folder aset.' },
+        { status: 401 }
+      );
+    }
+
     const body = (await req.json()) as { id?: string; name?: string };
     const id = String(body.id ?? '').trim();
     const cleanName = sanitizeFolderName(String(body.name ?? ''));
@@ -82,7 +127,8 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
-    const store = readWorkspaceStore();
+    const ownerEmail = actor.email.trim().toLowerCase();
+    const store = await hydrateMediaStoreFromEdge(ownerEmail);
     const folders = store.mediaFolders ?? [];
     const target = folders.find((f) => f.id === id);
     if (!target) {
@@ -105,27 +151,54 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
-    store.mediaFolders = folders.map((f) => {
+    const nowIso = new Date().toISOString();
+    const nextFolders = folders.map((f) => {
       if (f.id === id) {
-        return { ...f, name: cleanName, path: newPath };
+        return { ...f, name: cleanName, path: newPath, ownerEmail, updatedAt: nowIso };
       }
       if (f.path.startsWith(`${oldPath}/`)) {
-        return { ...f, path: `${newPath}${f.path.slice(oldPath.length)}` };
+        return {
+          ...f,
+          path: `${newPath}${f.path.slice(oldPath.length)}`,
+          ownerEmail,
+          updatedAt: nowIso,
+        };
       }
       return f;
     });
 
+    const syncResult = await syncMediaFoldersToCloudflareEdge(nextFolders, ownerEmail);
+    if (syncResult.cloudRequired && !syncResult.persisted) {
+      return NextResponse.json(
+        { error: 'Gagal menyimpan perubahan folder ke database cloud (D1/KV).' },
+        { status: 503 }
+      );
+    }
+
+    const updatedAssets: NonNullable<typeof store.media> = [];
+    store.mediaFolders = nextFolders;
     store.media = (store.media ?? []).map((asset) => {
+      const assetOwner = (asset.ownerEmail || 'owner@vz.gay').trim().toLowerCase();
+      if (assetOwner !== ownerEmail) return asset;
       const assetPath = normalizeFolderPath(asset.folderPath);
       if (asset.folderId === id || assetPath === oldPath) {
-        return { ...asset, folderPath: newPath };
+        const nextAsset = { ...asset, folderPath: newPath, updatedAt: nowIso };
+        updatedAssets.push(nextAsset);
+        return nextAsset;
       }
       if (assetPath.startsWith(`${oldPath}/`)) {
-        return { ...asset, folderPath: `${newPath}${assetPath.slice(oldPath.length)}` };
+        const nextAsset = {
+          ...asset,
+          folderPath: `${newPath}${assetPath.slice(oldPath.length)}`,
+          updatedAt: nowIso,
+        };
+        updatedAssets.push(nextAsset);
+        return nextAsset;
       }
       return asset;
     });
 
+    await Promise.all(updatedAssets.map((a) => syncMediaToCloudflareEdge(a)));
     writeWorkspaceStore(store);
     return NextResponse.json({ folders: store.mediaFolders });
   } catch {
@@ -134,12 +207,21 @@ export async function PATCH(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  const actor = await resolveRequestActor(req);
+  if (!actor.authenticated || !actor.email) {
+    return NextResponse.json(
+      { error: 'Autentikasi akun SSO diperlukan untuk menghapus folder aset.' },
+      { status: 401 }
+    );
+  }
+
   const id = req.nextUrl.searchParams.get('id')?.trim();
   if (!id) {
     return NextResponse.json({ error: 'Parameter id folder wajib diisi.' }, { status: 400 });
   }
 
-  const store = readWorkspaceStore();
+  const ownerEmail = actor.email.trim().toLowerCase();
+  const store = await hydrateMediaStoreFromEdge(ownerEmail);
   const folders = store.mediaFolders ?? [];
   const target = folders.find((f) => f.id === id);
   if (!target) {
@@ -153,14 +235,30 @@ export async function DELETE(req: NextRequest) {
       .map((f) => f.id)
   );
 
-  store.mediaFolders = folders.filter((f) => !removedIds.has(f.id));
-  // Safely move any assets from removed folders back to root '/' instead of deleting them
-  store.media = (store.media ?? []).map((asset) =>
-    asset.folderId && removedIds.has(asset.folderId)
-      ? { ...asset, folderId: null, folderPath: '/' }
-      : asset
-  );
+  const nextFolders = folders.filter((f) => !removedIds.has(f.id));
+  const syncResult = await syncMediaFoldersToCloudflareEdge(nextFolders, ownerEmail);
+  if (syncResult.cloudRequired && !syncResult.persisted) {
+    return NextResponse.json(
+      { error: 'Gagal menghapus folder dari database cloud (D1/KV).' },
+      { status: 503 }
+    );
+  }
 
+  const nowIso = new Date().toISOString();
+  const movedAssets: NonNullable<typeof store.media> = [];
+  store.mediaFolders = nextFolders;
+  // Safely move any assets owned by caller from removed folders back to root '/' instead of deleting them
+  store.media = (store.media ?? []).map((asset) => {
+    const assetOwner = (asset.ownerEmail || 'owner@vz.gay').trim().toLowerCase();
+    if (assetOwner === ownerEmail && asset.folderId && removedIds.has(asset.folderId)) {
+      const moved = { ...asset, folderId: null, folderPath: '/', updatedAt: nowIso };
+      movedAssets.push(moved);
+      return moved;
+    }
+    return asset;
+  });
+
+  await Promise.all(movedAssets.map((a) => syncMediaToCloudflareEdge(a)));
   writeWorkspaceStore(store);
   return NextResponse.json({ deleted: true, id, folders: store.mediaFolders });
 }

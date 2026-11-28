@@ -178,6 +178,34 @@ export const LEGAL_DOCS: Record<
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: 'v0.7.2-dev',
+    date: '2026-11-28',
+    status: 'under_development',
+    category: 'security',
+    title: {
+      id: 'Perbaikan Persistensi Upload Media, Folder Kustom & Recycle Bin (Dual-Sync D1 + KV + R2)',
+      en: 'Media Upload, Custom Folders & Recycle Bin Persistence Fix (Dual-Sync D1 + KV + R2)',
+    },
+    summary: {
+      id: 'Memperbaiki bug foto yang menghilang setelah 1 detik dan tetap kosong saat F5 di Cloudflare Workers dengan inisialisasi otomatis tabel D1, cadangan metadata KV, hidrasi lintas isolate, serta pelaporan error penyimpanan yang jujur.',
+      en: 'Fixed the bug where uploaded photos disappeared after 1 second and stayed empty after F5 on Cloudflare Workers via D1 auto-initialized tables, KV metadata fallback, cross-isolate hydration, and fail-closed storage error reporting.',
+    },
+    items: {
+      id: [
+        'Auto-init tabel media_assets dan media_folders di Cloudflare D1 (CREATE TABLE IF NOT EXISTS) dipadukan dengan cadangan metadata penuh di Cloudflare KV agar seluruh aset, folder kustom, berbagi SSO, dan Recycle Bin 14 hari tetap utuh lintas Worker isolate maupun refresh F5.',
+        'Hidrasi cloud penuh pada semua endpoint media (/api/media/upload, /api/media/[id], /api/media/[id]/share, /api/media/check-hash, /api/media/folders), /api/trash, serta SSR halaman awal.',
+        'Verifikasi tulis R2 dan D1/KV secara fail-closed (HTTP 503 + rollback biner otomatis jika gagal) sehingga antarmuka menampilkan error jelas dan tidak pernah menampilkan banner hijau palsu.',
+        'Request guard monotonik pada BuilderShell mencegah respons refresh lama menimpa aset yang baru diunggah, serta isolasi cek duplikat SHA-256 ketat per akun SSO.',
+      ],
+      en: [
+        'Auto-initialized media_assets and media_folders tables in Cloudflare D1 paired with full Cloudflare KV metadata fallback so assets, custom folders, SSO shares, and 14-day Recycle Bin items persist across Worker isolates and F5 reloads.',
+        'Enabled edge hydration across all media routes (/api/media/upload, /api/media/[id], /api/media/[id]/share, /api/media/check-hash, /api/media/folders), /api/trash, and initial SSR page load.',
+        'Enforced fail-closed R2 + D1/KV persistence checks (HTTP 503 with automatic R2 rollback on metadata write failure) so failed uploads always show explicit errors without false green banners.',
+        'Added a monotonic request guard in BuilderShell to prevent stale refreshes from clobbering freshly uploaded assets, plus strict per-account SSO isolation on SHA-256 duplicate checks.',
+      ],
+    },
+  },
+  {
     version: 'v0.7.1-dev',
     date: '2026-11-28',
     status: 'under_development',

@@ -8,10 +8,10 @@ import {
 } from '@/lib/recycleBin';
 import {
   deleteMediaFromCloudflareD1AndR2,
+  hydrateWorkspaceStoreFromEdge,
   purgeExpiredRecycleBinOnServer,
-  readWorkspaceStore,
   removeSiteFromCloudflareEdge,
-  syncMediaToCloudflareD1,
+  syncMediaToCloudflareEdge,
   syncSiteToCloudflareEdge,
   writeWorkspaceStore,
 } from '@/lib/serverStore';
@@ -33,7 +33,7 @@ export async function GET(req: NextRequest) {
   }
 
   const callerEmail = actor.email.trim().toLowerCase();
-  const store = readWorkspaceStore();
+  const store = await hydrateWorkspaceStoreFromEdge(callerEmail);
 
   const matchesOwner = (ownerEmail?: string | null) =>
     actor.isLocalPreviewFallback ||
@@ -93,7 +93,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Parameter Recycle Bin tidak valid.' }, { status: 400 });
     }
 
-    const store = readWorkspaceStore();
+    const store = await hydrateWorkspaceStoreFromEdge(callerEmail);
 
     if (body.itemType === 'site') {
       const idx = store.sites.findIndex((s) => s.id === id && isSoftDeleted(s));
@@ -157,18 +157,25 @@ export async function POST(req: NextRequest) {
           deletedAt: null,
           purgeAt: null,
           deletedBy: null,
+          updatedAt: new Date().toISOString(),
         };
+        const syncResult = await syncMediaToCloudflareEdge(restored);
+        if (syncResult.cloudRequired && !syncResult.persisted) {
+          return NextResponse.json(
+            { error: 'Gagal memulihkan aset media ke database cloud (D1/KV).' },
+            { status: 503 }
+          );
+        }
         mediaList[idx] = restored;
         store.media = mediaList;
         writeWorkspaceStore(store);
-        await syncMediaToCloudflareD1(restored);
         return NextResponse.json({ ok: true, restored: true, itemType: 'media', asset: restored });
       }
 
       if (body.action === 'purge_one') {
+        await deleteMediaFromCloudflareD1AndR2(id);
         store.media = mediaList.filter((m) => m.id !== id);
         writeWorkspaceStore(store);
-        await deleteMediaFromCloudflareD1AndR2(id);
         return NextResponse.json({ ok: true, purged: true, itemType: 'media', id });
       }
     }
@@ -205,7 +212,7 @@ export async function DELETE(req: NextRequest) {
     }
 
     const callerEmail = actor.email.trim().toLowerCase();
-    const store = readWorkspaceStore();
+    const store = await hydrateWorkspaceStoreFromEdge(callerEmail);
 
     const matchesOwner = (ownerEmail?: string | null) =>
       actor.isLocalPreviewFallback ||
