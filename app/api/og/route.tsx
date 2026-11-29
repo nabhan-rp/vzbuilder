@@ -66,7 +66,10 @@ export async function GET(req: NextRequest) {
     accentHex = brand.accentHex;
     eyebrowLabel = brand.tagline;
   } else if (hostParam) {
-    const site = await findSiteByHostnameFromEdge(hostParam);
+    const site = await findSiteByHostnameFromEdge(hostParam, {
+      includeDeleted: false,
+      includeDrafts: false,
+    });
 
     if (site) {
       service = site.service;
@@ -76,7 +79,9 @@ export async function GET(req: NextRequest) {
       eyebrowLabel = palette.label;
 
       const post = postParam
-        ? site.posts.find((p) => p.slug.toLowerCase() === postParam) ?? null
+        ? site.posts.find(
+            (p) => p.status === 'published' && p.slug.toLowerCase() === postParam
+          ) ?? null
         : null;
 
       if (post) {

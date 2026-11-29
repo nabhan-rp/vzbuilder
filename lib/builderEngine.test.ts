@@ -65,6 +65,7 @@ import {
   detectSafeImageMagicMime,
   detectSafePdfMagicMime,
   findMediaByIdFromEdge,
+  findSiteByHostnameFromEdge,
   hydrateMediaStoreFromEdge,
   pickNewestSiteCandidate,
   readMediaBinary,
@@ -77,6 +78,12 @@ import {
   type CloudflareKVLike,
   type CloudflareR2BucketLike,
 } from './serverStore';
+import {
+  canActorEditSite,
+  canActorViewSite,
+  evaluatePreviewSiteAccess,
+  sanitizeSiteForPublicView,
+} from './tenantVisibility';
 import {
   applyCommunityTemplateToSite,
   buildCollaboratorInviteEmailPayload,
@@ -3561,8 +3568,261 @@ test('39. v0.7.5-dev: hostname-scoped storage/cookies prevent desk/games/builder
   );
   assert.equal(populateProductDraftFormFromStore(productA).summary, 'Single origin Aceh Gayo 250gr.');
 
-  // 6. Top changelog entry is v0.7.5-dev
-  assert.equal(CHANGELOG_ENTRIES[0].version, 'v0.7.5-dev');
+  // 6. Changelog includes v0.7.5-dev
+  assert.ok(CHANGELOG_ENTRIES.some((entry) => entry.version === 'v0.7.5-dev'));
+});
+
+test('v0.7.6-dev: Draft preview access control prevents anonymous/non-owner leaks & enumeration, sanitizes public site payloads, blocks draft post SEO leaks, and defaults edge lookup fail-closed', async () => {
+  const draftSite: SiteProject = {
+    id: 'site_sec_draft',
+    name: 'Ayo Main (Rahasia)',
+    service: 'builder',
+    accountMode: 'personal',
+    slug: 'ayo-main',
+    rootDomain: 'kopi.pw',
+    hostname: 'ayo-main.kopi.pw',
+    status: 'draft',
+    ownerEmail: 'pemilik@vz.gay',
+    seoTitle: 'Ayo Main',
+    seoDescription: 'Situs draf privat',
+    theme: {
+      accentHex: '#2563EB',
+      surfaceMode: 'light',
+      fontStyle: 'modern',
+      borderRadius: 'medium',
+    },
+    blocks: [
+      { id: 'b1', type: 'hero', visible: true, heading: 'Hero Draf Privat' },
+    ],
+    posts: [
+      {
+        id: 'p_pub',
+        slug: 'artikel-terbit',
+        title: 'Artikel Terbit',
+        excerpt: 'Ringkasan terbit',
+        content: 'Konten terbit',
+        authorName: 'Pemilik',
+        tags: ['publik'],
+        status: 'published',
+        publishedAt: '2026-11-28T06:00:00.000Z',
+        scheduledAt: null,
+        source: 'manual',
+        updatedAt: '2026-11-28T06:00:00.000Z',
+      },
+      {
+        id: 'p_draft',
+        slug: 'draf-rahasia',
+        title: 'Judul Draf Rahasia Internal',
+        excerpt: 'Ringkasan rahasia yang tidak boleh bocor ke OG/SEO publik.',
+        content: 'Konten draf belum rilis',
+        authorName: 'Pemilik',
+        tags: ['internal'],
+        status: 'draft',
+        publishedAt: '2026-11-28T07:00:00.000Z',
+        scheduledAt: null,
+        source: 'manual',
+        updatedAt: '2026-11-28T07:00:00.000Z',
+      },
+    ],
+    products: [
+      {
+        id: 'prod_active',
+        sku: 'PUB-1',
+        name: 'Produk Aktif',
+        category: 'Umum',
+        priceIdr: 50000,
+        stock: 10,
+        summary: 'Tersedia untuk publik.',
+        checkoutUrl: 'https://ayo-main.kopi.pw/#checkout',
+        qrisNote: 'QRIS',
+        status: 'active',
+        featured: true,
+        publishedAt: '2026-11-28T06:00:00.000Z',
+      },
+      {
+        id: 'prod_hidden',
+        sku: 'HID-1',
+        name: 'Produk Belum Rilis',
+        category: 'Umum',
+        priceIdr: 99000,
+        stock: 0,
+        summary: 'Draft internal.',
+        checkoutUrl: 'https://ayo-main.kopi.pw/#checkout',
+        qrisNote: 'QRIS',
+        status: 'archived',
+        featured: false,
+        publishedAt: '2026-11-28T07:00:00.000Z',
+      },
+    ],
+    webhookEnabled: true,
+    webhookTokenPreview: 'vzb_***SECRET99',
+    collabShare: {
+      enabled: true,
+      publicAccess: 'none',
+      shareToken: 'super_secret_collab_token_123456',
+      collaborators: [
+        {
+          id: 'col_1',
+          email: 'rekan-editor@vz.gay',
+          displayName: 'Rekan Editor',
+          role: 'editor',
+          addedAt: '2026-11-28T05:00:00.000Z',
+          addedBy: 'pemilik@vz.gay',
+        },
+        {
+          id: 'col_2',
+          email: 'rekan-viewer@vz.gay',
+          displayName: 'Rekan Viewer',
+          role: 'viewer',
+          addedAt: '2026-11-28T05:00:00.000Z',
+          addedBy: 'pemilik@vz.gay',
+        },
+      ],
+      collabVersion: 2,
+      updatedAt: '2026-11-28T06:00:00.000Z',
+    },
+    rssEnabled: true,
+    monthlyViews: 0,
+    createdAt: '2026-11-28T05:00:00.000Z',
+    updatedAt: '2026-11-28T07:00:00.000Z',
+    publishedAt: null,
+  };
+
+  // 1. Unauthenticated visitor on portal /preview/<draft-host> is DENIED (uniform 404)
+  const anonPortalDraft = evaluatePreviewSiteAccess(draftSite, null, {
+    isPublicSubdomainTraffic: false,
+  });
+  assert.equal(anonPortalDraft.allowed, false);
+  assert.equal(anonPortalDraft.reason, 'draft_unauthorized');
+
+  // 2. Different logged-in user (non-owner, non-collaborator) is DENIED on portal /preview/<draft-host>
+  const strangerPortalDraft = evaluatePreviewSiteAccess(
+    draftSite,
+    { authenticated: true, email: 'penyusup@vz.gay' },
+    { isPublicSubdomainTraffic: false }
+  );
+  assert.equal(strangerPortalDraft.allowed, false);
+  assert.equal(strangerPortalDraft.reason, 'draft_unauthorized');
+
+  // 3. Even verified owner is DENIED when visiting the public subdomain directly while site is draft
+  const ownerSubdomainDraft = evaluatePreviewSiteAccess(
+    draftSite,
+    { authenticated: true, email: 'pemilik@vz.gay' },
+    { isPublicSubdomainTraffic: true }
+  );
+  assert.equal(ownerSubdomainDraft.allowed, false);
+  assert.equal(ownerSubdomainDraft.reason, 'draft_public_subdomain');
+
+  // 4. Verified owner & invited collaborators ARE ALLOWED on portal /preview/<draft-host>
+  const ownerPortalDraft = evaluatePreviewSiteAccess(
+    draftSite,
+    { authenticated: true, email: 'PEMILIK@VZ.GAY' },
+    { isPublicSubdomainTraffic: false }
+  );
+  assert.equal(ownerPortalDraft.allowed, true);
+  assert.equal(ownerPortalDraft.isDraftPreview, true);
+
+  const collabViewerPortalDraft = evaluatePreviewSiteAccess(
+    draftSite,
+    { authenticated: true, email: 'rekan-viewer@vz.gay' },
+    { isPublicSubdomainTraffic: false }
+  );
+  assert.equal(collabViewerPortalDraft.allowed, true);
+  assert.equal(collabViewerPortalDraft.isDraftPreview, true);
+
+  // 5. Role-based view vs edit distinction
+  assert.equal(canActorViewSite(draftSite, { authenticated: true, email: 'rekan-viewer@vz.gay' }), true);
+  assert.equal(canActorEditSite(draftSite, { authenticated: true, email: 'rekan-viewer@vz.gay' }), false);
+  assert.equal(canActorEditSite(draftSite, { authenticated: true, email: 'rekan-editor@vz.gay' }), true);
+
+  // 6. Soft-deleted site is always blocked even for owner on preview
+  const deletedSite: SiteProject = {
+    ...draftSite,
+    status: 'published',
+    deletedAt: '2026-11-28T07:05:00.000Z',
+  };
+  const deletedDecision = evaluatePreviewSiteAccess(
+    deletedSite,
+    { authenticated: true, email: 'pemilik@vz.gay' },
+    { isPublicSubdomainTraffic: false }
+  );
+  assert.equal(deletedDecision.allowed, false);
+  assert.equal(deletedDecision.reason, 'deleted');
+
+  // 7. Published site is publicly viewable via both portal preview and live subdomain
+  const publishedSite: SiteProject = { ...draftSite, status: 'published', publishedAt: '2026-11-28T07:00:00.000Z' };
+  const anonPublished = evaluatePreviewSiteAccess(publishedSite, null, {
+    isPublicSubdomainTraffic: true,
+  });
+  assert.equal(anonPublished.allowed, true);
+  assert.equal(anonPublished.isDraftPreview, false);
+
+  // 8. Public sanitization ALWAYS strips ownerEmail, webhookTokenPreview, collabShare, deletedBy, and strips draft posts/inactive products
+  const sanitizedPublic = sanitizeSiteForPublicView(publishedSite, { allowDraftContent: false });
+  assert.equal(sanitizedPublic.ownerEmail, '');
+  assert.equal(sanitizedPublic.webhookTokenPreview, '');
+  assert.equal(sanitizedPublic.collabShare, undefined);
+  assert.equal(sanitizedPublic.deletedBy, undefined);
+  assert.equal(sanitizedPublic.posts.length, 1);
+  assert.equal(sanitizedPublic.posts[0].slug, 'artikel-terbit');
+  assert.equal(sanitizedPublic.products.length, 1);
+  assert.equal(sanitizedPublic.products[0].id, 'prod_active');
+
+  // Authorized draft preview retains draft posts & inactive products while still redacting secrets
+  const sanitizedDraftPreview = sanitizeSiteForPublicView(draftSite, { allowDraftContent: true });
+  assert.equal(sanitizedDraftPreview.ownerEmail, '');
+  assert.equal(sanitizedDraftPreview.webhookTokenPreview, '');
+  assert.equal(sanitizedDraftPreview.collabShare, undefined);
+  assert.equal(sanitizedDraftPreview.posts.length, 2);
+  assert.equal(sanitizedDraftPreview.products.length, 2);
+
+  // 9. SEO metadata builder does NOT leak draft post title/excerpt via ?post=<draft-slug> unless allowDraftPosts=true
+  const publicDraftPostSeo = buildTenantSeoMetadata(publishedSite, {
+    postSlug: 'draf-rahasia',
+  });
+  assert.equal(publicDraftPostSeo.ogType, 'website');
+  assert.ok(!publicDraftPostSeo.title.includes('Judul Draf Rahasia Internal'));
+  assert.ok(!publicDraftPostSeo.description.includes('tidak boleh bocor'));
+
+  const allowedDraftPostSeo = buildTenantSeoMetadata(publishedSite, {
+    postSlug: 'draf-rahasia',
+    allowDraftPosts: true,
+  });
+  assert.equal(allowedDraftPostSeo.ogType, 'article');
+  assert.ok(allowedDraftPostSeo.title.includes('Judul Draf Rahasia Internal'));
+
+  // 10. findSiteByHostnameFromEdge defaults to includeDrafts: false (fail-closed)
+  const kvMock = new Map<string, string>();
+  kvMock.set(`site:${draftSite.hostname}`, JSON.stringify(draftSite));
+  const mockKv: CloudflareKVLike = {
+    async get(key: string, type?: 'text' | 'json') {
+      const val = kvMock.get(key);
+      if (val === undefined) return null;
+      return type === 'json' ? JSON.parse(val) : val;
+    },
+    async put(key: string, value: string) {
+      kvMock.set(key, value);
+    },
+    async delete(key: string) {
+      kvMock.delete(key);
+    },
+  };
+  setCloudflareBindingsOverrideForTests({ r2: null, kv: mockKv, db: null });
+  try {
+    const defaultLookup = await findSiteByHostnameFromEdge(draftSite.hostname);
+    assert.equal(defaultLookup, null);
+
+    const explicitDraftLookup = await findSiteByHostnameFromEdge(draftSite.hostname, {
+      includeDrafts: true,
+    });
+    assert.equal(explicitDraftLookup?.id, draftSite.id);
+  } finally {
+    setCloudflareBindingsOverrideForTests(null);
+    resetIsolateMemoryStoreForTests();
+  }
+
+  // 11. Top changelog entry is v0.7.6-dev
+  assert.equal(CHANGELOG_ENTRIES[0].version, 'v0.7.6-dev');
 });
 
 

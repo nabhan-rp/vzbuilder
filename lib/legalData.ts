@@ -178,6 +178,34 @@ export const LEGAL_DOCS: Record<
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: 'v0.7.6-dev',
+    date: '2026-11-28',
+    status: 'under_development',
+    category: 'security',
+    title: {
+      id: 'Proteksi Akses Pratinjau Draf (/preview/*) & Pengetatan Menyeluruh Isolasi Data Lintas Layanan',
+      en: 'Draft Preview Access Protection (/preview/*) & End-to-End Service-Wide Data Isolation Hardening',
+    },
+    summary: {
+      id: 'Menutup celah akses publik tanpa login pada rute pratinjau draf /preview/[host], mencegah penebakan keberadaan draf (respons 404 seragam), serta mengamankan seluruh rute terkait (API tenant, kartu OG/ikon, SEO metadata artikel draf, analitik, auto-post, shortlink, pengajuan template komunitas, dan persetujuan hukum).',
+      en: 'Closed unauthenticated public access to /preview/[host] draft previews, eliminated draft-existence enumeration via uniform 404 responses, and hardened all related service routes (tenant API, OG/icon generators, draft post SEO metadata, analytics, auto-posting, shortlinks, community template submissions, and legal consent).',
+    },
+    items: {
+      id: [
+        'Rute pratinjau /preview/[host] kini wajib memverifikasi sesi SSO bertanda tangan dan izin pemilik/kolaborator sebelum menampilkan situs berstatus draf; pengunjung non-login maupun akun lain menerima halaman 404 seragam ("Subdomain Belum Terdaftar") tanpa membocorkan apakah draf tersebut ada.',
+        'Default pembacaan edge (findSiteByHostnameFromEdge) diubah menjadi fail-closed (tidak menyertakan draf) dan seluruh muatan tampilan publik kini disanitasi otomatis — menghapus email pemilik, pratinjau token webhook, token kolaborasi, artikel draf, serta produk non-aktif.',
+        'Generator kartu OG (/api/og), ikon situs (/api/site-icon), dan metadata SEO artikel (?post=...) kini menolak situs maupun artikel berstatus draf; rute /preview/* juga ditambahkan ke disallow robots.txt serta header X-Robots-Tag: noindex, nofollow, noarchive di Cloudflare Worker.',
+        'Seluruh endpoint manajemen akun (/api/analytics, /api/analytics/collect untuk draf, /api/autopost/run, /api/shortlinks, POST /api/templates/community, dan /api/legal/consent) kini mewajibkan autentikasi terverifikasi (atau rahasia cron server) dan isolasi ketat kepemilikan situs/akun.',
+      ],
+      en: [
+        'The /preview/[host] route now enforces signed SSO session verification and owner/collaborator authorization before rendering draft sites; unauthenticated visitors and non-members receive an indistinguishable 404 ("Subdomain Belum Terdaftar") response preventing draft enumeration.',
+        'Changed edge lookup defaults (findSiteByHostnameFromEdge) to fail-closed (excluding drafts) and added strict public payload sanitization stripping owner email, webhook token previews, collaboration share tokens, draft posts, and inactive products.',
+        'Hardened OG image (/api/og), site icon (/api/site-icon), and post SEO metadata (?post=...) to reject draft sites and draft posts; disallowed /preview/ in robots.txt and added X-Robots-Tag: noindex, nofollow, noarchive in the Cloudflare Worker.',
+        'Enforced authenticated access and per-site/per-account ownership checks across /api/analytics, /api/analytics/collect (drafts), /api/autopost/run (Bearer or X-VZ-Cron-Secret), /api/shortlinks, POST /api/templates/community, and /api/legal/consent.',
+      ],
+    },
+  },
+  {
     version: 'v0.7.5-dev',
     date: '2026-11-28',
     status: 'under_development',

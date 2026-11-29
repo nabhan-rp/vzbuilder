@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { resolveRequestActor } from '@/lib/auth0ServerAuth';
 import {
   CURRENT_LEGAL_VERSION,
   findValidLegalConsentRecord,
@@ -10,19 +11,35 @@ import { readWorkspaceStore, writeWorkspaceStore } from '@/lib/serverStore';
 import type { LegalConsentRecord } from '@/lib/types';
 
 export async function GET(req: NextRequest) {
+  const actor = await resolveRequestActor(req);
+  if (!actor.authenticated || !actor.email) {
+    return NextResponse.json(
+      { error: 'Autentikasi akun SSO diperlukan untuk memeriksa status persetujuan hukum.' },
+      { status: 401, headers: { 'Cache-Control': 'private, no-store' } }
+    );
+  }
+
   const emailParam = req.nextUrl.searchParams.get('email') ?? '';
-  const email = normalizeConsentEmail(emailParam);
-  if (!isValidConsentEmail(email)) {
+  const requestedEmail = normalizeConsentEmail(emailParam || actor.email);
+  if (!isValidConsentEmail(requestedEmail)) {
     return NextResponse.json(
       { error: 'Parameter email SSO tidak valid.' },
-      { status: 400, headers: { 'Cache-Control': 'no-store' } }
+      { status: 400, headers: { 'Cache-Control': 'private, no-store' } }
+    );
+  }
+
+  const actorEmail = normalizeConsentEmail(actor.email);
+  if (!actor.isLocalPreviewFallback && requestedEmail !== actorEmail) {
+    return NextResponse.json(
+      { error: 'Anda hanya dapat memeriksa status persetujuan hukum akun Anda sendiri.' },
+      { status: 403, headers: { 'Cache-Control': 'private, no-store' } }
     );
   }
 
   const store = readWorkspaceStore();
   const record = findValidLegalConsentRecord(
     store.legalConsents,
-    email,
+    requestedEmail,
     CURRENT_LEGAL_VERSION
   );
 
@@ -32,12 +49,20 @@ export async function GET(req: NextRequest) {
       legalVersion: CURRENT_LEGAL_VERSION,
       record,
     },
-    { headers: { 'Cache-Control': 'no-store' } }
+    { headers: { 'Cache-Control': 'private, no-store' } }
   );
 }
 
 export async function POST(req: NextRequest) {
   try {
+    const actor = await resolveRequestActor(req);
+    if (!actor.authenticated || !actor.email) {
+      return NextResponse.json(
+        { error: 'Autentikasi akun SSO diperlukan untuk mencatat persetujuan hukum.' },
+        { status: 401, headers: { 'Cache-Control': 'private, no-store' } }
+      );
+    }
+
     const body = (await req.json()) as {
       email?: unknown;
       acceptedTerms?: unknown;
@@ -46,11 +71,23 @@ export async function POST(req: NextRequest) {
       source?: unknown;
     };
 
-    const email = typeof body.email === 'string' ? normalizeConsentEmail(body.email) : '';
-    if (!isValidConsentEmail(email)) {
+    const actorEmail = normalizeConsentEmail(actor.email);
+    const requestedEmail =
+      typeof body.email === 'string' && body.email.trim()
+        ? normalizeConsentEmail(body.email)
+        : actorEmail;
+
+    if (!isValidConsentEmail(requestedEmail)) {
       return NextResponse.json(
         { error: 'Email akun SSO tidak valid untuk mencatat persetujuan hukum.' },
-        { status: 400, headers: { 'Cache-Control': 'no-store' } }
+        { status: 400, headers: { 'Cache-Control': 'private, no-store' } }
+      );
+    }
+
+    if (!actor.isLocalPreviewFallback && requestedEmail !== actorEmail) {
+      return NextResponse.json(
+        { error: 'Anda tidak dapat mencatat persetujuan hukum atas nama akun lain.' },
+        { status: 403, headers: { 'Cache-Control': 'private, no-store' } }
       );
     }
 
@@ -64,7 +101,7 @@ export async function POST(req: NextRequest) {
           error:
             'Anda wajib menggulir Syarat & Ketentuan serta Kebijakan Privasi sampai akhir lalu mencentang persetujuan terlebih dahulu.',
         },
-        { status: 400, headers: { 'Cache-Control': 'no-store' } }
+        { status: 400, headers: { 'Cache-Control': 'private, no-store' } }
       );
     }
 
@@ -72,7 +109,7 @@ export async function POST(req: NextRequest) {
       body.source === 'sso_onboarding' ? 'sso_onboarding' : 'create_site';
 
     const record: LegalConsentRecord = {
-      email,
+      email: actor.isLocalPreviewFallback ? requestedEmail : actorEmail,
       legalVersion: CURRENT_LEGAL_VERSION,
       acceptedTerms: true,
       acceptedPrivacy: true,
@@ -86,12 +123,12 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json(
       { ok: true, legalVersion: CURRENT_LEGAL_VERSION, record },
-      { status: 201, headers: { 'Cache-Control': 'no-store' } }
+      { status: 201, headers: { 'Cache-Control': 'private, no-store' } }
     );
   } catch {
     return NextResponse.json(
       { error: 'Payload JSON persetujuan hukum tidak valid.' },
-      { status: 400, headers: { 'Cache-Control': 'no-store' } }
+      { status: 400, headers: { 'Cache-Control': 'private, no-store' } }
     );
   }
 }

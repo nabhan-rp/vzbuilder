@@ -10,7 +10,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
   ];
 
   const tenantEntries: MetadataRoute.Sitemap = store.sites
-    .filter((s) => s.status === 'published')
+    .filter((s) => s.status === 'published' && !s.deletedAt)
     .map((s) => ({
       url: `https://${s.hostname}/`,
       lastModified: new Date(s.updatedAt),

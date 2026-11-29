@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { verifyOwnerAuth0Request } from '@/lib/auth0ServerAuth';
+import { resolveRequestActor, verifyOwnerAuth0Request } from '@/lib/auth0ServerAuth';
 import {
   buildSanitizedCommunityTemplateSubmission,
   validateCollaboratorSsoEmail,
 } from '@/lib/collabEngine';
 import { readWorkspaceStore, writeWorkspaceStore } from '@/lib/serverStore';
+import { canActorEditSite } from '@/lib/tenantVisibility';
 import type { ServiceType } from '@/lib/types';
 
 export async function GET(req: NextRequest) {
@@ -39,13 +40,21 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    const actor = await resolveRequestActor(req);
+    if (!actor.authenticated || !actor.email) {
+      return NextResponse.json(
+        { error: 'Autentikasi akun SSO diperlukan untuk mengajukan template komunitas.' },
+        { status: 401, headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
+
     const body = (await req.json()) as Record<string, unknown>;
     const siteId = typeof body.siteId === 'string' ? body.siteId.trim() : '';
     const name = typeof body.name === 'string' ? body.name.trim() : '';
     const category = typeof body.category === 'string' ? body.category.trim() : '';
     const description =
       typeof body.description === 'string' ? body.description.trim() : '';
-    const submittedByEmail =
+    const rawSubmittedEmail =
       typeof body.submittedByEmail === 'string' ? body.submittedByEmail.trim() : '';
     const submittedByName =
       typeof body.submittedByName === 'string' ? body.submittedByName.trim() : '';
@@ -57,7 +66,11 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const emailCheck = validateCollaboratorSsoEmail(submittedByEmail);
+    // Bind submission identity strictly to verified SSO email (never allow spoofing another user)
+    const effectiveEmail = actor.isLocalPreviewFallback
+      ? rawSubmittedEmail || actor.email
+      : actor.email;
+    const emailCheck = validateCollaboratorSsoEmail(effectiveEmail);
     if (!emailCheck.valid) {
       return NextResponse.json(
         {
@@ -70,9 +83,15 @@ export async function POST(req: NextRequest) {
     }
 
     const store = readWorkspaceStore();
-    const site = store.sites.find((s) => s.id === siteId);
+    const site = store.sites.find((s) => s.id === siteId && !s.deletedAt);
     if (!site) {
       return NextResponse.json({ error: 'Situs sumber tidak ditemukan.' }, { status: 404 });
+    }
+    if (!canActorEditSite(site, actor)) {
+      return NextResponse.json(
+        { error: 'Anda tidak memiliki izin mengajukan situs ini sebagai template komunitas.' },
+        { status: 403 }
+      );
     }
 
     const submission = buildSanitizedCommunityTemplateSubmission({

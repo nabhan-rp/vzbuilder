@@ -10,6 +10,7 @@ interface FirstLoginConsentModalProps {
   isOpen: boolean;
   lang: Language;
   email: string;
+  getAuthHeaders?: () => Promise<Record<string, string>>;
   onAccepted: (record: LegalConsentRecord) => void;
 }
 
@@ -17,6 +18,7 @@ export function FirstLoginConsentModal({
   isOpen,
   lang,
   email,
+  getAuthHeaders,
   onAccepted,
 }: FirstLoginConsentModalProps) {
   const [scrolledToBottom, setScrolledToBottom] = useState(false);
@@ -41,9 +43,10 @@ export function FirstLoginConsentModal({
     setSubmitting(true);
     setError(null);
     try {
+      const authHeaders = getAuthHeaders ? await getAuthHeaders() : {};
       const res = await fetch('/api/legal/consent', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({
           email,
           acceptedTerms: true,

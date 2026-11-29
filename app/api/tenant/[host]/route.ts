@@ -5,6 +5,7 @@ import {
   buildTenantSitemapXml,
 } from '@/lib/domainRules';
 import { findSiteByHostnameFromEdge } from '@/lib/serverStore';
+import { sanitizeSiteForPublicView } from '@/lib/tenantVisibility';
 
 export async function GET(
   req: NextRequest,
@@ -12,18 +13,31 @@ export async function GET(
 ) {
   const { host } = await context.params;
   const normalizedHost = decodeURIComponent(host).toLowerCase().trim();
-  const site = await findSiteByHostnameFromEdge(normalizedHost);
+
+  // Strictly serve published, non-deleted sites only (never leak drafts via /api/tenant/[host])
+  const site = await findSiteByHostnameFromEdge(normalizedHost, {
+    includeDeleted: false,
+    includeDrafts: false,
+  });
 
   if (!site) {
     return NextResponse.json(
       { error: `Subdomain "${normalizedHost}" tidak terdaftar.` },
-      { status: 404 }
+      {
+        status: 404,
+        headers: {
+          'Cache-Control': 'no-store',
+          'X-VZ-Tenant-Status': 'unclaimed',
+        },
+      }
     );
   }
 
+  const publicSite = sanitizeSiteForPublicView(site, { allowDraftContent: false });
+
   const format = req.nextUrl.searchParams.get('format');
   if (format === 'rss') {
-    const xml = buildTenantRssXml(site);
+    const xml = buildTenantRssXml(publicSite);
     return new NextResponse(xml, {
       status: 200,
       headers: {
@@ -34,7 +48,7 @@ export async function GET(
   }
 
   if (format === 'sitemap') {
-    const xml = buildTenantSitemapXml(site);
+    const xml = buildTenantSitemapXml(publicSite);
     return new NextResponse(xml, {
       status: 200,
       headers: {
@@ -46,8 +60,8 @@ export async function GET(
 
   return NextResponse.json(
     {
-      site,
-      jsonLd: buildTenantJsonLd(site),
+      site: publicSite,
+      jsonLd: buildTenantJsonLd(publicSite),
     },
     { headers: { 'Cache-Control': 'no-store' } }
   );

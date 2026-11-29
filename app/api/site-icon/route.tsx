@@ -39,7 +39,10 @@ export async function GET(req: NextRequest) {
       dotColor = '#F59E0B';
     }
   } else if (hostParam) {
-    const site = await findSiteByHostnameFromEdge(hostParam);
+    const site = await findSiteByHostnameFromEdge(hostParam, {
+      includeDeleted: false,
+      includeDrafts: false,
+    });
     if (site) {
       service = site.service;
       const cleanWords = site.name

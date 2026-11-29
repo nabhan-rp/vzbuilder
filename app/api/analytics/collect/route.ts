@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { resolveRequestActor } from '@/lib/auth0ServerAuth';
 import { readWorkspaceStore, writeWorkspaceStore } from '@/lib/serverStore';
+import { canActorViewSite } from '@/lib/tenantVisibility';
 import type { AnalyticsEventRecord } from '@/lib/types';
 
 const ALLOWED_EVENTS = new Set<AnalyticsEventRecord['eventType']>([
@@ -50,12 +52,19 @@ export async function POST(req: NextRequest) {
     }
 
     const store = readWorkspaceStore();
-    const siteIndex = store.sites.findIndex((s) => s.id === siteId);
+    const siteIndex = store.sites.findIndex((s) => s.id === siteId && !s.deletedAt);
     if (siteIndex === -1) {
       return NextResponse.json({ error: 'Situs tidak ditemukan.' }, { status: 404 });
     }
 
     const site = store.sites[siteIndex];
+    if (site.status !== 'published') {
+      const actor = await resolveRequestActor(req);
+      if (!canActorViewSite(site, actor)) {
+        return NextResponse.json({ error: 'Situs tidak ditemukan.' }, { status: 404 });
+      }
+    }
+
     if (site.analyticsConfig && site.analyticsConfig.enabled === false) {
       return NextResponse.json({ ok: true, recorded: false, reason: 'disabled' });
     }

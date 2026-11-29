@@ -25,6 +25,7 @@ interface ShortlinkModalProps {
   lang: Language;
   target: ShortlinkModalTarget | null;
   recentShortlinks: ShortlinkEntry[];
+  getAuthHeaders?: () => Promise<Record<string, string>>;
   onCreated: (entry: ShortlinkEntry, target: ShortlinkModalTarget) => void;
   onClose: () => void;
 }
@@ -34,6 +35,7 @@ export function ShortlinkModal({
   lang,
   target,
   recentShortlinks,
+  getAuthHeaders,
   onCreated,
   onClose,
 }: ShortlinkModalProps) {
@@ -63,9 +65,10 @@ export function ShortlinkModal({
     setSubmitting(true);
 
     try {
+      const authHeaders = getAuthHeaders ? await getAuthHeaders() : {};
       const res = await fetch('/api/shortlinks', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({
           targetUrl: target.targetUrl,
           customSlug: customSlug.trim() || undefined,

@@ -65,6 +65,7 @@ import type {
 interface TemplatesThemesPanelProps {
   lang: Language;
   site: SiteProject;
+  getAuthHeaders?: () => Promise<Record<string, string>>;
   onApplySiteUpdate: (
     updated: SiteProject,
     toastMsg: string,
@@ -479,6 +480,7 @@ function summarizeTemplateDefaults(tpl: SiteTemplateDefinition, lang: Language):
 export function TemplatesThemesPanel({
   lang,
   site,
+  getAuthHeaders,
   onApplySiteUpdate,
 }: TemplatesThemesPanelProps) {
   const [selectedStyleFamily, setSelectedStyleFamily] = useState<'all' | TemplateStyleFamily>('all');
@@ -535,9 +537,10 @@ export function TemplatesThemesPanel({
     setSubmitError(null);
     setSubmitFeedback(null);
     try {
+      const authHeaders = getAuthHeaders ? await getAuthHeaders() : {};
       const res = await fetch('/api/templates/community', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({
           siteId: site.id,
           name: submitName.trim(),

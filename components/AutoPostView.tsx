@@ -26,6 +26,7 @@ interface AutoPostViewProps {
   sites: SiteProject[];
   jobs: AutoPostJob[];
   logs: AutoPostLog[];
+  getAuthHeaders?: () => Promise<Record<string, string>>;
   onRefreshAll: (payload: {
     sites?: SiteProject[];
     jobs: AutoPostJob[];
@@ -38,6 +39,7 @@ export function AutoPostView({
   sites,
   jobs,
   logs,
+  getAuthHeaders,
   onRefreshAll,
 }: AutoPostViewProps) {
   const t = UI_COPY[lang].autopost;
@@ -95,9 +97,10 @@ export function AutoPostView({
         ? new Date(Date.now() - 60_000).toISOString()
         : new Date(scheduledLocal).toISOString();
 
+      const authHeaders = getAuthHeaders ? await getAuthHeaders() : {};
       const res = await fetch('/api/autopost', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({
           siteId: selectedSite.id,
           payloadType,
@@ -139,31 +142,35 @@ export function AutoPostView({
     setRunningCron(true);
     setBannerMessage(null);
     try {
+      const authHeaders = getAuthHeaders ? await getAuthHeaders() : {};
       const res = await fetch('/api/autopost/run', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({
           jobId: targetJobId,
           forceImmediate,
         }),
       });
       const data = (await res.json()) as {
-        publishedCount: number;
-        sites: SiteProject[];
-        jobs: AutoPostJob[];
-        logs: AutoPostLog[];
+        publishedCount?: number;
+        sites?: SiteProject[];
+        jobs?: AutoPostJob[];
+        logs?: AutoPostLog[];
+        error?: string;
       };
-      if (res.ok) {
+      if (res.ok && data.jobs && data.logs) {
         onRefreshAll({
           sites: data.sites,
           jobs: data.jobs,
           logs: data.logs,
         });
         setBannerMessage(
-          data.publishedCount > 0
+          (data.publishedCount ?? 0) > 0
             ? `Berhasil mempublikasikan ${data.publishedCount} item ke subdomain tujuan dan memperbarui RSS/Sitemap.`
             : 'Tidak ada jadwal yang jatuh tempo saat ini. Gunakan tombol "Terbitkan Sekarang" pada item tertentu jika ingin langsung tayang.'
         );
+      } else if (!res.ok) {
+        setBannerMessage(data.error ?? 'Gagal menjalankan jadwal auto-posting.');
       }
     } finally {
       setRunningCron(false);
@@ -171,8 +178,10 @@ export function AutoPostView({
   };
 
   const handleDeleteJob = async (id: string) => {
+    const authHeaders = getAuthHeaders ? await getAuthHeaders() : {};
     const res = await fetch(`/api/autopost?id=${encodeURIComponent(id)}`, {
       method: 'DELETE',
+      headers: authHeaders,
     });
     if (res.ok) {
       onRefreshAll({

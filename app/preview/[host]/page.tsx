@@ -2,18 +2,89 @@ import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
 import { TenantSiteRenderer } from '@/components/TenantSiteRenderer';
+import { verifyMediaSessionFromCookieHeader } from '@/lib/auth0ServerAuth';
 import { buildTenantSeoMetadata } from '@/lib/seoEngine';
 import { findSiteByHostnameFromEdge } from '@/lib/serverStore';
+import {
+  evaluatePreviewSiteAccess,
+  sanitizeSiteForPublicView,
+  type SiteAccessActor,
+} from '@/lib/tenantVisibility';
+import type { SiteProject } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
-async function loadTenantForPreview(decodedHost: string) {
+function isLocalDevHost(rawHost: string | null | undefined): boolean {
+  const clean = (rawHost ?? '').split(',')[0].trim().toLowerCase().split(':')[0];
+  return clean === 'localhost' || clean === '127.0.0.1' || clean === '::1';
+}
+
+async function resolvePreviewActor(
+  reqHeaders: Headers,
+  isPublicSubdomainTraffic: boolean
+): Promise<SiteAccessActor> {
+  if (isPublicSubdomainTraffic) {
+    return { authenticated: false, email: null, isLocalPreviewFallback: false };
+  }
+
+  const hostHeader = reqHeaders.get('x-forwarded-host') || reqHeaders.get('host');
+  const cookieHeader = reqHeaders.get('cookie');
+  const session = await verifyMediaSessionFromCookieHeader(cookieHeader, hostHeader);
+  if (session?.email) {
+    return {
+      authenticated: true,
+      email: session.email,
+      isLocalPreviewFallback: false,
+    };
+  }
+
+  // Strictly limit unconfigured local dev preview fallback to localhost without Auth0 configured
+  const auth0Configured = Boolean((process.env.NEXT_PUBLIC_AUTH0_CLIENT_ID || '').trim());
+  if (isLocalDevHost(hostHeader) && !auth0Configured) {
+    return {
+      authenticated: true,
+      email: 'nabhan@vz.gay',
+      isLocalPreviewFallback: true,
+    };
+  }
+
+  return { authenticated: false, email: null, isLocalPreviewFallback: false };
+}
+
+async function loadAuthorizedTenantForPreview(decodedHost: string): Promise<{
+  site: SiteProject;
+  isDraftPreview: boolean;
+  isPublicSubdomainTraffic: boolean;
+} | null> {
   const reqHeaders = await headers();
   const isPublicSubdomainTraffic = Boolean(reqHeaders.get('x-vz-tenant-host'));
-  return findSiteByHostnameFromEdge(decodedHost, {
+  const actor = await resolvePreviewActor(reqHeaders, isPublicSubdomainTraffic);
+
+  // Only inspect draft records when a verified owner/collaborator session exists on portal preview
+  const candidate = await findSiteByHostnameFromEdge(decodedHost, {
     includeDeleted: false,
-    includeDrafts: !isPublicSubdomainTraffic,
+    includeDrafts: !isPublicSubdomainTraffic && actor.authenticated,
   });
+
+  const decision = evaluatePreviewSiteAccess(candidate, actor, {
+    isPublicSubdomainTraffic,
+  });
+
+  if (!decision.allowed || !candidate) {
+    return null;
+  }
+
+  // Always strip private owner emails, webhook previews, and collab share tokens before rendering.
+  // Unpublished posts/products are only included for verified owner/collaborator draft previews.
+  const sanitized = sanitizeSiteForPublicView(candidate, {
+    allowDraftContent: decision.isDraftPreview,
+  });
+
+  return {
+    site: sanitized,
+    isDraftPreview: decision.isDraftPreview,
+    isPublicSubdomainTraffic,
+  };
 }
 
 export async function generateMetadata(props: {
@@ -24,9 +95,9 @@ export async function generateMetadata(props: {
   const search = await props.searchParams;
   const postSlug = Array.isArray(search.post) ? search.post[0] : search.post;
   const decodedHost = decodeURIComponent(host).toLowerCase();
-  const site = await loadTenantForPreview(decodedHost);
+  const resolved = await loadAuthorizedTenantForPreview(decodedHost);
 
-  if (!site) {
+  if (!resolved) {
     return {
       title: `${decodedHost} — Subdomain Tidak Ditemukan · VZ Builder`,
       robots: { index: false, follow: false },
@@ -36,13 +107,22 @@ export async function generateMetadata(props: {
     };
   }
 
+  const { site, isDraftPreview, isPublicSubdomainTraffic } = resolved;
   const origin = process.env.APP_URL || `https://${site.hostname}`;
-  const seo = buildTenantSeoMetadata(site, { postSlug, origin });
+  const seo = buildTenantSeoMetadata(site, {
+    postSlug,
+    origin,
+    allowDraftPosts: isDraftPreview,
+  });
+
+  // Never allow search engines to index /preview/* URLs or private draft previews
+  const shouldNoIndex = isDraftPreview || !isPublicSubdomainTraffic;
 
   return {
     title: seo.title,
     description: seo.description,
     applicationName: seo.siteName,
+    robots: shouldNoIndex ? { index: false, follow: false } : undefined,
     alternates: {
       canonical: seo.canonicalUrl,
     },
@@ -90,7 +170,7 @@ export async function generateMetadata(props: {
     },
     other: {
       'theme-color': seo.themeColor,
-      'vz-tenant-status': 'active',
+      'vz-tenant-status': isDraftPreview ? 'draft-preview' : 'active',
     },
   };
 }
@@ -103,14 +183,19 @@ export default async function TenantPreviewPage(props: {
   const search = await props.searchParams;
   const postSlug = Array.isArray(search.post) ? search.post[0] : search.post;
   const decodedHost = decodeURIComponent(host).toLowerCase();
-  const site = await loadTenantForPreview(decodedHost);
+  const resolved = await loadAuthorizedTenantForPreview(decodedHost);
 
-  if (!site) {
+  if (!resolved) {
     notFound();
   }
 
+  const { site, isDraftPreview } = resolved;
   const origin = process.env.APP_URL || `https://${site.hostname}`;
-  const seo = buildTenantSeoMetadata(site, { postSlug, origin });
+  const seo = buildTenantSeoMetadata(site, {
+    postSlug,
+    origin,
+    allowDraftPosts: isDraftPreview,
+  });
 
   return (
     <>

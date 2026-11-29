@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   BarChart3,
@@ -24,6 +24,7 @@ import type { Language, SiteAnalyticsConfig, SiteProject } from '@/lib/types';
 interface SiteAnalyticsPanelProps {
   lang: Language;
   site: SiteProject;
+  getAuthHeaders?: () => Promise<Record<string, string>>;
   onUpdateAnalyticsConfig: (nextConfig: SiteAnalyticsConfig) => void;
   onSaveNow: () => void;
   onNotify: (message: string) => void;
@@ -32,6 +33,7 @@ interface SiteAnalyticsPanelProps {
 export function SiteAnalyticsPanel({
   lang,
   site,
+  getAuthHeaders,
   onUpdateAnalyticsConfig,
   onSaveNow,
   onNotify,
@@ -40,6 +42,10 @@ export function SiteAnalyticsPanel({
   const [summary, setSummary] = useState<AnalyticsSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [simulating, setSimulating] = useState(false);
+  const getAuthHeadersRef = useRef(getAuthHeaders);
+  useEffect(() => {
+    getAuthHeadersRef.current = getAuthHeaders;
+  }, [getAuthHeaders]);
 
   const cfg: SiteAnalyticsConfig = {
     ...DEFAULT_ANALYTICS_CONFIG,
@@ -50,9 +56,12 @@ export function SiteAnalyticsPanel({
     async (silent = false) => {
       if (!silent) setLoading(true);
       try {
+        const authHeaders = getAuthHeadersRef.current
+          ? await getAuthHeadersRef.current()
+          : {};
         const res = await fetch(
           `/api/analytics?siteId=${encodeURIComponent(site.id)}&range=${range}`,
-          { cache: 'no-store' }
+          { cache: 'no-store', headers: authHeaders }
         );
         if (res.ok) {
           const data = (await res.json()) as { summary?: AnalyticsSummary };
@@ -67,19 +76,25 @@ export function SiteAnalyticsPanel({
 
   useEffect(() => {
     let active = true;
-    fetch(
-      `/api/analytics?siteId=${encodeURIComponent(site.id)}&range=${range}`,
-      { cache: 'no-store' }
-    )
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { summary?: AnalyticsSummary } | null) => {
+    void (async () => {
+      try {
+        const authHeaders = getAuthHeadersRef.current
+          ? await getAuthHeadersRef.current()
+          : {};
+        const res = await fetch(
+          `/api/analytics?siteId=${encodeURIComponent(site.id)}&range=${range}`,
+          { cache: 'no-store', headers: authHeaders }
+        );
+        const data = res.ok
+          ? ((await res.json()) as { summary?: AnalyticsSummary })
+          : null;
         if (!active) return;
         if (data?.summary) setSummary(data.summary);
         setLoading(false);
-      })
-      .catch(() => {
+      } catch {
         if (active) setLoading(false);
-      });
+      }
+    })();
     return () => {
       active = false;
     };
@@ -88,6 +103,9 @@ export function SiteAnalyticsPanel({
   const handleRecordTestVisit = async () => {
     setSimulating(true);
     try {
+      const authHeaders = getAuthHeadersRef.current
+        ? await getAuthHeadersRef.current()
+        : {};
       const testEvent =
         site.service === 'business'
           ? 'cart_add'
@@ -96,7 +114,7 @@ export function SiteAnalyticsPanel({
             : 'cta_click';
       await fetch('/api/analytics/collect', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({
           siteId: site.id,
           path: '/',
@@ -107,7 +125,7 @@ export function SiteAnalyticsPanel({
       });
       await fetch('/api/analytics/collect', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({
           siteId: site.id,
           path: site.service === 'business' ? '/#catalog' : site.service === 'blog' ? '/#blog-feed' : '/#pricing',

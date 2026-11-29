@@ -1,0 +1,180 @@
+Masih ada bug keamanan, link preview bisa dibuka sama non login user (bukan cuma dibuka sama orang lain, tapi dibuka secara publik tanpa verif/auth), tetapi kalau sub domain nya langsging yang dibuka, teteapp ga bisa. Disertai dengan perbedaan bilamanaa asal edit aja di sug/kalimat setelaah preview, kalau belum jadi draft, ga bakal muncul. Coba path yang ini, dan analisa lagi barangkalai ada yang merembet atau imoact dari ini juga mengakibatkan vuln yang berbeda/miirip/serupa/identik/masih 1 layanan atau fitur.
+image.png
+image.png
+image.png
+image.png
+image.png
+image.png
+image.png
+image.png
+Gemini 4 Neon
+Canceled
+
+Action history
+Thought for 15 seconds
+Read file
+Read 1 file: skills/system_skills/securecoder_persona/SKILL.md from line 0 to line 172
+Ran command
+find app cloudflare lib -maxdepth 4 -type f | sort
+app/api/admin/abuse-reports/route.tsapp/api/analytics/collect/route.tsapp/api/analytics/route.tsapp/api/auth/session/route.tsapp/api/autopost/route.tsapp/api/autopost/run/route.tsapp/api/collab/resolve/route.tsapp/api/collab/stream/route.tsapp/api/health/services/route.tsapp/api/legal/abuse-report/route.tsapp/api/legal/consent/route.tsapp/api/media/check-hash/route.tsapp/api/media/folders/route.tsapp/api/media/[id]/route.tsapp/api/media/upload/route.tsapp/api/og/route.tsxapp/api/shortlinks/route.tsapp/api/site-icon/route.tsxapp/api/sites/[id]/route.tsapp/api/sites/route.tsapp/api/subdomains/check/route.tsapp/api/templates/community/route.tsapp/api/tenant/[host]/route.tsapp/api/trash/route.tsapp/edit/[token]/page.tsxapp/globals.cssapp/layout.tsxapp/moderation/page.tsxapp/page.tsxapp/preview/[host]/not-found.tsxapp/preview/[host]/page.tsxapp/robots.tsapp/sitemap.tscloudflare/migration-002-recycle-bin-media.sqlcloudflare/schema.sqlcloudflare/worker-builder.tslib/abuseStore.tslib/analyticsEngine.tslib/auth0Client.tslib/auth0Helpers.tslib/auth0ServerAuth.tslib/autopostEngine.tslib/brevoAbuseMailer.tslib/builderEngine.test.tslib/codeValidator.tslib/collabEngine.tslib/collabRoomHub.tslib/collabSync.tslib/creativeTemplates.tslib/customDomains.tslib/domainRules.tslib/editorDraftSync.tslib/i18n.tslib/imageCompressor.tslib/legalConsent.tslib/legalData.tslib/mediaManager.tslib/recycleBin.tslib/safeMarkdown.tslib/scopedStorage.tslib/seedData.tslib/seoEngine.tslib/serverStore.tslib/serviceBrand.tslib/serviceHealth.tslib/subdomainChecker.tslib/templates.tslib/types.tslib/utils.ts
+Thought for 13 seconds
+Read file
+Read 1 file: skills/system_skills/securecoder_persona/references/audit_and_poc.md from line 0 to line 128
+Read file
+Read 2 files: app/api/sites/%5Bid%5D/route.ts from line 0 to line 460, and app/api/sites/route.ts from line 0 to line 501
+Thought for 15 seconds
+Read file
+Read 2 files: app/api/og/route.tsx from line 0 to line 248, and app/api/site-icon/route.tsx
+Read file
+Read 3 files: app/api/site-icon/route.tsx from line 0 to line 122,app/api/analytics/route.ts, and app/api/collab/resolve/route.ts
+Read file
+Read 4 files: app/api/analytics/route.ts from line 0 to line 57,app/api/collab/resolve/route.ts from line 0 to line 102,app/api/collab/stream/route.ts from line 0 to line 120, and app/edit/%5Btoken%5D/page.tsx from line 0 to line 31
+Thought for 11 seconds
+Read file
+Read 2 files: app/sitemap.ts from line 0 to line 22, and app/robots.ts
+Read file
+Read 3 files: app/robots.ts from line 0 to line 14,app/api/analytics/collect/route.ts from line 0 to line 106, and app/api/shortlinks/route.ts from line 0 to line 161
+Read file
+Read 2 files: app/api/autopost/run/route.ts from line 0 to line 29, and app/api/legal/consent/route.ts from line 0 to line 97
+Thought for 11 seconds
+Read file
+Read 3 files: app/api/trash/route.ts from line 0 to line 255,app/api/autopost/route.ts from line 0 to line 199, and app/api/templates/community/route.ts
+Read file
+Read 3 files: app/api/templates/community/route.ts from line 0 to line 170,components/TenantSiteRenderer.tsx, and cloudflare/worker-builder.ts
+Read file
+Read 2 files: cloudflare/worker-builder.ts from line 0 to line 921, and lib/seoEngine.ts from line 0 to line 139
+Thought for 13 seconds
+Ran command
+grep -rn "findSiteByHostnameFromEdge\|initialPostSlug\|buildTenantSeoMetadata" lib/serverStore.ts components/TenantSiteRenderer.tsx lib/seoEngine.ts
+lib/serverStore.ts:1870:export async function findSiteByHostnameFromEdge(components/TenantSiteRenderer.tsx:55:  initialPostSlug?: string;components/TenantSiteRenderer.tsx:259:  initialPostSlug,components/TenantSiteRenderer.tsx:266:    if (!initialPostSlug) return null;components/TenantSiteRenderer.tsx:271:          p.slug.toLowerCase() === initialPostSlug.toLowerCase()lib/seoEngine.ts:276:export function buildTenantSeoMetadata(
+Read file
+Read 1 file: app/api/media/check-hash/route.ts
+Read file
+Read 1 file: app/api/media/%5Bid%5D/route.ts from line 0 to line 283
+Read file
+Read 1 file: lib/serverStore.ts
+Read file
+Read 1 file: components/TenantSiteRenderer.tsx from line 254 to line 294
+Ran command
+ls -la package-lock.json bun.lock bun.lockb 2>/dev/null || true
+-rw-r--r-- 1 root root 313914 Nov 26 14:17 bun.lock
+Ran command
+bun audit || true
+bun audit v1.4.4 (38afee6c8)@opentelemetry/core@1.30.1  firebase-tools > @google-cloud/pubsub > @opentelemetry/core  moderate: OpenTelemetry Core: Unbounded memory allocation in W3C Baggage propagation (<2.8.0) - https://github.com/advisories/GHSA-8988-4f7v-96qfglob@10.5.0, 14.0.6  @opennextjs/cloudflare > glob  firebase-tools > exegesis > glob  moderate: Glob: AbortSignal cancellation bypass allows post-timeout filesystem traversal (>=9.0.0 <=14.0.1) - https://github.com/advisories/GHSA-3g3m-2fjr-6pw4minimatch@3.1.5, 11.0.9, 9.0.9, 5.1.9, 6.2.3  eslint > @eslint/eslintrc > minimatch  firebase-tools > minimatch  eslint-config-next > typescript-eslint > @typescript-eslint/utils > @typescript-eslint/typescript-estree > minimatch  @opennextjs/cloudflare > glob > minimatch  moderate: minimatch has potential denial of service via globparts amplification (>=7.0.0 <11.0.1) - https://github.com/advisories/GHSA-g3hv-75wg-m249postcss@8.5.33, 8.4.31  (direct dependency)  @tailwindcss/postcss > postcss  autoprefixer > postcss  next > postcss  moderate: PostCSS: incomplete fix of GHSA-6g55-p6wh-862q — attacker-controlled sourceMappingURL reads arbitrary .map files when `from` is unset (<=8.5.22) - https://github.com/advisories/GHSA-fxqj-rqcc-2cmp  moderate: PostCSS has XSS via Unescaped </style> in its CSS Stringify Output (<8.5.10) - https://github.com/advisories/GHSA-qx2v-qp2m-jg93  high: PostCSS: Arbitrary file read and information disclosure via attacker-controlled sourceMappingURL in CSS comments (<=8.5.11) - https://github.com/advisories/GHSA-6g55-p6wh-862q  high: PostCSS: Path Traversal in Previous Source Map Auto-Loading (sourceMappingURL) leads to Arbitrary .map File Disclosure (<=8.5.17) - https://github.com/advisories/GHSA-r28c-9q8g-f849postcss-selector-parser@6.0.10  @tailwindcss/typography > postcss-selector-parser  moderate: PostCSS: Quadratic complexity in flat selector parsing allows CPU exhaustion (<6.1.5) - https://github.com/advisories/GHSA-rj75-hqrm-r3gfuuid@9.0.1  firebase-tools > @google-cloud/cloud-sql-connector > gaxios > uuid  @google/genai > google-auth-library > gcp-metadata > gaxios > uuid  moderate: uuid: Missing buffer bounds check in v3/v5/v6 when buf is provided (<11.1.1) - https://github.com/advisories/GHSA-w5hq-g745-h8pq9 vulnerabilities (2 high, 7 moderate)  bun audit fix           upgrade the vulnerable packages within their ranges  bun audit fix --latest  also cross major versions
+Thought for 28 seconds
+Ran command
+grep -rnE "/api/(analytics|autopost/run|shortlinks|templates/community|legal/consent|tenant/)" components/ app/
+components/TenantSiteRenderer.tsx:505:      void fetch('/api/analytics/collect', {components/TenantSiteRenderer.tsx:756:                          ? `/api/tenant/${encodeURIComponent(site.hostname)}?format=rss`components/TenantSiteRenderer.tsx:1877:              href={`/api/tenant/${encodeURIComponent(site.hostname)}?format=rss`}components/TenantSiteRenderer.tsx:2053:                  href={`/api/tenant/${encodeURIComponent(site.hostname)}?format=rss`}components/TenantSiteRenderer.tsx:2123:                      href={`/api/tenant/${encodeURIComponent(site.hostname)}?format=rss`}components/TenantSiteRenderer.tsx:2338:                href={`/api/tenant/${encodeURIComponent(site.hostname)}?format=sitemap`}components/TenantSiteRenderer.tsx:2349:                    href={`/api/tenant/${encodeURIComponent(site.hostname)}?format=rss`}components/VisualBuilder.tsx:1853:                    href={`/api/tenant/${encodeURIComponent(site.hostname)}?format=rss`}components/AutoPostView.tsx:142:      const res = await fetch('/api/autopost/run', {components/BuilderShell.tsx:568:          `/api/legal/consent?email=${encodeURIComponent(email)}`,components/ShortlinkModal.tsx:66:      const res = await fetch('/api/shortlinks', {components/TemplatesThemesPanel.tsx:513:    fetch(`/api/templates/community?service=${encodeURIComponent(site.service)}`)components/TemplatesThemesPanel.tsx:538:      const res = await fetch('/api/templates/community', {components/AbuseInboxView.tsx:136:        fetch('/api/templates/community?includeAll=true', {components/AbuseInboxView.tsx:233:      const res = await fetch('/api/templates/community', {components/SiteAnalyticsPanel.tsx:54:          `/api/analytics?siteId=${encodeURIComponent(site.id)}&range=${range}`,components/SiteAnalyticsPanel.tsx:71:      `/api/analytics?siteId=${encodeURIComponent(site.id)}&range=${range}`,components/SiteAnalyticsPanel.tsx:97:      await fetch('/api/analytics/collect', {components/SiteAnalyticsPanel.tsx:108:      await fetch('/api/analytics/collect', {components/SiteAnalyticsPanel.tsx:196:            href={`/api/analytics?siteId=${encodeURIComponent(site.id)}&range=${range}&format=csv`}components/FirstLoginConsentModal.tsx:44:      const res = await fetch('/api/legal/consent', {
+Thought for 6 seconds
+Read file
+Read 1 file: lib/auth0ServerAuth.ts from line 419 to line 559
+Read file
+Read 1 file: lib/auth0ServerAuth.ts from line 639 to line 754
+Thought for 11 seconds
+Read file
+Read 2 files: components/AutoPostView.tsx from line 119 to line 174, and components/ShortlinkModal.tsx from line 44 to line 104
+Read file
+Read 1 file: components/SiteAnalyticsPanel.tsx from line 39 to line 134
+Thought for 54 seconds
+Edited 5 files
+lib/tenantVisibility.ts
+lib/serverStore.ts
+lib/seoEngine.ts
+app/api/tenant/%5Bhost%5D/route.ts
+lib/serverStore.ts
+Thought for 46 seconds
+Edited 6 files
+app/api/og/route.tsx
+app/api/site-icon/route.tsx
+app/api/analytics/route.ts
+app/api/analytics/collect/route.ts
+app/api/shortlinks/route.ts
+app/api/og/route.tsx
+Thought for 9 seconds
+Read file
+Read 2 files: app/api/templates/community/route.ts, and app/api/legal/consent/route.ts
+Read file
+Read 1 file: app/robots.ts from line 0 to line 14
+Read file
+Read 1 file: cloudflare/worker-builder.ts from line 679 to line 921
+Thought for 5 seconds
+Read file
+Read 1 file: cloudflare/worker-builder.ts from line 0 to line 89
+Ran command
+find app/api -name 'route.ts' -o -name 'route.tsx' | sort
+app/api/admin/abuse-reports/route.tsapp/api/admin/abuse-reports/[ticketId]/route.tsapp/api/analytics/collect/route.tsapp/api/analytics/route.tsapp/api/auth/session/route.tsapp/api/autopost/route.tsapp/api/autopost/run/route.tsapp/api/autopost/webhook/[siteId]/route.tsapp/api/collab/resolve/route.tsapp/api/collab/stream/route.tsapp/api/health/services/route.tsapp/api/legal/abuse-report/route.tsapp/api/legal/consent/route.tsapp/api/media/check-hash/route.tsapp/api/media/folders/route.tsapp/api/media/[id]/route.tsapp/api/media/[id]/share/route.tsapp/api/media/upload/route.tsapp/api/og/route.tsxapp/api/shortlinks/route.tsapp/api/site-icon/route.tsxapp/api/sites/[id]/collab/route.tsapp/api/sites/[id]/domains/route.tsapp/api/sites/[id]/route.tsapp/api/sites/route.tsapp/api/subdomains/check/route.tsapp/api/templates/community/route.tsapp/api/tenant/[host]/route.tsapp/api/trash/route.ts
+Read file
+Read 1 file: app/api/autopost/route.ts
+Read file
+Read 3 files: app/api/autopost/route.ts from line 0 to line 199,app/api/collab/resolve/route.ts from line 0 to line 102, and app/api/collab/stream/route.ts from line 0 to line 120
+Thought for 42 seconds
+Edited 4 files
+app/api/templates/community/route.ts
+app/api/legal/consent/route.ts
+app/sitemap.ts
+cloudflare/worker-builder.ts
+Thought for 14 seconds
+Read file
+Read 2 files: components/AutoPostView.tsx from line 0 to line 229, and components/ShortlinkModal.tsx from line 0 to line 179
+Read file
+Read 1 file: components/TemplatesThemesPanel.tsx from line 0 to line 229
+Read file
+Read 1 file: components/FirstLoginConsentModal.tsx from line 0 to line 134
+Read file
+Read 1 file: components/SiteAnalyticsPanel.tsx from line 0 to line 159
+Thought for 5 seconds
+Ran command
+grep -rnE 'api/templates/community|api/analytics|api/legal/consent|AutoPostView|ShortlinkModal|TemplatesThemesPanel|FirstLoginConsentModal|SiteAnalyticsPanel|CreateSiteModal' components/
+components/TenantSiteRenderer.tsx:505:      void fetch('/api/analytics/collect', {components/CreateSiteModal.tsx:29:interface CreateSiteModalProps {components/CreateSiteModal.tsx:44:export function CreateSiteModal({components/CreateSiteModal.tsx:57:}: CreateSiteModalProps) {components/VisualBuilder.tsx:78:import type { ShortlinkModalTarget } from './ShortlinkModal';components/VisualBuilder.tsx:80:import { SiteAnalyticsPanel } from './SiteAnalyticsPanel';components/VisualBuilder.tsx:83:import { TemplatesThemesPanel } from './TemplatesThemesPanel';components/VisualBuilder.tsx:117:  onOpenShortlink: (target: ShortlinkModalTarget) => void;components/VisualBuilder.tsx:1500:          <TemplatesThemesPanelcomponents/VisualBuilder.tsx:2365:          <SiteAnalyticsPanelcomponents/AutoPostView.tsx:24:interface AutoPostViewProps {components/AutoPostView.tsx:36:export function AutoPostView({components/AutoPostView.tsx:42:}: AutoPostViewProps) {components/BuilderShell.tsx:54:import { AutoPostView } from './AutoPostView';components/BuilderShell.tsx:57:import { CreateSiteModal } from './CreateSiteModal';components/BuilderShell.tsx:58:import { FirstLoginConsentModal } from './FirstLoginConsentModal';components/BuilderShell.tsx:63:import { ShortlinkModal, type ShortlinkModalTarget } from './ShortlinkModal';components/BuilderShell.tsx:192:  const [shortlinkTarget, setShortlinkTarget] = useState<ShortlinkModalTarget | null>(null);components/BuilderShell.tsx:568:          `/api/legal/consent?email=${encodeURIComponent(email)}`,components/BuilderShell.tsx:1025:            <AutoPostViewcomponents/BuilderShell.tsx:1109:      <CreateSiteModalcomponents/BuilderShell.tsx:1170:      <FirstLoginConsentModalcomponents/BuilderShell.tsx:1277:      <ShortlinkModalcomponents/ShortlinkModal.tsx:14:export interface ShortlinkModalTarget {components/ShortlinkModal.tsx:23:interface ShortlinkModalProps {components/ShortlinkModal.tsx:26:  target: ShortlinkModalTarget | null;components/ShortlinkModal.tsx:28:  onCreated: (entry: ShortlinkEntry, target: ShortlinkModalTarget) => void;components/ShortlinkModal.tsx:32:export function ShortlinkModal({components/ShortlinkModal.tsx:39:}: ShortlinkModalProps) {components/TemplatesThemesPanel.tsx:65:interface TemplatesThemesPanelProps {components/TemplatesThemesPanel.tsx:479:export function TemplatesThemesPanel({components/TemplatesThemesPanel.tsx:483:}: TemplatesThemesPanelProps) {components/TemplatesThemesPanel.tsx:513:    fetch(`/api/templates/community?service=${encodeURIComponent(site.service)}`)components/TemplatesThemesPanel.tsx:538:      const res = await fetch('/api/templates/community', {components/AbuseInboxView.tsx:136:        fetch('/api/templates/community?includeAll=true', {components/AbuseInboxView.tsx:233:      const res = await fetch('/api/templates/community', {components/SiteAnalyticsPanel.tsx:24:interface SiteAnalyticsPanelProps {components/SiteAnalyticsPanel.tsx:32:export function SiteAnalyticsPanel({components/SiteAnalyticsPanel.tsx:38:}: SiteAnalyticsPanelProps) {components/SiteAnalyticsPanel.tsx:54:          `/api/analytics?siteId=${encodeURIComponent(site.id)}&range=${range}`,components/SiteAnalyticsPanel.tsx:71:      `/api/analytics?siteId=${encodeURIComponent(site.id)}&range=${range}`,components/SiteAnalyticsPanel.tsx:97:      await fetch('/api/analytics/collect', {components/SiteAnalyticsPanel.tsx:108:      await fetch('/api/analytics/collect', {components/SiteAnalyticsPanel.tsx:196:            href={`/api/analytics?siteId=${encodeURIComponent(site.id)}&range=${range}&format=csv`}components/SharedEditorView.tsx:31:import { ShortlinkModal, type ShortlinkModalTarget } from './ShortlinkModal';components/SharedEditorView.tsx:62:  const [shortlinkTarget, setShortlinkTarget] = useState<ShortlinkModalTarget | null>(null);components/SharedEditorView.tsx:444:        <ShortlinkModalcomponents/FirstLoginConsentModal.tsx:9:interface FirstLoginConsentModalProps {components/FirstLoginConsentModal.tsx:16:export function FirstLoginConsentModal({components/FirstLoginConsentModal.tsx:21:}: FirstLoginConsentModalProps) {components/FirstLoginConsentModal.tsx:44:      const res = await fetch('/api/legal/consent', {
+Thought for 14 seconds
+Read file
+Read 1 file: components/TemplatesThemesPanel.tsx
+Read file
+Read 2 files: components/TemplatesThemesPanel.tsx from line 474 to line 569, and components/BuilderShell.tsx
+Read file
+Read 3 files: components/BuilderShell.tsx from line 549 to line 599,components/BuilderShell.tsx from line 1014 to line 1297, and components/VisualBuilder.tsx
+Read file
+Read 1 file: components/VisualBuilder.tsx from line 2354 to line 2389
+Read file
+Read 1 file: components/BuilderShell.tsx from line 584 to line 624
+Thought for 47 seconds
+Edited 1 file
+components/AutoPostView.tsx
+Edited 1 file
+components/ShortlinkModal.tsx
+Edited 2 files
+components/ShortlinkModal.tsx
+components/TemplatesThemesPanel.tsx
+Edited 1 file
+components/FirstLoginConsentModal.tsx
+Edited 1 file
+components/SiteAnalyticsPanel.tsx
+Edited 3 files
+components/SiteAnalyticsPanel.tsx
+components/BuilderShell.tsx
+components/VisualBuilder.tsx
+Read file
+Read 1 file: lib/builderEngine.test.ts from line 1469 to line 3068
+Read file
+Read 2 files: lib/legalData.ts from line 174 to line 259, and lib/builderEngine.test.ts from line 0 to line 119
+Read file
+Read 1 file: lib/builderEngine.test.ts from line 3449 to line 3572
+Thought for 41 seconds
+Edited 1 file
+components/BuilderShell.tsx
+Edited 2 files
+lib/legalData.ts
+lib/builderEngine.test.ts
+Ran command
+npx --yes tsx --test lib/builderEngine.test.ts
+<truncated 23 bytes>
+trips traversal, computes SHA-256, and reports exact same-name vs different-name duplicates with folder pathok 18 - mediaManager normalizes folders, strips traversal, computes SHA-256, and reports exact same-name vs different-name duplicates with folder path  ---  duration_ms: 53.867085  type: 'test'  ...# Subtest: analyticsEngine validates GA4/CF tokens, aggregates cookie-free events, and generates CSVok 19 - analyticsEngine validates GA4/CF tokens, aggregates cookie-free events, and generates CSV  ---  duration_ms: 3.242989  type: 'test'  ...# Subtest: Phase 4: JPEG XL preset, 10MB Image/PDF/SVG gatekeeper, VZ Files (files.vz.gay) handoff, SVG XSS sanitizer, and JXL/PDF magic bytesok 20 - Phase 4: JPEG XL preset, 10MB Image/PDF/SVG gatekeeper, VZ Files (files.vz.gay) handoff, SVG XSS sanitizer, and JXL/PDF magic bytes  ---  duration_ms: 3.747764  type: 'test'  ...# Subtest: Phase 4: validateCollaboratorSsoEmail accepts SSO login emails and rejects @imy.li & mail.vz.gay mailboxesok 21 - Phase 4: validateCollaboratorSsoEmail accepts SSO login emails and rejects @imy.li & mail.vz.gay mailboxes  ---  duration_ms: 0.503935  type: 'test'  ...# Subtest: Phase 4: evaluateSharedEditorAccess enforces View-Only vs Can Edit public link permissions and SSO collaborator overridesok 22 - Phase 4: evaluateSharedEditorAccess enforces View-Only vs Can Edit public link permissions and SSO collaborator overrides  ---  duration_ms: 1.857478  type: 'test'  ...# Subtest: Phase 4: buildSanitizedCommunityTemplateSubmission strips custom code/ads/domains and applyCommunityTemplateToSite enforces strict cross-service isolationok 23 - Phase 4: buildSanitizedCommunityTemplateSubmission strips custom code/ads/domains and applyCommunityTemplateToSite enforces strict cross-service isolation  ---  duration_ms: 4.921099  type: 'test'  ...# Subtest: Go-Blog default daily fair-use quota is 25 articles/day and blocks the 26th post on the same dayok 24 - Go-Blog default daily fair-use quota is 25 articles/day and blocks the 26th post on the same day  ---  duration_ms: 1.091042  type: 'test'  ...# Subtest: Windows-style EULA scroll-to-bottom check unlocks only at bottom and legal consent store normalizes SSO emailsok 25 - Windows-style EULA scroll-to-bottom check unlocks only at bottom and legal consent store normalizes SSO emails  ---  duration_ms: 1.004309  type: 'test'  ...# Subtest: System Reserved Subdomain Guard blocks global, per-domain, underscore, punycode, and infra patternsok 26 - System Reserved Subdomain Guard blocks global, per-domain, underscore, punycode, and infra patterns  ---  duration_ms: 1.022083  type: 'test'  ...# Subtest: Subdomain Availability Checker distinguishes wildcard baseline fallback vs live HTTP 200 content, redirect, dedicated DNS, and timeout warningok 27 - Subdomain Availability Checker distinguishes wildcard baseline fallback vs live HTTP 200 content, redirect, dedicated DNS, and timeout warning  ---  duration_ms: 3.190515  type: 'test'  ...# Subtest: Service Health summarizer computes overall status and average latency accuratelyok 28 - Service Health summarizer computes overall status and average latency accurately  ---  duration_ms: 0.903822  type: 'test'  ...# Subtest: QA Audit Fix: collaborative cursor preservation and field-guarded remote merge prevent cursor jumpingok 29 - QA Audit Fix: collaborative cursor preservation and field-guarded remote merge prevent cursor jumping  ---  duration_ms: 1.125532  type: 'test'  ...# Subtest: QA Audit Fix: Recycle Bin 14-day retention, GitHub-style confirmation, media isolation, and account storage meterok 30 - QA Audit Fix: Recycle Bin 14-day retention, GitHub-style confirmation, media isolation, and account storage meter  ---  duration_ms: 1.497861  type: 'test'  ...# Subtest: QA Audit Fix: Audio upload gatekeeper, magic-byte validation, VZ Files non-embed policy, and Recycle Bin subdomain holdok 31 - QA Audit Fix: Audio upload gatekeeper, magic-byte validation, VZ Files non-embed policy, and Recycle Bin subdomain hold  ---  duration_ms: 0.857099  type: 'test'  ...# Subtest: SEO & Brand Identity: distinct 3-domain assets, social share meta tags for sites & posts, readiness score, and v0.5.0-dev changelogok 32 - SEO & Brand Identity: distinct 3-domain assets, social share meta tags for sites & posts, readiness score, and v0.5.0-dev changelog  ---  duration_ms: 3.933631  type: 'test'  ...# Subtest: 24 new creative templates enforce per-service layoutStyle isolation, safe style_only vs replace_blocks switching, and v0.6.0-dev changelogok 33 - 24 new creative templates enforce per-service layoutStyle isolation, safe style_only vs replace_blocks switching, and v0.6.0-dev changelog  ---  duration_ms: 1.753193  type: 'test'  ...# Subtest: Start from Scratch (DIY) mode: detachTemplateToScratch, chrome toggles, fullPageMode sanitization, and v0.7.0-dev changelogok 34 - Start from Scratch (DIY) mode: detachTemplateToScratch, chrome toggles, fullPageMode sanitization, and v0.7.0-dev changelog  ---  duration_ms: 1.919734  type: 'test'  ...# Subtest: Anti-Flapping Subdomain Checker: HTTP 404 unclaimed, >4KB streaming unclaimed, unpoisoned baseline cache, 1x auto-retry, and fail-closed timeoutok 35 - Anti-Flapping Subdomain Checker: HTTP 404 unclaimed, >4KB streaming unclaimed, unpoisoned baseline cache, 1x auto-retry, and fail-closed timeout  ---  duration_ms: 24.579406  type: 'test'  ...# Subtest: v0.7.2-dev: Dual-Sync D1 auto-init + KV fallback persists uploaded media, custom folders, and Recycle Bin across cold Worker isolates and fails closed on storage outageok 36 - v0.7.2-dev: Dual-Sync D1 auto-init + KV fallback persists uploaded media, custom folders, and Recycle Bin across cold Worker isolates and fails closed on storage outage  ---  duration_ms: 38.941981  type: 'test'  ...# Subtest: v0.7.3-dev: signed HttpOnly media session cookies, safe Markdown image rendering, unique post slugs, D1 freshness, and Self-Auditok 37 - v0.7.3-dev: signed HttpOnly media session cookies, safe Markdown image rendering, unique post slugs, D1 freshness, and Self-Audit  ---  duration_ms: 5.217257  type: 'test'  ...# Subtest: v0.7.4-dev: cluster-shared D1+KV session key survives isolate cold starts, __Host- cookie isolates from sibling *.vz.gay apps, and logout clears all cookie variantsok 38 - v0.7.4-dev: cluster-shared D1+KV session key survives isolate cold starts, __Host- cookie isolates from sibling *.vz.gay apps, and logout clears all cookie variants  ---  duration_ms: 17.219661  type: 'test'  ...# Subtest: 39. v0.7.5-dev: hostname-scoped storage/cookies prevent desk/games/builder collisions & editor draft sync populates all fieldsok 39 - 39. v0.7.5-dev: hostname-scoped storage/cookies prevent desk/games/builder collisions & editor draft sync populates all fields  ---  duration_ms: 6.592095  type: 'test'  ...# Subtest: v0.7.6-dev: Draft preview access control prevents anonymous/non-owner leaks & enumeration, sanitizes public site payloads, blocks draft post SEO leaks, and defaults edge lookup fail-closednot ok 40 - v0.7.6-dev: Draft preview access control prevents anonymous/non-owner leaks & enumeration, sanitizes public site payloads, blocks draft post SEO leaks, and defaults edge lookup fail-closed  ---  duration_ms: 1.241786  type: 'test'  location: '/app/applet/lib/builderEngine.test.ts:3575:1'  failureType: 'testCodeFailure'  error: "Cannot read properties of null (reading 'authenticated')"  code: 'ERR_TEST_FAILURE'  name: 'TypeError'  stack: |-    canActorViewSite (/app/applet/lib/tenantVisibility.ts:24:14)    evaluatePreviewSiteAccess (/app/applet/lib/tenantVisibility.ts:76:8)    TestContext.<anonymous> (/app/applet/lib/builderEngine.test.ts:3692:27)    Test.runInAsyncScope (node:async_hooks:214:14)    Test.run (node:internal/test_runner/test:1047:25)    Test.processPendingSubtests (node:internal/test_runner/test:744:18)    Test.postRun (node:internal/test_runner/test:1173:19)    Test.run (node:internal/test_runner/test:1101:12)    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)  ...1..40# tests 40# suites 0# pass 39# fail 1# cancelled 0# skipped 0# todo 0# duration_ms 1608.422381
+Built
+Thought for 7 seconds
+Canceled
+Read 1 file: lib/tenantVisibility.ts
+Upgrade to continue your flow
+You’ve reached your Google AI Pro limit for the day (resets in 3 hours, 33 minutes). You can wait for it to reset, upgrade to Google AI Ultra, or link an API key to continue.
+Checkpoint
+Make changes, add new features, ask for anything
+

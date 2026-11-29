@@ -1500,6 +1500,7 @@ export function VisualBuilder({
           <TemplatesThemesPanel
             lang={lang}
             site={site}
+            getAuthHeaders={getAuthHeaders}
             onApplySiteUpdate={(updated, msg, targetTab) => {
               onChangeSite(updated);
               setSelectedBlockId(updated.blocks[0]?.id ?? '');
@@ -2365,6 +2366,7 @@ export function VisualBuilder({
           <SiteAnalyticsPanel
             lang={lang}
             site={site}
+            getAuthHeaders={getAuthHeaders}
             onUpdateAnalyticsConfig={(nextCfg) =>
               onChangeSite({ ...site, analyticsConfig: nextCfg })
             }

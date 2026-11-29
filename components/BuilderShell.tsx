@@ -564,9 +564,10 @@ export function BuilderShell({
     void (async () => {
       const cached = readCachedLegalConsent(email);
       try {
+        const authHeaders = await getAuthHeaders();
         const res = await fetch(
           `/api/legal/consent?email=${encodeURIComponent(email)}`,
-          { cache: 'no-store' }
+          { cache: 'no-store', headers: authHeaders }
         );
         if (!active) return;
         if (res.ok) {
@@ -599,7 +600,7 @@ export function BuilderShell({
     return () => {
       active = false;
     };
-  }, [user.isAuthenticated, user.email]);
+  }, [user.isAuthenticated, user.email, getAuthHeaders]);
 
   useEffect(() => {
     document.title =
@@ -1027,6 +1028,7 @@ export function BuilderShell({
               sites={sites}
               jobs={jobs}
               logs={logs}
+              getAuthHeaders={getAuthHeaders}
               onRefreshAll={(payload) => {
                 if (payload.sites) setSites(payload.sites);
                 setJobs(payload.jobs);
@@ -1172,6 +1174,7 @@ export function BuilderShell({
         isOpen={Boolean(user.isAuthenticated && user.email && firstLoginConsentEmail === user.email)}
         lang={lang}
         email={user.email}
+        getAuthHeaders={getAuthHeaders}
         onAccepted={(record) => {
           setLegalConsents((prev) => upsertLegalConsentRecord(prev, record));
           setFirstLoginConsentEmail(null);
@@ -1280,6 +1283,7 @@ export function BuilderShell({
         lang={lang}
         target={shortlinkTarget}
         recentShortlinks={shortlinks}
+        getAuthHeaders={getAuthHeaders}
         onCreated={(entry, target) => {
           setShortlinks((prev) => [
             entry,

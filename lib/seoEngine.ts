@@ -275,7 +275,7 @@ export function resolveSiteFavicon(
  */
 export function buildTenantSeoMetadata(
   site: SiteProject,
-  options: { postSlug?: string; origin?: string } = {}
+  options: { postSlug?: string; origin?: string; allowDraftPosts?: boolean } = {}
 ): TenantSeoMetadata {
   const canonicalOrigin = `https://${site.hostname}`;
   const assetOrigin = (options.origin || canonicalOrigin).replace(/\/+$/, '');
@@ -283,7 +283,11 @@ export function buildTenantSeoMetadata(
 
   const normalizedSlug = options.postSlug?.trim().toLowerCase() || '';
   const post = normalizedSlug
-    ? site.posts.find((p) => p.slug.toLowerCase() === normalizedSlug) ?? null
+    ? site.posts.find(
+        (p) =>
+          (options.allowDraftPosts === true || p.status === 'published') &&
+          p.slug.toLowerCase() === normalizedSlug
+      ) ?? null
     : null;
 
   const firstVisibleBlock = site.blocks.find((b) => b.visible);

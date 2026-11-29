@@ -1,23 +1,59 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { resolveRequestActor } from '@/lib/auth0ServerAuth';
 import { sanitizeSlug, validateShortlinkTargetUrl } from '@/lib/domainRules';
-import { readWorkspaceStore, writeWorkspaceStore } from '@/lib/serverStore';
+import {
+  hydrateWorkspaceStoreFromEdge,
+  writeWorkspaceStore,
+} from '@/lib/serverStore';
+import { canActorEditSite, canActorViewSite } from '@/lib/tenantVisibility';
 import type { ShortlinkEntry } from '@/lib/types';
 
 const VZ_LINKS_SHORTLINK_ENDPOINT = 'https://links.vz.gay/api/links/shortlinks';
 
 export async function GET(req: NextRequest) {
-  const siteId = req.nextUrl.searchParams.get('siteId');
-  const store = readWorkspaceStore();
-  const list = store.shortlinks ?? [];
+  const actor = await resolveRequestActor(req);
+  if (!actor.authenticated || !actor.email) {
+    return NextResponse.json(
+      { error: 'Autentikasi akun SSO diperlukan untuk melihat daftar tautan pendek.' },
+      { status: 401, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
+
+  const siteId = req.nextUrl.searchParams.get('siteId')?.trim();
+  const store = await hydrateWorkspaceStoreFromEdge(actor.email);
+  const viewableSiteIds = new Set(
+    store.sites
+      .filter((s) => !s.deletedAt && canActorViewSite(s, actor))
+      .map((s) => s.id)
+  );
+
+  if (siteId && !viewableSiteIds.has(siteId)) {
+    return NextResponse.json(
+      { error: 'Akses ditolak untuk tautan pendek situs ini.' },
+      { status: 403, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
+
+  const list = (store.shortlinks ?? []).filter(
+    (item) => item.siteId && viewableSiteIds.has(item.siteId)
+  );
   const filtered = siteId ? list.filter((item) => item.siteId === siteId) : list;
   return NextResponse.json(
     { shortlinks: filtered },
-    { headers: { 'Cache-Control': 'no-store' } }
+    { headers: { 'Cache-Control': 'private, no-store' } }
   );
 }
 
 export async function POST(req: NextRequest) {
   try {
+    const actor = await resolveRequestActor(req);
+    if (!actor.authenticated || !actor.email) {
+      return NextResponse.json(
+        { ok: false, error: 'Autentikasi akun SSO diperlukan untuk membuat tautan pendek imy.li.' },
+        { status: 401 }
+      );
+    }
+
     const body = (await req.json()) as {
       targetUrl?: string;
       customSlug?: string;
@@ -33,6 +69,30 @@ export async function POST(req: NextRequest) {
         { ok: false, error: validation.error ?? 'URL tujuan tidak valid.' },
         { status: 400 }
       );
+    }
+
+    const store = await hydrateWorkspaceStoreFromEdge(actor.email);
+    const requestedSiteId = typeof body.siteId === 'string' && body.siteId.trim() ? body.siteId.trim() : '';
+    let targetSiteIndex = -1;
+    if (requestedSiteId) {
+      targetSiteIndex = store.sites.findIndex(
+        (s) => s.id === requestedSiteId && !s.deletedAt
+      );
+      if (targetSiteIndex === -1) {
+        return NextResponse.json(
+          { ok: false, error: 'Situs tujuan tidak ditemukan.' },
+          { status: 404 }
+        );
+      }
+      if (!canActorEditSite(store.sites[targetSiteIndex], actor)) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error: 'Akses ditolak. Anda tidak memiliki izin menautkan shortlink ke situs ini.',
+          },
+          { status: 403 }
+        );
+      }
     }
 
     const rawCustomSlug = String(body.customSlug ?? '').trim();
@@ -110,35 +170,31 @@ export async function POST(req: NextRequest) {
       shortUrl: upstreamData.shortUrl,
       targetUrl: validation.normalizedUrl,
       title: title || validation.normalizedUrl,
-      siteId: typeof body.siteId === 'string' && body.siteId ? body.siteId : undefined,
+      siteId: requestedSiteId || undefined,
       createdAt: upstreamData.record?.createdAt || new Date().toISOString(),
     };
 
-    const store = readWorkspaceStore();
     const existing = store.shortlinks ?? [];
     store.shortlinks = [
       entry,
       ...existing.filter((item) => item.slug !== entry.slug),
     ].slice(0, 150);
 
-    // Attach shortUrl directly to site, blog post, or product when IDs are provided
-    if (body.siteId) {
-      const siteIdx = store.sites.findIndex((s) => s.id === body.siteId);
-      if (siteIdx !== -1) {
-        const site = store.sites[siteIdx];
-        if (body.postId) {
-          site.posts = site.posts.map((p) =>
-            p.id === body.postId ? { ...p, shortUrl: entry.shortUrl } : p
-          );
-        } else if (body.productId) {
-          site.products = site.products.map((p) =>
-            p.id === body.productId ? { ...p, shortUrl: entry.shortUrl } : p
-          );
-        } else {
-          site.shortUrl = entry.shortUrl;
-        }
-        store.sites[siteIdx] = site;
+    // Attach shortUrl directly to authorized site, blog post, or product
+    if (targetSiteIndex !== -1) {
+      const site = store.sites[targetSiteIndex];
+      if (body.postId) {
+        site.posts = site.posts.map((p) =>
+          p.id === body.postId ? { ...p, shortUrl: entry.shortUrl } : p
+        );
+      } else if (body.productId) {
+        site.products = site.products.map((p) =>
+          p.id === body.productId ? { ...p, shortUrl: entry.shortUrl } : p
+        );
+      } else {
+        site.shortUrl = entry.shortUrl;
       }
+      store.sites[targetSiteIndex] = site;
     }
 
     writeWorkspaceStore(store);

@@ -1873,7 +1873,7 @@ export async function findSiteByHostnameFromEdge(
 ): Promise<SiteProject | null> {
   const normalized = hostname.trim().toLowerCase();
   if (!normalized) return null;
-  const allowDrafts = options.includeDrafts !== false;
+  const allowDrafts = options.includeDrafts === true;
 
   const { kv, db } = await getCloudflareBindings();
 

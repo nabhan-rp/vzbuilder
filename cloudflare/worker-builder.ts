@@ -706,8 +706,8 @@ const worker = {
     const portalRequest = new Request(request, { headers: portalHeaders });
     const response = await openNextWorker.fetch(portalRequest, env, ctx);
 
-    // Strictly enforce anti-SEO indexing on shared editor routes (`/edit/*`)
-    if (url.pathname.startsWith('/edit/')) {
+    // Strictly enforce anti-SEO indexing on shared editor routes (`/edit/*`) and portal preview routes (`/preview/*`)
+    if (url.pathname.startsWith('/edit/') || url.pathname.startsWith('/preview/')) {
       const noIndexHeaders = new Headers(response.headers);
       noIndexHeaders.set('X-Robots-Tag', 'noindex, nofollow, noarchive');
       return new Response(response.body, {
@@ -831,10 +831,16 @@ const worker = {
 
     // Mode B: Staging fallback via OpenNext internal self-reference
     if (env.WORKER_SELF_REFERENCE) {
+      const cronHeaders: Record<string, string> = {
+        'Content-Type': 'application/json',
+      };
+      if (env.AUTOPOST_WEBHOOK_SECRET) {
+        cronHeaders['X-VZ-Cron-Secret'] = env.AUTOPOST_WEBHOOK_SECRET;
+      }
       ctx.waitUntil(
         env.WORKER_SELF_REFERENCE.fetch('https://builder.vz.gay/api/autopost/run', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: cronHeaders,
           body: JSON.stringify({ trigger: 'cron' }),
         })
       );
