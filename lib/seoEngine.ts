@@ -1,6 +1,12 @@
 import { buildTenantJsonLd, escapeXml } from './domainRules';
 import { getServiceBrandMeta } from './serviceBrand';
-import type { BlogPost, SiteProject } from './types';
+import type {
+  BlogPost,
+  SeoOgType,
+  SeoTwitterCardType,
+  SiteProject,
+  SiteSeoConfig,
+} from './types';
 
 export interface ResolvedSocialImage {
   url: string;
@@ -19,12 +25,17 @@ export interface ResolvedFavicon {
 export interface TenantSeoMetadata {
   title: string;
   description: string;
+  ogTitle: string;
+  ogDescription: string;
   siteName: string;
   canonicalUrl: string;
-  ogType: 'website' | 'article';
+  keywords: string[];
+  noIndex: boolean;
+  ogType: SeoOgType;
   ogImage: ResolvedSocialImage;
   favicon: ResolvedFavicon;
-  twitterCard: 'summary_large_image' | 'summary';
+  twitterCard: SeoTwitterCardType;
+  twitterHandle?: string;
   themeColor: string;
   locale: 'id_ID';
   publishedTime?: string;
@@ -50,12 +61,150 @@ export interface SeoReadinessReport {
 
 const DEFAULT_OG_WIDTH = 1200;
 const DEFAULT_OG_HEIGHT = 630;
+const ALLOWED_OG_TYPES: ReadonlySet<SeoOgType> = new Set([
+  'website',
+  'article',
+  'product',
+  'profile',
+]);
+const ALLOWED_TWITTER_CARDS: ReadonlySet<SeoTwitterCardType> = new Set([
+  'summary_large_image',
+  'summary',
+]);
 
 export function inferImageMimeType(url: string): 'image/png' | 'image/jpeg' | 'image/webp' {
   const clean = url.split('?')[0].toLowerCase();
   if (clean.endsWith('.jpg') || clean.endsWith('.jpeg')) return 'image/jpeg';
   if (clean.endsWith('.webp')) return 'image/webp';
   return 'image/png';
+}
+
+/**
+ * Strictly validates a custom canonical URL (must be absolute HTTPS, or HTTP on localhost).
+ * Rejects javascript:, data:, vbscript:, control characters, and malformed URLs.
+ */
+export function sanitizeCanonicalUrl(rawUrl: string | undefined | null): string | null {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.replace(/[\u0000-\u001F\u007F]/g, '').trim();
+  if (!trimmed || trimmed.length > 300) return null;
+
+  const lower = trimmed.toLowerCase();
+  if (
+    lower.startsWith('javascript:') ||
+    lower.startsWith('data:') ||
+    lower.startsWith('blob:') ||
+    lower.startsWith('vbscript:')
+  ) {
+    return null;
+  }
+
+  try {
+    const parsed = new URL(trimmed);
+    const isLocalHttp =
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
+    if (parsed.protocol !== 'https:' && !isLocalHttp) {
+      return null;
+    }
+    if (!parsed.hostname || parsed.username || parsed.password) {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+export function sanitizeTwitterHandle(raw: string | undefined | null): string | undefined {
+  if (!raw || typeof raw !== 'string') return undefined;
+  const cleaned = raw.trim().replace(/^@+/, '').replace(/[^a-zA-Z0-9_]/g, '').slice(0, 30);
+  return cleaned ? `@${cleaned}` : undefined;
+}
+
+export function parseSeoKeywords(raw: string | undefined | null): string[] {
+  if (!raw || typeof raw !== 'string') return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const part of raw.split(',')) {
+    const cleaned = part.replace(/[\u0000-\u001F\u007F]/g, '').trim();
+    if (!cleaned) continue;
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(cleaned);
+    if (result.length >= 12) break;
+  }
+  return result;
+}
+
+/**
+ * Sanitizes a user-provided SiteSeoConfig payload before persistence or rendering.
+ */
+export function sanitizeSiteSeoConfig(
+  raw: Partial<SiteSeoConfig> | undefined | null,
+  fallback?: SiteSeoConfig
+): SiteSeoConfig {
+  const src = raw ?? {};
+  const cleanText = (val: unknown, maxLen: number): string | undefined => {
+    if (typeof val !== 'string') return undefined;
+    const trimmed = val.replace(/[\u0000-\u001F\u007F]/g, ' ').trim().slice(0, maxLen);
+    return trimmed || undefined;
+  };
+
+  const canonicalRaw =
+    typeof src.canonicalUrl === 'string' ? src.canonicalUrl.trim() : fallback?.canonicalUrl;
+  const sanitizedCanonical = canonicalRaw ? sanitizeCanonicalUrl(canonicalRaw) ?? undefined : undefined;
+
+  const rawOgImage =
+    typeof src.ogImageUrl === 'string' ? src.ogImageUrl.trim() : fallback?.ogImageUrl;
+  const safeOgImage = (() => {
+    if (!rawOgImage) return undefined;
+    const lower = rawOgImage.toLowerCase();
+    if (
+      lower.startsWith('javascript:') ||
+      lower.startsWith('data:') ||
+      lower.startsWith('blob:') ||
+      lower.startsWith('vbscript:') ||
+      lower.endsWith('.svg')
+    ) {
+      return undefined;
+    }
+    if (rawOgImage.startsWith('/') || lower.startsWith('https://') || lower.startsWith('http://')) {
+      return rawOgImage.slice(0, 400);
+    }
+    return undefined;
+  })();
+
+  const ogTypeCandidate = (src.ogType ?? fallback?.ogType ?? 'website') as SeoOgType;
+  const twitterCardCandidate = (src.twitterCard ??
+    fallback?.twitterCard ??
+    'summary_large_image') as SeoTwitterCardType;
+
+  return {
+    canonicalUrl: sanitizedCanonical,
+    keywords:
+      typeof src.keywords === 'string'
+        ? parseSeoKeywords(src.keywords).join(', ') || undefined
+        : fallback?.keywords,
+    noIndex: typeof src.noIndex === 'boolean' ? src.noIndex : Boolean(fallback?.noIndex),
+    ogTitle:
+      typeof src.ogTitle === 'string' ? cleanText(src.ogTitle, 140) : fallback?.ogTitle,
+    ogDescription:
+      typeof src.ogDescription === 'string'
+        ? cleanText(src.ogDescription, 260)
+        : fallback?.ogDescription,
+    ogImageUrl: safeOgImage,
+    ogType: ALLOWED_OG_TYPES.has(ogTypeCandidate) ? ogTypeCandidate : 'website',
+    ogSiteName:
+      typeof src.ogSiteName === 'string' ? cleanText(src.ogSiteName, 80) : fallback?.ogSiteName,
+    twitterCard: ALLOWED_TWITTER_CARDS.has(twitterCardCandidate)
+      ? twitterCardCandidate
+      : 'summary_large_image',
+    twitterHandle:
+      typeof src.twitterHandle === 'string'
+        ? sanitizeTwitterHandle(src.twitterHandle)
+        : fallback?.twitterHandle,
+  };
 }
 
 /**
@@ -163,13 +312,14 @@ export function resolveSiteSocialImage(
     }
   }
 
-  // 2. Explicit site OG Image set by user in Domain & SEO or Advanced Design
-  if (site.advancedDesign?.ogImageUrl) {
-    const resolved = resolveAbsolutePublicUrl(site.advancedDesign.ogImageUrl, origin);
+  // 2. Explicit site OG Image set by user in SEO Config or Advanced Design
+  const configuredOgImage = site.seoConfig?.ogImageUrl || site.advancedDesign?.ogImageUrl;
+  if (configuredOgImage) {
+    const resolved = resolveAbsolutePublicUrl(configuredOgImage, origin);
     if (resolved) {
       return {
         url: resolved,
-        alt: site.seoTitle || site.name,
+        alt: site.seoConfig?.ogTitle || site.seoTitle || site.name,
         width: DEFAULT_OG_WIDTH,
         height: DEFAULT_OG_HEIGHT,
         mimeType: inferImageMimeType(resolved),
@@ -239,7 +389,7 @@ export function resolveSiteSocialImage(
   }
   return {
     url: `${origin}/api/og?${ogParams.toString()}`,
-    alt: post ? `${post.title} — ${site.name}` : site.seoTitle || site.name,
+    alt: post ? `${post.title} — ${site.name}` : site.seoConfig?.ogTitle || site.seoTitle || site.name,
     width: DEFAULT_OG_WIDTH,
     height: DEFAULT_OG_HEIGHT,
     mimeType: 'image/png',
@@ -277,8 +427,13 @@ export function buildTenantSeoMetadata(
   site: SiteProject,
   options: { postSlug?: string; origin?: string; allowDraftPosts?: boolean } = {}
 ): TenantSeoMetadata {
-  const canonicalOrigin = `https://${site.hostname}`;
-  const assetOrigin = (options.origin || canonicalOrigin).replace(/\/+$/, '');
+  const seoCfg = sanitizeSiteSeoConfig(site.seoConfig);
+  const defaultOrigin = `https://${site.hostname}`;
+  const customCanonical = seoCfg.canonicalUrl ?? null;
+  const canonicalOrigin = customCanonical
+    ? new URL(customCanonical).origin
+    : defaultOrigin;
+  const assetOrigin = (options.origin || defaultOrigin).replace(/\/+$/, '');
   const brand = getServiceBrandMeta(site.service);
 
   const normalizedSlug = options.postSlug?.trim().toLowerCase() || '';
@@ -307,10 +462,21 @@ export function buildTenantSeoMetadata(
       firstActiveProduct?.summary ||
       `${site.name} — ${brand.tagline} (${site.hostname})`;
 
+  const title = rawTitle.slice(0, 120);
   const description = stripMarkupForSnippet(fallbackSnippetSource, 160) || site.name;
+  const ogTitle = post
+    ? title
+    : (seoCfg.ogTitle?.trim() || title).slice(0, 120);
+  const ogDescription = post
+    ? description
+    : stripMarkupForSnippet(seoCfg.ogDescription || description, 200) || description;
+  const siteName = seoCfg.ogSiteName?.trim() || site.name;
   const canonicalUrl = post
     ? `${canonicalOrigin}/post/${encodeURIComponent(post.slug)}`
-    : `${canonicalOrigin}/`;
+    : customCanonical || `${defaultOrigin}/`;
+  const keywords = post?.tags?.length ? post.tags : parseSeoKeywords(seoCfg.keywords);
+  const ogType: SeoOgType = post ? 'article' : seoCfg.ogType || 'website';
+  const twitterCard: SeoTwitterCardType = seoCfg.twitterCard || 'summary_large_image';
 
   const ogImage = resolveSiteSocialImage(site, { post, origin: assetOrigin });
   const favicon = resolveSiteFavicon(site, assetOrigin);
@@ -334,11 +500,11 @@ export function buildTenantSeoMetadata(
         dateModified: post.updatedAt,
         author: {
           '@type': 'Person',
-          name: post.authorName || site.name,
+          name: post.authorName || siteName,
         },
         publisher: {
           '@type': 'Organization',
-          name: site.name,
+          name: siteName,
           logo: {
             '@type': 'ImageObject',
             url: favicon.url,
@@ -348,11 +514,15 @@ export function buildTenantSeoMetadata(
       }
     : {
         ...baseJsonLd,
+        name: title,
+        description,
+        url: canonicalUrl,
         image: ogImage.url,
         thumbnailUrl: ogImage.url,
+        ...(keywords.length > 0 ? { keywords: keywords.join(', ') } : {}),
         publisher: {
           '@type': 'Organization',
-          name: site.name,
+          name: siteName,
           url: canonicalOrigin,
           logo: {
             '@type': 'ImageObject',
@@ -362,19 +532,24 @@ export function buildTenantSeoMetadata(
       };
 
   return {
-    title: rawTitle.slice(0, 120),
+    title,
     description,
-    siteName: site.name,
+    ogTitle,
+    ogDescription,
+    siteName,
     canonicalUrl,
-    ogType: post ? 'article' : 'website',
+    keywords,
+    noIndex: Boolean(seoCfg.noIndex),
+    ogType,
     ogImage,
     favicon,
-    twitterCard: 'summary_large_image',
+    twitterCard,
+    twitterHandle: seoCfg.twitterHandle,
     themeColor,
     locale: 'id_ID',
     publishedTime: post?.publishedAt ?? site.publishedAt ?? undefined,
     modifiedTime: post?.updatedAt ?? site.updatedAt,
-    authorName: post?.authorName || site.name,
+    authorName: post?.authorName || siteName,
     tags: post?.tags ?? [],
     jsonLd,
   };
@@ -388,6 +563,8 @@ export function buildTenantSeoMetadata(
 export function renderSocialMetaHeadTags(meta: TenantSeoMetadata): string {
   const title = escapeXml(meta.title);
   const desc = escapeXml(meta.description);
+  const ogTitle = escapeXml(meta.ogTitle || meta.title);
+  const ogDesc = escapeXml(meta.ogDescription || meta.description);
   const siteName = escapeXml(meta.siteName);
   const canonical = escapeXml(meta.canonicalUrl);
   const ogImg = escapeXml(meta.ogImage.url);
@@ -395,7 +572,17 @@ export function renderSocialMetaHeadTags(meta: TenantSeoMetadata): string {
   const ogImgType = escapeXml(meta.ogImage.mimeType);
   const favicon = escapeXml(meta.favicon.url);
   const themeColor = escapeXml(meta.themeColor);
+  const robotsContent = meta.noIndex
+    ? 'noindex, nofollow'
+    : 'index, follow, max-image-preview:large';
   const jsonLd = JSON.stringify(meta.jsonLd).replace(/</g, '\\u003c');
+
+  const optionalTags: string[] = [];
+  if (meta.keywords.length > 0) {
+    optionalTags.push(
+      `  <meta name="keywords" content="${escapeXml(meta.keywords.join(', '))}" />`
+    );
+  }
 
   const articleTags: string[] = [];
   if (meta.ogType === 'article') {
@@ -419,23 +606,31 @@ export function renderSocialMetaHeadTags(meta: TenantSeoMetadata): string {
     }
   }
 
+  const twitterExtra: string[] = [];
+  if (meta.twitterHandle) {
+    twitterExtra.push(
+      `  <meta name="twitter:site" content="${escapeXml(meta.twitterHandle)}" />`
+    );
+  }
+
   return [
     `  <title>${title}</title>`,
     `  <meta name="description" content="${desc}" />`,
+    ...optionalTags,
     `  <meta name="theme-color" content="${themeColor}" />`,
-    `  <meta name="robots" content="index, follow, max-image-preview:large" />`,
+    `  <meta name="robots" content="${robotsContent}" />`,
     `  <link rel="canonical" href="${canonical}" />`,
     `  <link rel="icon" type="image/png" href="${favicon}" />`,
     `  <link rel="shortcut icon" href="${favicon}" />`,
     `  <link rel="apple-touch-icon" href="${favicon}" />`,
-    `  <meta itemprop="name" content="${title}" />`,
-    `  <meta itemprop="description" content="${desc}" />`,
+    `  <meta itemprop="name" content="${ogTitle}" />`,
+    `  <meta itemprop="description" content="${ogDesc}" />`,
     `  <meta itemprop="image" content="${ogImg}" />`,
-    `  <meta property="og:type" content="${meta.ogType}" />`,
+    `  <meta property="og:type" content="${escapeXml(meta.ogType)}" />`,
     `  <meta property="og:site_name" content="${siteName}" />`,
     `  <meta property="og:locale" content="${meta.locale}" />`,
-    `  <meta property="og:title" content="${title}" />`,
-    `  <meta property="og:description" content="${desc}" />`,
+    `  <meta property="og:title" content="${ogTitle}" />`,
+    `  <meta property="og:description" content="${ogDesc}" />`,
     `  <meta property="og:url" content="${canonical}" />`,
     `  <meta property="og:image" content="${ogImg}" />`,
     `  <meta property="og:image:secure_url" content="${ogImg}" />`,
@@ -444,9 +639,10 @@ export function renderSocialMetaHeadTags(meta: TenantSeoMetadata): string {
     `  <meta property="og:image:height" content="${meta.ogImage.height}" />`,
     `  <meta property="og:image:alt" content="${ogImgAlt}" />`,
     ...articleTags,
-    `  <meta name="twitter:card" content="${meta.twitterCard}" />`,
-    `  <meta name="twitter:title" content="${title}" />`,
-    `  <meta name="twitter:description" content="${desc}" />`,
+    `  <meta name="twitter:card" content="${escapeXml(meta.twitterCard)}" />`,
+    ...twitterExtra,
+    `  <meta name="twitter:title" content="${ogTitle}" />`,
+    `  <meta name="twitter:description" content="${ogDesc}" />`,
     `  <meta name="twitter:image" content="${ogImg}" />`,
     `  <meta name="twitter:image:alt" content="${ogImgAlt}" />`,
     `  <script type="application/ld+json">${jsonLd}</script>`,

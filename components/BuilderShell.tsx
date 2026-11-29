@@ -9,6 +9,7 @@ import {
   trySilentVzSso,
 } from '@/lib/auth0Client';
 import type { Auth0PublicConfig, Auth0RawProfile } from '@/lib/auth0Helpers';
+import { appendAuditLogs } from '@/lib/auditLog';
 import {
   resolveIncomingHost,
   resolvePortalNavigationAction,
@@ -50,6 +51,7 @@ import type {
   WorkspaceStoreData,
 } from '@/lib/types';
 import { AbuseInboxView } from './AbuseInboxView';
+import { AuditLogView } from './AuditLogView';
 import { Auth0Modal } from './Auth0Modal';
 import { AutoPostView } from './AutoPostView';
 import { BrandFooter } from './BrandFooter';
@@ -262,7 +264,12 @@ export function BuilderShell({
     setOwnerProbe(null);
     setFirstLoginConsentEmail(null);
     setActiveView((prev) =>
-      prev === 'editor' || prev === 'assets' || prev === 'autopost' || prev === 'trash' || prev === 'moderation'
+      prev === 'editor' ||
+      prev === 'assets' ||
+      prev === 'autopost' ||
+      prev === 'audit' ||
+      prev === 'trash' ||
+      prev === 'moderation'
         ? 'hub'
         : prev
     );
@@ -610,7 +617,9 @@ export function BuilderShell({
           ? `Service Health — ${getPortalBrandMeta(activeHost).brandName}`
           : activeView === 'trash'
             ? `Recycle Bin — ${getPortalBrandMeta(activeHost).brandName}`
-            : getPortalBrandMeta(activeHost).pageTitle;
+            : activeView === 'audit'
+              ? `Audit Log — ${getPortalBrandMeta(activeHost).brandName}`
+              : getPortalBrandMeta(activeHost).pageTitle;
   }, [activeHost, activeView]);
 
   const navigateView = (nextView: ActiveWorkspaceView) => {
@@ -695,6 +704,7 @@ export function BuilderShell({
       });
       const data = (await res.json()) as {
         site?: SiteProject;
+        auditLogs?: AutoPostLog[];
         availabilityWarning?: string | null;
         error?: string;
       };
@@ -703,6 +713,9 @@ export function BuilderShell({
         return false;
       }
       setSites((prev) => prev.map((s) => (s.id === data.site!.id ? data.site! : s)));
+      if (Array.isArray(data.auditLogs) && data.auditLogs.length > 0) {
+        setLogs((prev) => appendAuditLogs(prev, data.auditLogs!));
+      }
       if (isDraft) {
         showToast(
           lang === 'id'
@@ -745,7 +758,7 @@ export function BuilderShell({
         method: 'DELETE',
         headers: authHeaders,
       });
-      const data = (await res.json()) as { error?: string };
+      const data = (await res.json()) as { auditLogs?: AutoPostLog[]; error?: string };
       if (!res.ok) {
         showToast(data.error ?? 'Gagal memindahkan situs ke Recycle Bin.');
         return;
@@ -754,6 +767,9 @@ export function BuilderShell({
       const removedName = deleteSiteCandidate.name;
       setSites((prev) => prev.filter((s) => s.id !== removedId));
       setJobs((prev) => prev.filter((j) => j.siteId !== removedId));
+      if (Array.isArray(data.auditLogs) && data.auditLogs.length > 0) {
+        setLogs((prev) => appendAuditLogs(prev, data.auditLogs!));
+      }
       setTrashedCount((prev) => prev + 1);
       if (activeSiteId === removedId) {
         setActiveSiteId(null);
@@ -810,6 +826,7 @@ export function BuilderShell({
     <div className="min-h-screen w-full max-w-full overflow-x-hidden flex bg-[#FAFAFA] dark:bg-[#0B0D11] text-slate-900 dark:text-slate-100">
       <Sidebar
         lang={lang}
+        theme={theme}
         activeHost={activeHost}
         activeView={activeView}
         serviceFilter={serviceFilter}
@@ -819,6 +836,7 @@ export function BuilderShell({
           business: sites.filter((s) => s.service === 'business').length,
           blog: sites.filter((s) => s.service === 'blog').length,
           scheduledJobs: jobs.filter((j) => j.status === 'scheduled').length,
+          auditLogs: logs.length,
           mediaAssets: media.length,
           trashedItems: trashedCount,
           abuseReports: abuseReportCount,
@@ -839,6 +857,8 @@ export function BuilderShell({
           setCreateOpen(true);
         }}
         onOpenAuth={() => setAuthOpen(true)}
+        onToggleLang={() => setLang((prev) => (prev === 'id' ? 'en' : 'id'))}
+        onToggleTheme={toggleTheme}
       />
 
       <div className="flex-1 min-w-0 max-w-full flex flex-col min-h-screen overflow-x-hidden">
@@ -1037,6 +1057,20 @@ export function BuilderShell({
             />
           )}
 
+          {activeView === 'audit' && (
+            <AuditLogView
+              lang={lang}
+              logs={logs}
+              sites={sites}
+              getAuthHeaders={getAuthHeaders}
+              onLogsRefreshed={(nextLogs) => setLogs(nextLogs)}
+              onOpenSiteEditor={(siteId) => {
+                setActiveSiteId(siteId);
+                setActiveView('editor');
+              }}
+            />
+          )}
+
           {activeView === 'trash' && (
             <RecycleBinView
               lang={lang}
@@ -1135,6 +1169,7 @@ export function BuilderShell({
           setActiveSiteId(newSite.id);
           setCreateOpen(false);
           setActiveView('editor');
+          void refreshAccountSitesAndAutoPost();
           showToast(
             newSite.status === 'draft'
               ? `Draf situs "${newSite.name}" tersimpan (${newSite.hostname}).`

@@ -1,4 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
+import {
+  appendAuditLogs,
+  createSiteAuditLogEntry,
+  detectSiteMutationAuditEvents,
+} from '@/lib/auditLog';
 import { resolveRequestActor } from '@/lib/auth0ServerAuth';
 import { sanitizeAnalyticsConfig } from '@/lib/analyticsEngine';
 import { getEffectiveCollabShareConfig } from '@/lib/collabEngine';
@@ -9,6 +14,7 @@ import {
   validateSiteSubdomain,
 } from '@/lib/domainRules';
 import { buildSoftDeleteMetadata } from '@/lib/recycleBin';
+import { sanitizeSiteSeoConfig } from '@/lib/seoEngine';
 import {
   hydrateWorkspaceStoreFromEdge,
   listAllClaimedHostnames,
@@ -293,6 +299,9 @@ export async function PATCH(
         typeof patch.seoDescription === 'string'
           ? patch.seoDescription.slice(0, 260)
           : current.seoDescription,
+      seoConfig: patch.seoConfig
+        ? sanitizeSiteSeoConfig(patch.seoConfig, current.seoConfig)
+        : current.seoConfig,
       shortUrl:
         typeof patch.shortUrl === 'string' ? patch.shortUrl.slice(0, 160) : current.shortUrl,
       creationMode: nextCreationMode,
@@ -376,6 +385,9 @@ export async function PATCH(
       );
     }
 
+    const newAuditLogs = detectSiteMutationAuditEvents(current, updated, actor.email, nowIso);
+    store.logs = appendAuditLogs(store.logs, newAuditLogs);
+
     writeWorkspaceStore(store);
     const clientIdHeader = req.headers.get('x-vz-collab-client') ?? 'studio-save';
     const clientNameHeader = req.headers.get('x-vz-collab-name') ?? actor.name ?? 'Studio Editor';
@@ -385,7 +397,12 @@ export async function PATCH(
       actorClientId: clientIdHeader,
       actorName: clientNameHeader,
     });
-    return NextResponse.json({ site: updated, availabilityWarning, edgeSync });
+    return NextResponse.json({
+      site: updated,
+      auditLogs: newAuditLogs,
+      availabilityWarning,
+      edgeSync,
+    });
   } catch {
     return NextResponse.json({ error: 'Gagal memperbarui situs.' }, { status: 400 });
   }
@@ -447,6 +464,18 @@ export async function DELETE(
   }
 
   store.sites[index] = trashedSite;
+  const deleteLog = createSiteAuditLogEntry({
+    siteId: target.id,
+    siteHostname: target.hostname,
+    siteName: target.name,
+    actionType: 'site_deleted',
+    actionLabel: 'Site Deleted',
+    actorEmail: actor.email,
+    trigger: 'dashboard',
+    message: `Situs "${target.name}" (${target.hostname}) dipindahkan ke Recycle Bin (14 hari).`,
+    executedAt: softDelete.deletedAt,
+  });
+  store.logs = appendAuditLogs(store.logs, [deleteLog]);
   writeWorkspaceStore(store);
 
   return NextResponse.json({
@@ -455,6 +484,7 @@ export async function DELETE(
     movedToTrash: true,
     id,
     site: trashedSite,
+    auditLogs: [deleteLog],
     edgeSync,
   });
 }

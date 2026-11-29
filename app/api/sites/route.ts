@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
+import { appendAuditLogs, createSiteAuditLogEntry } from '@/lib/auditLog';
 import { resolveRequestActor } from '@/lib/auth0ServerAuth';
 import {
   DEFAULT_BLOG_DAILY_FAIR_USE_LIMIT,
@@ -489,10 +490,32 @@ export async function POST(req: NextRequest) {
       store.legalConsents = upsertLegalConsentRecord(store.legalConsents, consentRecord);
     }
 
+    const createdLog = createSiteAuditLogEntry({
+      siteId: newSite.id,
+      siteHostname: newSite.hostname,
+      siteName: newSite.name,
+      actionType: initialStatus === 'published' ? 'site_published' : 'site_created',
+      actionLabel: initialStatus === 'published' ? 'Site Published' : 'Site Created',
+      actorEmail: ownerEmail,
+      trigger: 'dashboard',
+      message:
+        initialStatus === 'published'
+          ? `Situs baru "${newSite.name}" dibuat dan dipublikasikan ke https://${newSite.hostname}.`
+          : `Draf situs baru "${newSite.name}" (${newSite.hostname}) dibuat.`,
+      executedAt: nowIso,
+    });
+    store.logs = appendAuditLogs(store.logs, [createdLog]);
+
     writeWorkspaceStore(store);
 
     return NextResponse.json(
-      { site: newSite, legalConsent: consentRecord, availabilityWarning, edgeSync },
+      {
+        site: newSite,
+        auditLogs: [createdLog],
+        legalConsent: consentRecord,
+        availabilityWarning,
+        edgeSync,
+      },
       { status: 201 }
     );
   } catch {

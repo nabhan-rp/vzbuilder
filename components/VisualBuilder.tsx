@@ -22,8 +22,10 @@ import {
   Monitor,
   Pencil,
   Plus,
+  Search,
   Settings,
   ShoppingBag,
+  SlidersHorizontal,
   Smartphone,
   Tablet,
   Trash2,
@@ -75,10 +77,10 @@ import { CustomDomainsPanel } from './CustomDomainsPanel';
 import { DevToolsDrawer } from './DevToolsDrawer';
 import { MediaLibraryPanel } from './MediaLibraryPanel';
 import { MultiModeTextEditor } from './MultiModeTextEditor';
+import { SeoConfigPanel } from './SeoConfigPanel';
 import type { ShortlinkModalTarget } from './ShortlinkModal';
 import { SiteAdsPanel } from './SiteAdsPanel';
 import { SiteAnalyticsPanel } from './SiteAnalyticsPanel';
-import { SocialSharePreviewCard } from './SocialSharePreviewCard';
 import { SubdomainAvailabilityStatus } from './SubdomainAvailabilityStatus';
 import { TemplatesThemesPanel } from './TemplatesThemesPanel';
 import { TenantSiteRenderer } from './TenantSiteRenderer';
@@ -139,6 +141,7 @@ const ACCENT_PRESETS = ['#2563EB', '#0F766E', '#4F46E5', '#B45309', '#BE123C', '
 type StudioTab =
   | 'canvas'
   | 'templates'
+  | 'seo'
   | 'code'
   | 'media'
   | 'posts'
@@ -264,6 +267,9 @@ export function VisualBuilder({
   const [initialSavedHostname] = useState<string>(site.hostname);
   const [selectedBlockId, setSelectedBlockId] = useState<string>(site.blocks[0]?.id ?? '');
   const [viewport, setViewport] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
+  const [mobileCanvasPane, setMobileCanvasPane] = useState<'preview' | 'layers' | 'inspector'>(
+    'preview'
+  );
   const [consoleLogs, setConsoleLogs] = useState<SandboxConsoleEntry[]>([]);
 
   // Real-time Collaborative Room state (Durable Object / SSE Hub) with anti-cursor-jump refs
@@ -813,135 +819,192 @@ export function VisualBuilder({
         : 'max-w-full';
 
   return (
-    <div className="flex flex-col h-[calc(100vh-3.5rem)] overflow-hidden">
+    <div className="flex flex-col h-[calc(100dvh-3.5rem)] overflow-hidden">
       {/* View-Only Banner when opened via a View-Only shared editor link */}
       {readOnly && (
-        <div className="px-4 py-1.5 bg-amber-500/15 border-b border-amber-500/30 text-amber-800 dark:text-amber-300 text-xs flex items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1.5 font-semibold">
-            <Lock className="w-3.5 h-3.5" />
-            <span>
+        <div className="px-3 sm:px-4 py-1.5 bg-amber-500/15 border-b border-amber-500/30 text-amber-800 dark:text-amber-300 text-xs flex items-center justify-between gap-2 shrink-0">
+          <span className="inline-flex items-center gap-1.5 font-semibold min-w-0 truncate">
+            <Lock className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">
               Mode Baca-Saja (View-Only Editor) — Tautan berbagi ini disetel hanya untuk melihat struktur & kanvas secara real-time.
             </span>
           </span>
-          <span className="font-mono text-[11px]">noindex · nofollow</span>
+          <span className="hidden sm:inline font-mono text-[11px] shrink-0">noindex · nofollow</span>
         </div>
       )}
 
-      {/* Secondary Studio Mode Strip */}
-      <div className="border-b border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] px-4 py-2 flex items-center justify-between gap-2.5 overflow-x-auto">
-        <div className="inline-flex items-center gap-0.5 p-1 rounded-lg bg-slate-100 dark:bg-[#181C26] overflow-x-auto min-w-0">
+      {/* Secondary Studio Mode Strip (Responsive: stacks cleanly into 2 compact rows on mobile) */}
+      <div className="border-b border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] px-3 sm:px-4 py-2 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2 shrink-0">
+        <div
+          role="tablist"
+          aria-label={lang === 'id' ? 'Tab Studio Editor' : 'Studio Editor Tabs'}
+          className="w-full lg:w-auto flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-[#181C26] overflow-x-auto min-w-0"
+        >
           {(
             [
               ['canvas', Layers, lang === 'id' ? 'Kanvas Visual' : 'Visual Canvas'],
               ['templates', LayoutTemplate, lang === 'id' ? 'Template & Desain' : 'Templates & Design'],
+              ['seo', Search, 'SEO & Open Graph'],
               ['code', Code2, lang === 'id' ? 'Kode & Sandbox' : 'Code & Sandbox'],
               ['media', ImageIcon, `${lang === 'id' ? 'Aset & Media' : 'Assets & Media'} (${media.length})`],
               ['posts', FileText, `${lang === 'id' ? 'Artikel Blog' : 'Blog Posts'} (${site.posts.length})`],
               ['products', ShoppingBag, `${lang === 'id' ? 'Produk' : 'Products'} (${site.products.length})`],
               ['analytics', BarChart3, 'Analytics'],
               ['ads', Megaphone, lang === 'id' ? 'Iklan' : 'Ads'],
-              ['settings', Settings, lang === 'id' ? 'Domain & SEO' : 'Domains & SEO'],
+              ['settings', Settings, lang === 'id' ? 'Domain & Pengaturan' : 'Domains & Settings'],
             ] as const
           ).map(([tabKey, Icon, label]) => (
             <button
               key={tabKey}
               type="button"
+              role="tab"
+              aria-selected={studioTab === tabKey}
               onClick={() => setStudioTab(tabKey)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 min-h-[34px] px-2.5 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                 studioTab === tabKey
                   ? 'bg-white dark:bg-[#232938] text-slate-900 dark:text-white shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              <Icon className="w-3.5 h-3.5" />
+              <Icon className="w-3.5 h-3.5 shrink-0" />
               <span>{label}</span>
             </button>
           ))}
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          {/* Live Collaborator Presence Indicator + Share & Collaborate Modal Trigger */}
-          <div className="inline-flex items-center gap-1.5">
-            <div className="hidden sm:flex items-center -space-x-1.5">
-              {participants.slice(0, 4).map((p) => (
+        <div className="flex items-center justify-between lg:justify-end gap-2 shrink-0">
+          {/* Compact site hostname indicator on mobile/tablet */}
+          <span className="lg:hidden font-mono text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate max-w-[140px]">
+            {site.hostname}
+          </span>
+
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* Live Collaborator Presence Indicator + Share & Collaborate Modal Trigger */}
+            <div className="inline-flex items-center gap-1.5">
+              <div className="hidden sm:flex items-center -space-x-1.5">
+                {participants.slice(0, 4).map((p) => (
+                  <span
+                    key={p.clientId}
+                    title={`${p.displayName} (${p.role})`}
+                    style={{ backgroundColor: p.colorHex }}
+                    className="w-6 h-6 rounded-full border-2 border-white dark:border-[#13161C] text-[10px] font-bold text-white inline-flex items-center justify-center uppercase"
+                  >
+                    {p.displayName.slice(0, 2)}
+                  </span>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCollabModal(true)}
+                className="inline-flex items-center gap-1.5 min-h-[34px] px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+              >
                 <span
-                  key={p.clientId}
-                  title={`${p.displayName} (${p.role})`}
-                  style={{ backgroundColor: p.colorHex }}
-                  className="w-6 h-6 rounded-full border-2 border-white dark:border-[#13161C] text-[10px] font-bold text-white inline-flex items-center justify-center uppercase"
-                >
-                  {p.displayName.slice(0, 2)}
+                  className={`w-2 h-2 rounded-full ${
+                    collabConnected ? 'bg-emerald-300 animate-pulse' : 'bg-white/70'
+                  }`}
+                />
+                <Users className="w-3.5 h-3.5 shrink-0" />
+                <span className="sm:hidden">
+                  {lang === 'id'
+                    ? `Bagikan (${Math.max(1, participants.length)})`
+                    : `Share (${Math.max(1, participants.length)})`}
                 </span>
-              ))}
+                <span className="hidden sm:inline">
+                  {lang === 'id'
+                    ? `Bagikan & Kolaborasi (${Math.max(1, participants.length)})`
+                    : `Share & Collab (${Math.max(1, participants.length)})`}
+                </span>
+              </button>
             </div>
+
             <button
               type="button"
-              onClick={() => setShowCollabModal(true)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={() =>
+                onOpenShortlink({
+                  targetUrl: `https://${site.hostname}`,
+                  title: site.name,
+                  siteId: site.id,
+                  existingShortUrl: site.shortUrl,
+                })
+              }
+              className="inline-flex items-center gap-1.5 min-h-[34px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] text-xs font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/30 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <span
-                className={`w-2 h-2 rounded-full ${
-                  collabConnected ? 'bg-emerald-300 animate-pulse' : 'bg-white/70'
-                }`}
-              />
-              <Users className="w-3.5 h-3.5" />
-              <span>
-                {lang === 'id'
-                  ? `Bagikan & Kolaborasi (${Math.max(1, participants.length)})`
-                  : `Share & Collab (${Math.max(1, participants.length)})`}
+              <Link2 className="w-3.5 h-3.5 shrink-0" />
+              <span className="max-w-[90px] truncate">
+                {site.shortUrl ? site.shortUrl.replace(/^https?:\/\//, '') : 'imy.li'}
               </span>
             </button>
+
+            {studioTab === 'canvas' && (
+              <div className="hidden lg:inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-[#181C26]">
+                {(
+                  [
+                    ['desktop', Monitor, 'Desktop'],
+                    ['tablet', Tablet, 'Tablet'],
+                    ['mobile', Smartphone, 'Mobile'],
+                  ] as const
+                ).map(([mode, Icon, label]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    aria-label={`Pratinjau ${label}`}
+                    onClick={() => setViewport(mode)}
+                    className={`p-1.5 rounded-md cursor-pointer ${
+                      viewport === mode
+                        ? 'bg-white dark:bg-[#232938] text-blue-600 dark:text-blue-400 shadow-xs'
+                        : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
-
-          <button
-            type="button"
-            onClick={() =>
-              onOpenShortlink({
-                targetUrl: `https://${site.hostname}`,
-                title: site.name,
-                siteId: site.id,
-                existingShortUrl: site.shortUrl,
-              })
-            }
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] text-xs font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/30 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Link2 className="w-3.5 h-3.5" />
-            <span>{site.shortUrl ? site.shortUrl.replace(/^https?:\/\//, '') : 'imy.li'}</span>
-          </button>
-
-          {studioTab === 'canvas' && (
-            <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-[#181C26]">
-              {(
-                [
-                  ['desktop', Monitor, 'Desktop'],
-                  ['tablet', Tablet, 'Tablet'],
-                  ['mobile', Smartphone, 'Mobile'],
-                ] as const
-              ).map(([mode, Icon, label]) => (
-                <button
-                  key={mode}
-                  type="button"
-                  aria-label={`Pratinjau ${label}`}
-                  onClick={() => setViewport(mode)}
-                  className={`p-1.5 rounded-md cursor-pointer ${
-                    viewport === mode
-                      ? 'bg-white dark:bg-[#232938] text-blue-600 dark:text-blue-400 shadow-xs'
-                      : 'text-slate-500 dark:text-slate-400'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5" />
-                </button>
-              ))}
-            </div>
-          )}
         </div>
       </div>
 
-      {/* STUDIO TAB 1: VISUAL CANVAS WITH DRAG-AND-DROP */}
+      {/* STUDIO TAB 1: VISUAL CANVAS WITH DRAG-AND-DROP (MOBILE 3-PANE SWITCHER + DESKTOP 3-COLUMN) */}
       {studioTab === 'canvas' && (
-        <div className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden">
-          {/* Left Rail: Draggable Block List & Draggable Block Palette */}
-          <div className="lg:w-[260px] shrink-0 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] overflow-y-auto p-4 space-y-5">
+        <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+          {/* Mobile / Tablet Pane Switcher so Preview, Block Layers, and Inspector each get 100% canvas area */}
+          <div
+            role="tablist"
+            aria-label={lang === 'id' ? 'Mode Panel Kanvas Mobile' : 'Mobile Canvas Pane Switcher'}
+            className="lg:hidden grid grid-cols-3 gap-1.5 p-2 bg-slate-50 dark:bg-[#11141B] border-b border-slate-200 dark:border-[#232732] shrink-0"
+          >
+            {(
+              [
+                ['preview', Eye, lang === 'id' ? 'Kanvas' : 'Canvas'],
+                ['layers', Layers, `${lang === 'id' ? 'Blok' : 'Blocks'} (${site.blocks.length})`],
+                ['inspector', SlidersHorizontal, lang === 'id' ? 'Edit & Tema' : 'Edit & Theme'],
+              ] as const
+            ).map(([paneKey, Icon, label]) => (
+              <button
+                key={paneKey}
+                type="button"
+                role="tab"
+                aria-selected={mobileCanvasPane === paneKey}
+                onClick={() => setMobileCanvasPane(paneKey)}
+                className={`min-h-[40px] px-2 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+                  mobileCanvasPane === paneKey
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'bg-white dark:bg-[#181C26] text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-[#2A303E]'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{label}</span>
+              </button>
+            ))}
+          </div>
+
+          <div className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden">
+            {/* Left Rail: Draggable Block List & Draggable Block Palette */}
+            <div
+              className={`${
+                mobileCanvasPane === 'layers' ? 'flex-1 lg:flex-none block' : 'hidden lg:block'
+              } lg:w-[260px] shrink-0 lg:border-r border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] overflow-y-auto p-3.5 sm:p-4 space-y-5`}
+            >
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-xs font-semibold text-slate-900 dark:text-white">
@@ -1024,16 +1087,28 @@ export function VisualBuilder({
                           </div>
                         </button>
                       </div>
-                      <div className="mt-1.5 pt-1.5 border-t border-slate-100 dark:border-[#1F2430] flex items-center justify-end gap-0.5">
+                      <div className="mt-1.5 pt-1.5 border-t border-slate-100 dark:border-[#1F2430] flex items-center justify-between lg:justify-end gap-1">
                         <button
                           type="button"
-                          onClick={() => moveBlock(index, -1)}
-                          disabled={index === 0}
-                          aria-label={`Naikkan blok ${block.heading}`}
-                          className="p-1 text-slate-500 hover:text-slate-900 dark:hover:text-white disabled:opacity-30 cursor-pointer"
+                          onClick={() => {
+                            setSelectedBlockId(block.id);
+                            setMobileCanvasPane('inspector');
+                          }}
+                          className="lg:hidden inline-flex items-center gap-1 px-2 py-1 rounded-md bg-blue-600/10 text-blue-700 dark:text-blue-300 text-[11px] font-semibold cursor-pointer"
                         >
-                          <ArrowUp className="w-3 h-3" />
+                          <Pencil className="w-3 h-3" />
+                          <span>Edit</span>
                         </button>
+                        <div className="flex items-center gap-0.5">
+                          <button
+                            type="button"
+                            onClick={() => moveBlock(index, -1)}
+                            disabled={index === 0}
+                            aria-label={`Naikkan blok ${block.heading}`}
+                            className="p-1.5 lg:p-1 text-slate-500 hover:text-slate-900 dark:hover:text-white disabled:opacity-30 cursor-pointer"
+                          >
+                            <ArrowUp className="w-3 h-3" />
+                          </button>
                         <button
                           type="button"
                           onClick={() => moveBlock(index, 1)}
@@ -1075,10 +1150,11 @@ export function VisualBuilder({
                             updateBlocks(site.blocks.filter((b) => b.id !== block.id))
                           }
                           aria-label={`Hapus blok ${block.heading}`}
-                          className="p-1 text-red-500 hover:text-red-700 cursor-pointer"
+                          className="p-1.5 lg:p-1 text-red-500 hover:text-red-700 cursor-pointer"
                         >
                           <Trash2 className="w-3 h-3" />
                         </button>
+                        </div>
                       </div>
                     </div>
                   );
@@ -1092,7 +1168,7 @@ export function VisualBuilder({
                   {lang === 'id' ? 'Tambah Blok (Klik / Seret)' : 'Add Block (Click / Drag)'}
                 </h3>
               </div>
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="grid grid-cols-2 gap-2">
                 {BLOCK_TEMPLATES.map((tpl) => (
                   <button
                     key={tpl.type}
@@ -1102,10 +1178,13 @@ export function VisualBuilder({
                       e.dataTransfer.effectAllowed = 'copy';
                       e.dataTransfer.setData('application/x-vz-block-type', tpl.type);
                     }}
-                    onClick={() => addBlock(tpl.type)}
-                    className="px-2 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:border-blue-500 hover:text-blue-600 dark:hover:text-blue-400 inline-flex items-center gap-1 cursor-grab active:cursor-grabbing"
+                    onClick={() => {
+                      addBlock(tpl.type);
+                      setMobileCanvasPane('inspector');
+                    }}
+                    className="min-h-[42px] lg:min-h-0 px-2.5 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] text-xs lg:text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:border-blue-500 hover:text-blue-600 dark:hover:text-blue-400 inline-flex items-center gap-1.5 cursor-grab active:cursor-grabbing"
                   >
-                    <Plus className="w-3 h-3 shrink-0" />
+                    <Plus className="w-3.5 h-3.5 lg:w-3 lg:h-3 shrink-0" />
                     <span className="truncate">{tpl.label}</span>
                   </button>
                 ))}
@@ -1123,7 +1202,9 @@ export function VisualBuilder({
                 addBlock(paletteType);
               }
             }}
-            className="flex-1 min-w-0 bg-slate-100 dark:bg-[#080A0E] overflow-y-auto p-4 sm:p-6 space-y-4"
+            className={`${
+              mobileCanvasPane === 'preview' ? 'flex-1 block' : 'hidden lg:block'
+            } min-w-0 bg-slate-100 dark:bg-[#080A0E] overflow-y-auto p-3 sm:p-6 space-y-3 sm:space-y-4`}
           >
             {site.blocks.length === 0 &&
               !(site.customCode?.enabled && site.customCode?.fullPageMode) && (
@@ -1195,7 +1276,11 @@ export function VisualBuilder({
           </div>
 
           {/* Right Inspector Panel */}
-          <div className="lg:w-[290px] shrink-0 border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] overflow-y-auto p-4 space-y-5">
+          <div
+            className={`${
+              mobileCanvasPane === 'inspector' ? 'flex-1 lg:flex-none block' : 'hidden lg:block'
+            } lg:w-[290px] shrink-0 lg:border-l border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] overflow-y-auto p-3.5 sm:p-4 space-y-5`}
+          >
             {selectedBlock ? (
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
@@ -1413,7 +1498,20 @@ export function VisualBuilder({
                 )}
               </div>
             ) : (
-              <p className="text-xs text-slate-500">Pilih blok di sisi kiri untuk menyunting.</p>
+              <div className="space-y-2.5">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {lang === 'id'
+                    ? 'Pilih blok di tab Struktur Blok untuk menyunting teks & tata letak.'
+                    : 'Select a block in Block Layers to edit its text and layout.'}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setMobileCanvasPane('layers')}
+                  className="lg:hidden min-h-[40px] w-full px-3 py-2 rounded-lg border border-blue-200 dark:border-blue-800/70 bg-blue-50/70 dark:bg-blue-950/30 text-xs font-semibold text-blue-700 dark:text-blue-300 cursor-pointer"
+                >
+                  {lang === 'id' ? 'Buka Struktur & Tambah Blok' : 'Open Block Layers & Add Block'}
+                </button>
+              </div>
             )}
 
             {/* Quick Theme Controls */}
@@ -1491,12 +1589,13 @@ export function VisualBuilder({
               </div>
             </div>
           </div>
+          </div>
         </div>
       )}
 
       {/* STUDIO TAB 2: TEMPLATES & THEMES GALLERY */}
       {studioTab === 'templates' && (
-        <div className="flex-1 overflow-y-auto p-6">
+        <div className="flex-1 overflow-y-auto p-3 sm:p-6">
           <TemplatesThemesPanel
             lang={lang}
             site={site}
@@ -1513,9 +1612,24 @@ export function VisualBuilder({
         </div>
       )}
 
+      {/* STUDIO TAB 2A: DEDICATED SEO & OPEN GRAPH CONFIGURATION PANEL */}
+      {studioTab === 'seo' && (
+        <div className="flex-1 overflow-y-auto p-3 sm:p-6">
+          <SeoConfigPanel
+            lang={lang}
+            site={site}
+            siteMedia={media}
+            readOnly={readOnly}
+            onChangeSite={applyGuardedSiteChange}
+            onSaveNow={(siteToSave) => onSaveSite(siteToSave, siteToSave.status, clientIdRef.current)}
+            onNotify={onNotify}
+          />
+        </div>
+      )}
+
       {/* STUDIO TAB 2B: ADVANCED CODE STUDIO & LIVE SYNTAX VERIFICATION */}
       {studioTab === 'code' && (
-        <div className="flex-1 overflow-y-auto p-6">
+        <div className="flex-1 overflow-y-auto p-3 sm:p-6">
           <CodeStudioPanel
             lang={lang}
             site={site}
@@ -1535,7 +1649,7 @@ export function VisualBuilder({
 
       {/* STUDIO TAB 3: ACCOUNT-WIDE REUSABLE ASSETS & MEDIA MANAGER */}
       {studioTab === 'media' && (
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+        <div className="flex-1 overflow-y-auto p-3 sm:p-6">
           <MediaLibraryPanel
             key={`studio-media-${mediaSessionVersion ?? 0}`}
             lang={lang}
@@ -1577,7 +1691,7 @@ export function VisualBuilder({
 
       {/* STUDIO TAB 4: GO-BLOG ARTICLE STUDIO (UNLIMITED + FAIR-USE / CUSTOM CAP) */}
       {studioTab === 'posts' && (
-        <div className="flex-1 overflow-y-auto p-6">
+        <div className="flex-1 overflow-y-auto p-3 sm:p-6">
           <div className="max-w-5xl mx-auto space-y-4">
             {/* Go-Blog Quota Banner */}
             <div className="p-4 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -2034,7 +2148,7 @@ export function VisualBuilder({
 
       {/* STUDIO TAB 5: VZ BUSINESS MARKETPLACE PRODUCTS */}
       {studioTab === 'products' && (
-        <div className="flex-1 overflow-y-auto p-6">
+        <div className="flex-1 overflow-y-auto p-3 sm:p-6">
           <div className="max-w-5xl mx-auto space-y-4">
             {site.status === 'draft' && (
               <div
@@ -2362,7 +2476,7 @@ export function VisualBuilder({
 
       {/* STUDIO TAB 6: FIRST-PARTY ANALYTICS + GA4 / CF */}
       {studioTab === 'analytics' && (
-        <div className="flex-1 overflow-y-auto p-6">
+        <div className="flex-1 overflow-y-auto p-3 sm:p-6">
           <SiteAnalyticsPanel
             lang={lang}
             site={site}
@@ -2380,7 +2494,7 @@ export function VisualBuilder({
 
       {/* STUDIO TAB 7: MONETIZATION & AD SLOTS (EXTERNAL SANDBOXED + ADS.VZ.GAY COMING SOON) */}
       {studioTab === 'ads' && (
-        <div className="flex-1 overflow-y-auto p-6">
+        <div className="flex-1 overflow-y-auto p-3 sm:p-6">
           <SiteAdsPanel
             lang={lang}
             site={site}
@@ -2392,13 +2506,15 @@ export function VisualBuilder({
         </div>
       )}
 
-      {/* STUDIO TAB 8: SUBDOMAIN, CUSTOM DOMAINS, SEO, BLOG LIMIT & IMY.LI */}
+      {/* STUDIO TAB 8: SUBDOMAIN, CUSTOM DOMAINS, BLOG LIMIT & IMY.LI */}
       {studioTab === 'settings' && (
-        <div className="flex-1 overflow-y-auto p-6">
+        <div className="flex-1 overflow-y-auto p-3 sm:p-6">
           <div className="max-w-3xl mx-auto space-y-5">
-            <div className="p-6 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] space-y-4">
+            <div className="p-4 sm:p-6 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] space-y-4">
               <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
-                Pengaturan Subdomain Wildcard &amp; SEO
+                {lang === 'id'
+                  ? 'Pengaturan Subdomain Wildcard & Integrasi'
+                  : 'Wildcard Subdomain & Integration Settings'}
               </h3>
 
               <div>
@@ -2478,42 +2594,6 @@ export function VisualBuilder({
                 }
               />
 
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    SEO Title (&lt;title&gt; &amp; og:title)
-                  </label>
-                  <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
-                    {site.seoTitle.length} / 60
-                  </span>
-                </div>
-                <input
-                  type="text"
-                  value={site.seoTitle}
-                  onChange={(e) => onChangeSite({ ...site, seoTitle: e.target.value })}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
-                />
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    {lang === 'id'
-                      ? 'SEO Description & Cuplikan Share (og:description)'
-                      : 'SEO Description & Share Snippet (og:description)'}
-                  </label>
-                  <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
-                    {site.seoDescription.length} / 160
-                  </span>
-                </div>
-                <textarea
-                  rows={3}
-                  value={site.seoDescription}
-                  onChange={(e) => onChangeSite({ ...site, seoDescription: e.target.value })}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
-                />
-              </div>
-
               <div className="flex flex-wrap items-center gap-6 pt-2 text-xs">
                 <label className="inline-flex items-center gap-2 cursor-pointer">
                   <input
@@ -2536,13 +2616,37 @@ export function VisualBuilder({
               </div>
             </div>
 
-            {/* Social Share Card & Favicon/OG Image Live Preview */}
-            <SocialSharePreviewCard
-              lang={lang}
-              site={site}
-              siteMedia={media}
-              onChangeSite={onChangeSite}
-            />
+            {/* Shortcut to Dedicated SEO & Open Graph Panel */}
+            <div className="p-4 sm:p-5 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <Search className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                  <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                    {lang === 'id'
+                      ? 'Panel Khusus SEO, Canonical URL & Open Graph'
+                      : 'Dedicated SEO, Canonical URL & Open Graph Panel'}
+                  </h3>
+                </div>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 truncate">
+                  {lang === 'id' ? 'Meta Title:' : 'Meta Title:'}{' '}
+                  <span className="font-medium text-slate-700 dark:text-slate-200">
+                    {site.seoTitle || site.name}
+                  </span>{' '}
+                  · Canonical:{' '}
+                  <span className="font-mono text-[11px]">
+                    {site.seoConfig?.canonicalUrl || `https://${site.hostname}/`}
+                  </span>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStudioTab('seo')}
+                className="min-h-[40px] px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Search className="w-3.5 h-3.5" />
+                <span>{lang === 'id' ? 'Buka Panel SEO & OG' : 'Open SEO & OG Panel'}</span>
+              </button>
+            </div>
 
             {/* Custom Domains & Custom Subdomains (Root/Apex + Subdomain CNAME + TXT via DoH) */}
             <CustomDomainsPanel

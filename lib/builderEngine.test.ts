@@ -216,10 +216,22 @@ import {
 import {
   buildTenantSeoMetadata,
   evaluateSeoReadiness,
+  parseSeoKeywords,
   renderSocialMetaHeadTags,
   resolveAbsolutePublicUrl,
+  sanitizeCanonicalUrl,
+  sanitizeSiteSeoConfig,
+  sanitizeTwitterHandle,
   stripMarkupForSnippet,
 } from './seoEngine';
+import {
+  appendAuditLogs,
+  createSiteAuditLogEntry,
+  detectSiteMutationAuditEvents,
+  filterAuditLogs,
+  inferActionTypeFromLegacyLog,
+  normalizeAuditLogForDisplay,
+} from './auditLog';
 import { CHANGELOG_ENTRIES } from './legalData';
 import type { SiteMediaAsset, SiteProject, WorkspaceStoreData } from './types';
 
@@ -3945,5 +3957,212 @@ test('v0.7.8-dev shortlink upstream headers forward Authorization, HTTPS Origin,
   assert.equal('Authorization' in fallbackHeaders, false);
   assert.equal('X-VZ-Ecosystem-Key' in fallbackHeaders, false);
 
-  assert.equal(CHANGELOG_ENTRIES[0].version, 'v0.7.8-dev');
+  assert.ok(CHANGELOG_ENTRIES.some((e) => e.version === 'v0.7.8-dev'));
 });
+
+test('v0.7.9-dev dedicated SEO & Open Graph config sanitizes canonical/OG URLs and reflects custom tags in site renderer metadata', () => {
+  assert.equal(
+    sanitizeCanonicalUrl('https://katalog.jajanan.online/promo?ref=home'),
+    'https://katalog.jajanan.online/promo?ref=home'
+  );
+  assert.equal(sanitizeCanonicalUrl('javascript:alert(1)'), null);
+  assert.equal(sanitizeCanonicalUrl('data:text/html,<script>evil()</script>'), null);
+  assert.equal(sanitizeTwitterHandle('vzbuilder_id'), '@vzbuilder_id');
+  assert.equal(sanitizeTwitterHandle('@vz_official'), '@vz_official');
+  assert.equal(sanitizeTwitterHandle('!!!@@@'), undefined);
+  assert.deepEqual(parseSeoKeywords('Kopi,  Biji Arabika, kopi,   Roastery '), [
+    'Kopi',
+    'Biji Arabika',
+    'Roastery',
+  ]);
+
+  const sanitizedCfg = sanitizeSiteSeoConfig({
+    canonicalUrl: 'https://brand.custom.id/beranda',
+    keywords: 'kopi, espresso, kopi, roastery',
+    noIndex: true,
+    ogTitle: 'Kopi Nusantara — Edisi Spesial <2026>',
+    ogDescription: 'Pesan biji kopi pilihan langsung dari petani.',
+    ogImageUrl: 'https://cdn.example.com/og-kopi.webp',
+    ogType: 'product',
+    ogSiteName: 'Roastery Nusantara',
+    twitterCard: 'summary_large_image',
+    twitterHandle: 'roasterynusantara',
+  });
+  assert.ok(sanitizedCfg);
+  assert.equal(sanitizedCfg.canonicalUrl, 'https://brand.custom.id/beranda');
+  assert.equal(sanitizedCfg.ogType, 'product');
+  assert.equal(sanitizedCfg.twitterHandle, '@roasterynusantara');
+  assert.equal(sanitizedCfg.noIndex, true);
+
+  // Unsafe javascript: canonical and ogImageUrl are stripped
+  const unsafeCfg = sanitizeSiteSeoConfig({
+    canonicalUrl: 'javascript:alert(1)',
+    ogImageUrl: 'javascript:evil()',
+  });
+  assert.equal(unsafeCfg?.canonicalUrl, undefined);
+  assert.equal(unsafeCfg?.ogImageUrl, undefined);
+
+  const siteWithSeo: SiteProject = {
+    id: 'site_seo_panel_1',
+    name: 'Roastery Nusantara',
+    service: 'business',
+    accountMode: 'business',
+    slug: 'roastery',
+    rootDomain: 'jajanan.online',
+    hostname: 'roastery.jajanan.online',
+    status: 'published',
+    ownerEmail: 'owner@vz.gay',
+    seoTitle: 'Roastery Nusantara — Kopi Pilihan',
+    seoDescription: 'Deskripsi meta utama untuk mesin pencari Google.',
+    seoConfig: sanitizedCfg,
+    theme: { accentHex: '#2563EB', surfaceMode: 'light', fontStyle: 'modern', borderRadius: 'medium' },
+    blocks: [],
+    posts: [],
+    products: [],
+    webhookEnabled: false,
+    webhookTokenPreview: 'vzb_***1',
+    rssEnabled: true,
+    monthlyViews: 0,
+    createdAt: '2026-11-29T00:00:00.000Z',
+    updatedAt: '2026-11-29T00:00:00.000Z',
+    publishedAt: '2026-11-29T00:00:00.000Z',
+  };
+
+  const seo = buildTenantSeoMetadata(siteWithSeo);
+  assert.equal(seo.title, 'Roastery Nusantara — Kopi Pilihan');
+  assert.equal(seo.description, 'Deskripsi meta utama untuk mesin pencari Google.');
+  assert.equal(seo.canonicalUrl, 'https://brand.custom.id/beranda');
+  assert.equal(seo.ogTitle, 'Kopi Nusantara — Edisi Spesial <2026>');
+  assert.equal(seo.ogDescription, 'Pesan biji kopi pilihan langsung dari petani.');
+  assert.equal(seo.siteName, 'Roastery Nusantara');
+  assert.equal(seo.ogType, 'product');
+  assert.equal(seo.ogImage.url, 'https://cdn.example.com/og-kopi.webp');
+  assert.equal(seo.twitterCard, 'summary_large_image');
+  assert.equal(seo.twitterHandle, '@roasterynusantara');
+  assert.equal(seo.noIndex, true);
+  assert.deepEqual(seo.keywords, ['kopi', 'espresso', 'roastery']);
+
+  const headHtml = renderSocialMetaHeadTags(seo);
+  assert.ok(headHtml.includes('<link rel="canonical" href="https://brand.custom.id/beranda" />'));
+  assert.ok(headHtml.includes('<meta name="robots" content="noindex, nofollow" />'));
+  assert.ok(headHtml.includes('<meta name="keywords" content="kopi, espresso, roastery" />'));
+  assert.ok(
+    headHtml.includes('property="og:title" content="Kopi Nusantara — Edisi Spesial &lt;2026&gt;"')
+  );
+  assert.ok(headHtml.includes('property="og:type" content="product"'));
+  assert.ok(headHtml.includes('name="twitter:site" content="@roasterynusantara"'));
+});
+
+test('v0.7.9-dev Audit Log engine detects Site Published, Post Created, Template Changed, SEO Updated and filters legacy + studio logs accurately', () => {
+  const baseSite: SiteProject = {
+    id: 'site_audit_track',
+    name: 'Catatan Teknologi',
+    service: 'blog',
+    accountMode: 'personal',
+    slug: 'catatan-tek',
+    rootDomain: 'kaca.blog',
+    hostname: 'catatan-tek.kaca.blog',
+    status: 'draft',
+    templateId: 'blog-minimal-journal',
+    ownerEmail: 'nabhan@vz.gay',
+    seoTitle: 'Catatan Teknologi',
+    seoDescription: 'Blog teknologi ringkas',
+    theme: { accentHex: '#2563EB', surfaceMode: 'light', fontStyle: 'editorial', borderRadius: 'medium' },
+    blocks: [],
+    posts: [],
+    products: [],
+    webhookEnabled: false,
+    webhookTokenPreview: 'vzb_***9',
+    rssEnabled: true,
+    monthlyViews: 0,
+    createdAt: '2026-11-29T01:00:00.000Z',
+    updatedAt: '2026-11-29T01:00:00.000Z',
+    publishedAt: null,
+  };
+
+  const mutatedSite: SiteProject = {
+    ...baseSite,
+    status: 'published',
+    templateId: 'blog-newsletter-digest',
+    seoTitle: 'Catatan Teknologi Indonesia — Terbaru',
+    seoConfig: { canonicalUrl: 'https://catatan-tek.kaca.blog/' },
+    posts: [
+      {
+        id: 'post_new_1',
+        slug: 'rilis-mobile-studio',
+        title: 'Rilis Mobile Studio',
+        excerpt: 'Ringkasan rilis mobile',
+        content: 'Isi lengkap artikel.',
+        authorName: 'Nabhan',
+        tags: ['rilis'],
+        status: 'published',
+        publishedAt: '2026-11-29T02:00:00.000Z',
+        scheduledAt: null,
+        source: 'manual',
+        updatedAt: '2026-11-29T02:00:00.000Z',
+      },
+    ],
+  };
+
+  const events = detectSiteMutationAuditEvents(
+    baseSite,
+    mutatedSite,
+    'nabhan@vz.gay',
+    '2026-11-29T02:05:00.000Z'
+  );
+
+  const actionTypes = events.map((e) => e.actionType);
+  assert.ok(actionTypes.includes('site_published'));
+  assert.ok(actionTypes.includes('template_changed'));
+  assert.ok(actionTypes.includes('post_created'));
+  assert.ok(actionTypes.includes('seo_updated'));
+  assert.equal(events.find((e) => e.actionType === 'site_published')?.actionLabel, 'Site Published');
+  assert.equal(events.find((e) => e.actionType === 'post_created')?.actionLabel, 'Post Created');
+  assert.equal(events.find((e) => e.actionType === 'template_changed')?.actionLabel, 'Template Changed');
+  assert.equal(events.find((e) => e.actionType === 'seo_updated')?.actionLabel, 'SEO Updated');
+
+  // Legacy cron/webhook logs normalize cleanly
+  const legacyCronLog = {
+    id: 'log_legacy_cron',
+    jobId: 'job_1',
+    siteId: 'site_audit_track',
+    siteHostname: 'catatan-tek.kaca.blog',
+    trigger: 'cron' as const,
+    outcome: 'success' as const,
+    message: 'Artikel terjadwal diterbitkan via Cloudflare Cron.',
+    executedAt: '2026-11-28T10:00:00.000Z',
+  };
+  assert.equal(inferActionTypeFromLegacyLog(legacyCronLog), 'autopost_published');
+  const normLegacy = normalizeAuditLogForDisplay(legacyCronLog, 'en');
+  assert.equal(normLegacy.actionLabel, 'Auto-Post Published');
+  assert.equal(normLegacy.category, 'automation');
+
+  // Append & deduplicate
+  const createdEntry = createSiteAuditLogEntry({
+    siteId: baseSite.id,
+    siteHostname: baseSite.hostname,
+    siteName: baseSite.name,
+    actionType: 'site_created',
+    actorEmail: 'nabhan@vz.gay',
+    message: 'Situs baru dibuat.',
+    executedAt: '2026-11-29T01:00:00.000Z',
+  });
+  const combined = appendAuditLogs([legacyCronLog], [...events, createdEntry]);
+  assert.equal(combined.length, events.length + 2);
+  // Deduplication keeps count unchanged when appending same IDs
+  const deduped = appendAuditLogs(combined, events);
+  assert.equal(deduped.length, combined.length);
+
+  // Filter normalized entries by category and query
+  const normalizedAll = combined.map((entry) => normalizeAuditLogForDisplay(entry, 'en'));
+  const seoOnly = filterAuditLogs(normalizedAll, { category: 'seo' });
+  assert.equal(seoOnly.length, 1);
+  assert.equal(seoOnly[0].actionType, 'seo_updated');
+
+  const queryHit = filterAuditLogs(normalizedAll, { query: 'Rilis Mobile Studio' });
+  assert.equal(queryHit.length, 1);
+  assert.equal(queryHit[0].actionType, 'post_created');
+
+  assert.equal(CHANGELOG_ENTRIES[0].version, 'v0.7.9-dev');
+});
+

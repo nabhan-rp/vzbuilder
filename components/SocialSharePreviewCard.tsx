@@ -53,11 +53,19 @@ export function SocialSharePreviewCard({
   const readiness = evaluateSeoReadiness(site);
 
   const currentFavicon = site.advancedDesign?.faviconUrl || '';
-  const currentOgImage = site.advancedDesign?.ogImageUrl || '';
+  const currentOgImage = site.seoConfig?.ogImageUrl || site.advancedDesign?.ogImageUrl || '';
 
   const updateBrandAsset = (patch: { faviconUrl?: string; ogImageUrl?: string }) => {
     onChangeSite({
       ...site,
+      ...(patch.ogImageUrl !== undefined
+        ? {
+            seoConfig: {
+              ...site.seoConfig,
+              ogImageUrl: patch.ogImageUrl,
+            },
+          }
+        : {}),
       advancedDesign: {
         fontScale: site.advancedDesign?.fontScale ?? 'normal',
         sectionSpacing: site.advancedDesign?.sectionSpacing ?? 'comfortable',
@@ -247,10 +255,10 @@ export function SocialSharePreviewCard({
                   <span className="truncate">{site.hostname}</span>
                 </div>
                 <div className="text-xs font-bold text-slate-900 dark:text-white line-clamp-2">
-                  {seo.title}
+                  {seo.ogTitle}
                 </div>
                 <p className="text-[11px] text-slate-600 dark:text-slate-300 line-clamp-2 leading-snug">
-                  {seo.description}
+                  {seo.ogDescription}
                 </p>
               </div>
             </div>
@@ -273,10 +281,10 @@ export function SocialSharePreviewCard({
                 {site.hostname}
               </div>
               <div className="text-sm font-bold text-slate-900 dark:text-white line-clamp-2">
-                {seo.title}
+                {seo.ogTitle}
               </div>
               <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-2">
-                {seo.description}
+                {seo.ogDescription}
               </p>
             </div>
           </div>

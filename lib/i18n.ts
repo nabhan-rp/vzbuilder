@@ -13,6 +13,7 @@ export const UI_COPY: Record<
       automation: string;
       assets: string;
       autopost: string;
+      auditLog: string;
       trash: string;
       health: string;
       legal: string;
@@ -137,6 +138,7 @@ export const UI_COPY: Record<
       automation: 'Otomasi & Aset',
       assets: 'Manajer Aset & Media',
       autopost: 'Auto-Posting Terjadwal',
+      auditLog: 'Audit Log',
       trash: 'Recycle Bin (14 Hari)',
       health: 'Service Health',
       legal: 'Legal & Kepatuhan',
@@ -265,6 +267,7 @@ export const UI_COPY: Record<
       automation: 'Automation & Assets',
       assets: 'Asset & Media Manager',
       autopost: 'Scheduled Auto-Posting',
+      auditLog: 'Audit Log',
       trash: 'Recycle Bin (14 Days)',
       health: 'Service Health',
       legal: 'Legal & Compliance',

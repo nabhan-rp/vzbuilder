@@ -30,7 +30,17 @@ interface DevToolsDrawerProps {
   consoleLogs: SandboxConsoleEntry[];
   onClearConsole: () => void;
   onJumpToTab: (
-    tab: 'canvas' | 'templates' | 'code' | 'media' | 'posts' | 'products' | 'analytics' | 'ads' | 'settings'
+    tab:
+      | 'canvas'
+      | 'templates'
+      | 'seo'
+      | 'code'
+      | 'media'
+      | 'posts'
+      | 'products'
+      | 'analytics'
+      | 'ads'
+      | 'settings'
   ) => void;
 }
 
@@ -64,16 +74,17 @@ export function DevToolsDrawer({
 
   return (
     <div className="border-t border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] shrink-0">
-      {/* Compact Always-Visible DevTools Bar */}
-      <div className="px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 bg-slate-50 dark:bg-[#0F1218]">
-        <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono">
+      {/* Compact Always-Visible DevTools Bar (Single-line on mobile to respect 15% sticky budget) */}
+      <div className="px-3 sm:px-4 py-1.5 flex items-center justify-between gap-2 bg-slate-50 dark:bg-[#0F1218] overflow-x-auto">
+        <div className="flex items-center gap-2.5 sm:gap-3 text-[11px] font-mono whitespace-nowrap shrink-0">
           <button
             type="button"
             onClick={() => setOpen((prev) => !prev)}
-            className="inline-flex items-center gap-1.5 font-semibold text-slate-900 dark:text-white cursor-pointer"
+            className="inline-flex items-center gap-1.5 font-semibold text-slate-900 dark:text-white cursor-pointer whitespace-nowrap shrink-0"
           >
             <Terminal className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-            <span>DevTools &amp; Self-Debug</span>
+            <span className="sm:hidden">DevTools</span>
+            <span className="hidden sm:inline">DevTools &amp; Self-Debug</span>
             {open ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
           </button>
 
@@ -85,13 +96,14 @@ export function DevToolsDrawer({
               setActiveTab('console');
               setOpen(true);
             }}
-            className={`cursor-pointer tabular-nums ${
+            className={`cursor-pointer tabular-nums whitespace-nowrap shrink-0 ${
               consoleErrors > 0
                 ? 'text-red-600 dark:text-red-400 font-semibold'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
-            Console ({consoleLogs.length})
+            <span className="sm:hidden">Log ({consoleLogs.length})</span>
+            <span className="hidden sm:inline">Console ({consoleLogs.length})</span>
           </button>
 
           <button
@@ -100,7 +112,7 @@ export function DevToolsDrawer({
               setActiveTab('syntax');
               setOpen(true);
             }}
-            className={`cursor-pointer tabular-nums ${
+            className={`cursor-pointer tabular-nums whitespace-nowrap shrink-0 ${
               syntaxErrors > 0
                 ? 'text-red-600 dark:text-red-400 font-semibold'
                 : syntaxWarns > 0
@@ -108,7 +120,12 @@ export function DevToolsDrawer({
                   : 'text-emerald-600 dark:text-emerald-400'
             }`}
           >
-            Syntax ({syntaxErrors}E / {syntaxWarns}W)
+            <span className="sm:hidden">
+              {syntaxErrors}E/{syntaxWarns}W
+            </span>
+            <span className="hidden sm:inline">
+              Syntax ({syntaxErrors}E / {syntaxWarns}W)
+            </span>
           </button>
 
           <button
@@ -117,9 +134,10 @@ export function DevToolsDrawer({
               setActiveTab('audit');
               setOpen(true);
             }}
-            className="text-slate-700 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer tabular-nums"
+            className="text-slate-700 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer tabular-nums whitespace-nowrap shrink-0"
           >
-            Self-Audit {auditScore}%
+            <span className="sm:hidden">Audit {auditScore}%</span>
+            <span className="hidden sm:inline">Self-Audit {auditScore}%</span>
           </button>
 
           <button
@@ -128,13 +146,13 @@ export function DevToolsDrawer({
               setActiveTab('inspector');
               setOpen(true);
             }}
-            className="text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer tabular-nums"
+            className="hidden sm:inline text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer tabular-nums whitespace-nowrap shrink-0"
           >
             Payload {formatBytesCompact(payload.totalBytes)}
           </button>
         </div>
 
-        <div className="text-[10px] font-mono text-slate-400 hidden sm:block">
+        <div className="text-[10px] font-mono text-slate-400 hidden md:block shrink-0">
           {site.service.toUpperCase()} · {site.hostname}
         </div>
       </div>

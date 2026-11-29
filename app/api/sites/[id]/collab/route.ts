@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { appendAuditLogs, detectSiteMutationAuditEvents } from '@/lib/auditLog';
 import { resolveRequestActor } from '@/lib/auth0ServerAuth';
+import { sanitizeSiteSeoConfig } from '@/lib/seoEngine';
 import { sendCollaboratorInviteEmail } from '@/lib/brevoAbuseMailer';
 import {
   buildCollaboratorInviteEmailPayload,
@@ -422,6 +424,9 @@ export async function POST(
           typeof patch.seoDescription === 'string'
             ? patch.seoDescription.slice(0, 260)
             : site.seoDescription,
+        seoConfig: patch.seoConfig
+          ? sanitizeSiteSeoConfig(patch.seoConfig, site.seoConfig)
+          : site.seoConfig,
         theme: patch.theme ? { ...site.theme, ...patch.theme } : site.theme,
         blocks: Array.isArray(patch.blocks) ? patch.blocks : site.blocks,
         posts: Array.isArray(patch.posts) ? patch.posts : site.posts,
@@ -432,7 +437,14 @@ export async function POST(
           nextStatus === 'published' ? site.publishedAt ?? nowIso : site.publishedAt,
       };
 
+      const collabAuditLogs = detectSiteMutationAuditEvents(
+        site,
+        updatedSite,
+        displayName || 'Collaborator',
+        nowIso
+      );
       store.sites[index] = updatedSite;
+      store.logs = appendAuditLogs(store.logs, collabAuditLogs);
       writeWorkspaceStore(store);
       await syncSiteToCloudflareEdge(updatedSite);
 

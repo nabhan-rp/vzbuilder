@@ -178,6 +178,34 @@ export const LEGAL_DOCS: Record<
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: 'v0.7.9-dev',
+    date: '2026-11-29',
+    status: 'under_development',
+    category: 'seo',
+    title: {
+      id: 'Optimasi Total Editor Mobile, Panel Khusus SEO & Open Graph, serta Tab Audit Log Dasbor',
+      en: 'Full Mobile Studio Editor Overhaul, Dedicated SEO & Open Graph Panel, and Dashboard Audit Log Tab',
+    },
+    summary: {
+      id: 'Memperbaiki tampilan Studio Editor pada layar ponsel agar luas dan nyaman digunakan melalui sakelar panel 3-mode (Kanvas, Blok, Edit & Tema), menambahkan tab konfigurasi SEO & Open Graph khusus (Meta Title, Meta Description, Canonical URL, Keywords, noIndex, custom OG & Twitter Card), serta menghadirkan tab Audit Log di dasbor utama yang terhubung langsung ke riwayat aktivitas store.',
+      en: 'Overhauled the mobile Studio Editor experience with a dedicated 3-pane switcher (Canvas, Blocks, Edit & Theme) and zero-collision mobile controls, introduced a dedicated SEO & Open Graph configuration panel (Meta Title, Meta Description, Canonical URL, Keywords, noIndex, custom OG & Twitter tags), and added a Dashboard Audit Log tab backed by the workspace store logs.',
+    },
+    items: {
+      id: [
+        'Studio Editor Mobile kini memisahkan bilah tab dan tombol aksi menjadi 2 baris ringkas bebas tabrakan, merapikan TopBar & DevTools menjadi 1 baris tipis, serta menggunakan sakelar panel khusus ponsel (Kanvas | Blok | Edit & Tema) agar pratinjau langsung tampil penuh 100% tanpa terjepit.',
+        'Daftar situs di Hub Ruang Kerja kini menampilkan kartu responsif ramah sentuhan di layar mobile (target sentuh ≥44px) dan tombol cepat Bahasa/Tema dipindahkan ke drawer navigasi saat membuka editor di ponsel.',
+        'Panel Khusus SEO & Open Graph memungkinkan penyuntingan Meta Title, Meta Description, Canonical URL (dengan validasi HTTPS), Meta Keywords, opsi noindex, serta tag Open Graph & Twitter Card kustom lengkap dengan pratinjau WhatsApp/Facebook dan inspektor HTML <head> yang langsung terpantul di /preview/[host] dan Cloudflare Worker.',
+        'Tab Audit Log baru di dasbor menampilkan riwayat aktivitas terbaru (Site Published, Post Created, Template Changed, SEO Updated, Product Created, Site Created, Draft Saved, Auto-Post) dari store.logs lengkap dengan filter kategori, filter situs, pencarian, dan endpoint terautentikasi GET /api/audit-logs.',
+      ],
+      en: [
+        'Mobile Studio Editor now stacks tabs and action controls cleanly with zero button collision, compresses TopBar and DevTools into compact single-line bars, and adds a 3-pane mobile switcher (Canvas | Blocks | Edit & Theme) so the live preview gets full viewport space.',
+        'Workspace Hub now renders touch-friendly mobile site cards (≥44px targets) on narrow screens while keeping the full data table on desktop.',
+        'Dedicated SEO & Open Graph Panel lets site owners customize Meta Title, Meta Description, HTTPS-validated Canonical URL, Meta Keywords, noIndex toggle, and custom Open Graph / Twitter Card metadata with live share previews and <head> tag inspection reflected directly in site rendering.',
+        'New Dashboard Audit Log tab surfaces recent site actions (Site Published, Post Created, Template Changed, SEO Updated, Product Created, Site Created, Draft Saved, Auto-Post) linked to store.logs with category/site filters, search, and an authenticated GET /api/audit-logs endpoint.',
+      ],
+    },
+  },
+  {
     version: 'v0.7.8-dev',
     date: '2026-11-29',
     status: 'under_development',

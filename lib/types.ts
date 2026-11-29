@@ -239,6 +239,22 @@ export interface AdvancedDesignConfig {
   showSiteFooter?: boolean;
 }
 
+export type SeoOgType = 'website' | 'article' | 'product' | 'profile';
+export type SeoTwitterCardType = 'summary_large_image' | 'summary';
+
+export interface SiteSeoConfig {
+  canonicalUrl?: string;
+  keywords?: string;
+  noIndex?: boolean;
+  ogTitle?: string;
+  ogDescription?: string;
+  ogImageUrl?: string;
+  ogType?: SeoOgType;
+  ogSiteName?: string;
+  twitterCard?: SeoTwitterCardType;
+  twitterHandle?: string;
+}
+
 export interface CustomCodeConfig {
   enabled: boolean;
   html: string;
@@ -437,6 +453,7 @@ export interface SiteProject {
   ownerEmail: string;
   seoTitle: string;
   seoDescription: string;
+  seoConfig?: SiteSeoConfig;
   shortUrl?: string;
   creationMode?: SiteCreationMode;
   templateId?: string;
@@ -490,12 +507,31 @@ export interface AutoPostJob {
   createdAt: string;
 }
 
+export type AuditActionType =
+  | 'site_created'
+  | 'site_published'
+  | 'site_draft_saved'
+  | 'site_deleted'
+  | 'site_restored'
+  | 'post_created'
+  | 'post_updated'
+  | 'product_created'
+  | 'template_changed'
+  | 'seo_updated'
+  | 'domain_updated'
+  | 'autopost_published'
+  | 'webhook_triggered';
+
 export interface AutoPostLog {
   id: string;
   jobId: string | null;
   siteId: string;
   siteHostname: string;
-  trigger: 'cron' | 'manual_run' | 'webhook';
+  siteName?: string;
+  trigger: 'cron' | 'manual_run' | 'webhook' | 'studio' | 'dashboard';
+  actionType?: AuditActionType;
+  actionLabel?: string;
+  actorEmail?: string;
   outcome: 'success' | 'skipped' | 'error';
   message: string;
   executedAt: string;
@@ -646,6 +682,7 @@ export type ActiveWorkspaceView =
   | 'hub'
   | 'assets'
   | 'autopost'
+  | 'audit'
   | 'trash'
   | 'health'
   | 'editor'

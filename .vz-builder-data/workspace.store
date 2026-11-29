@@ -87,7 +87,7 @@
       "hostname": "ruangkarya.orgz.top",
       "status": "published",
       "ownerEmail": "nabhan@vz.gay",
-      "seoTitle": "Studio Ruang Karya — Desain Digital & Sistem Web · ruangkarya.orgz.top",
+      "seoTitle": "Studio Ruang Karya — Desain & Produk Digital 2026",
       "seoDescription": "Portofolio dan landing page resmi Studio Ruang Karya yang dibangun dengan VZ Web Builder (*.orgz.top).",
       "theme": {
         "accentHex": "#00DC82",
@@ -164,7 +164,7 @@
       "rssEnabled": true,
       "monthlyViews": 8910,
       "createdAt": "2026-11-12T06:00:00.000Z",
-      "updatedAt": "2026-11-28T08:07:00.559Z",
+      "updatedAt": "2026-11-29T16:29:23.015Z",
       "publishedAt": "2026-11-12T06:45:00.000Z",
       "templateId": "bld-nuxt-bento",
       "builderSettings": {
@@ -179,8 +179,16 @@
         "shareToken": "vze_sitebuilderstudio_default",
         "publicAccessMode": "view",
         "collaborators": [],
-        "collabVersion": 3,
-        "updatedAt": "2026-11-28T08:07:00.559Z"
+        "collabVersion": 4,
+        "updatedAt": "2026-11-29T16:29:23.015Z"
+      },
+      "seoConfig": {
+        "canonicalUrl": "https://ruangkarya.orgz.top/beranda",
+        "noIndex": false,
+        "ogTitle": "Ruang Karya OG Title Kustom",
+        "ogDescription": "Deskripsi Open Graph kustom untuk pratinjau WhatsApp dan X.",
+        "ogType": "website",
+        "twitterCard": "summary_large_image"
       }
     },
     {
@@ -606,6 +614,20 @@
     }
   ],
   "logs": [
+    {
+      "id": "log_seo_up_mx220y82_z4mgvo",
+      "jobId": null,
+      "siteId": "site_builder_studio",
+      "siteHostname": "ruangkarya.orgz.top",
+      "siteName": "Studio Ruang Karya",
+      "trigger": "studio",
+      "actionType": "seo_updated",
+      "actionLabel": "SEO Updated",
+      "actorEmail": "nabhan@vz.gay",
+      "outcome": "success",
+      "message": "Konfigurasi SEO & Open Graph \"Studio Ruang Karya\" diperbarui · Canonical: https://ruangkarya.orgz.top/beranda.",
+      "executedAt": "2026-11-29T16:29:23.015Z"
+    },
     {
       "id": "log_seed_01",
       "jobId": null,

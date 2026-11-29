@@ -132,32 +132,36 @@ export function TopBar({
         ? UI_COPY[lang].nav.assets
         : activeView === 'autopost'
           ? UI_COPY[lang].nav.autopost
-          : activeView === 'trash'
-            ? UI_COPY[lang].nav.trash
-            : activeView === 'health'
-              ? UI_COPY[lang].nav.health
-              : activeView === 'legal'
-                ? UI_COPY[lang].nav.legal
-                : activeView === 'changelog'
-                  ? UI_COPY[lang].nav.changelog
-                  : activeView === 'moderation'
-                    ? UI_COPY[lang].nav.moderation
-                    : UI_COPY[lang].nav.hubAll;
+          : activeView === 'audit'
+            ? UI_COPY[lang].nav.auditLog
+            : activeView === 'trash'
+              ? UI_COPY[lang].nav.trash
+              : activeView === 'health'
+                ? UI_COPY[lang].nav.health
+                : activeView === 'legal'
+                  ? UI_COPY[lang].nav.legal
+                  : activeView === 'changelog'
+                    ? UI_COPY[lang].nav.changelog
+                    : activeView === 'moderation'
+                      ? UI_COPY[lang].nav.moderation
+                      : UI_COPY[lang].nav.hubAll;
+
+  const isEditorView = activeView === 'editor' && Boolean(activeSite);
 
   return (
-    <header className="sticky top-0 z-30 h-14 border-b border-slate-200 dark:border-[#232732] bg-white/95 dark:bg-[#13161C]/95 backdrop-blur-xs px-3 sm:px-4 flex items-center justify-between gap-2 sm:gap-4 max-w-full">
-      <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+    <header className="sticky top-0 z-30 h-14 border-b border-slate-200 dark:border-[#232732] bg-white/95 dark:bg-[#13161C]/95 backdrop-blur-xs px-2.5 sm:px-4 flex items-center justify-between gap-2 sm:gap-4 max-w-full overflow-x-clip">
+      <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
         <button
           type="button"
           onClick={onOpenMobileMenu}
           aria-label="Buka menu navigasi"
-          className="lg:hidden p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1A1F2B] cursor-pointer shrink-0"
+          className="lg:hidden min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1A1F2B] cursor-pointer shrink-0"
         >
           <Menu className="w-4 h-4" />
         </button>
 
         {activeView === 'editor' ? (
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
             {onToggleEditorSidebar && (
               <button
                 type="button"
@@ -193,9 +197,11 @@ export function TopBar({
             <button
               type="button"
               onClick={onBackToHub}
-              className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1A1F2B] whitespace-nowrap shrink-0 cursor-pointer"
+              aria-label={t.backToHub}
+              title={t.backToHub}
+              className="inline-flex items-center justify-center gap-1.5 min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 px-2 sm:px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1A1F2B] whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <ArrowLeft className="w-3.5 h-3.5" />
+              <ArrowLeft className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
               <span className="hidden sm:inline">{t.backToHub}</span>
             </button>
           </div>
@@ -312,25 +318,27 @@ export function TopBar({
       </div>
 
       <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-        {activeView === 'editor' && activeSite ? (
+        {isEditorView ? (
           <>
             <button
               type="button"
               onClick={onPreviewActiveSite}
+              aria-label={t.previewSite}
               title={t.previewSite}
-              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1A1F2B] whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 px-2.5 sm:px-3 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1A1F2B] whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Eye className="w-3.5 h-3.5" />
+              <Eye className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
               <span className="hidden md:inline">{t.previewSite}</span>
             </button>
             <button
               type="button"
               disabled={savingSite || savingDraft}
               onClick={onSaveDraftActiveSite}
+              aria-label={t.saveDraft}
               title={t.saveDraft}
-              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 hover:bg-amber-100 dark:hover:bg-amber-950/50 disabled:opacity-60 text-amber-800 dark:text-amber-300 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 px-2.5 sm:px-3 py-1.5 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 hover:bg-amber-100 dark:hover:bg-amber-950/50 disabled:opacity-60 text-amber-800 dark:text-amber-300 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Save className="w-3.5 h-3.5" />
+              <Save className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
               <span className="hidden sm:inline">
                 {savingDraft ? t.savingDraft : t.saveDraft}
               </span>
@@ -339,10 +347,15 @@ export function TopBar({
               type="button"
               disabled={savingSite || savingDraft}
               onClick={onPublishActiveSite}
-              className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-0 px-3 sm:px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Send className="w-3.5 h-3.5" />
-              <span>{savingSite ? t.publishing : t.publish}</span>
+              <span className="sm:hidden">
+                {savingSite ? '...' : lang === 'id' ? 'Terbit' : 'Publish'}
+              </span>
+              <span className="hidden sm:inline">
+                {savingSite ? t.publishing : t.publish}
+              </span>
             </button>
           </>
         ) : null}
@@ -351,7 +364,9 @@ export function TopBar({
           type="button"
           onClick={onToggleLang}
           aria-label="Toggle language"
-          className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] text-xs font-mono font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1A1F2B] whitespace-nowrap shrink-0 cursor-pointer"
+          className={`${
+            isEditorView ? 'hidden sm:inline-flex' : 'inline-flex'
+          } items-center justify-center px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] text-xs font-mono font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1A1F2B] whitespace-nowrap shrink-0 cursor-pointer`}
         >
           {lang.toUpperCase()}
         </button>
@@ -360,7 +375,9 @@ export function TopBar({
           type="button"
           onClick={onToggleTheme}
           aria-label={theme === 'dark' ? t.themeLight : t.themeDark}
-          className="p-2 rounded-lg border border-slate-200 dark:border-[#2A303E] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1A1F2B] cursor-pointer"
+          className={`${
+            isEditorView ? 'hidden sm:inline-flex' : 'inline-flex'
+          } items-center justify-center p-2 rounded-lg border border-slate-200 dark:border-[#2A303E] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1A1F2B] cursor-pointer shrink-0`}
         >
           {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
         </button>
@@ -368,7 +385,10 @@ export function TopBar({
         <button
           type="button"
           onClick={onOpenAuth}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1A1F2B] whitespace-nowrap shrink-0 cursor-pointer"
+          aria-label={user.isAuthenticated ? user.email || user.name : t.signIn}
+          className={`${
+            isEditorView ? 'hidden sm:inline-flex' : 'inline-flex'
+          } items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1A1F2B] whitespace-nowrap shrink-0 cursor-pointer`}
         >
           {user.isAuthenticated && user.picture ? (
             // eslint-disable-next-line @next/next/no-img-element

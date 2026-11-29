@@ -115,12 +115,23 @@ export async function generateMetadata(props: {
     allowDraftPosts: isDraftPreview,
   });
 
-  // Never allow search engines to index /preview/* URLs or private draft previews
-  const shouldNoIndex = isDraftPreview || !isPublicSubdomainTraffic;
+  // Never allow search engines to index /preview/* URLs, private draft previews, or sites marked noIndex
+  const shouldNoIndex = isDraftPreview || !isPublicSubdomainTraffic || seo.noIndex;
+  const nextOgType: 'website' | 'article' | 'profile' =
+    seo.ogType === 'article' || seo.ogType === 'profile' ? seo.ogType : 'website';
+
+  const otherMeta: Record<string, string> = {
+    'theme-color': seo.themeColor,
+    'vz-tenant-status': isDraftPreview ? 'draft-preview' : 'active',
+  };
+  if (seo.ogType === 'product') {
+    otherMeta['og:type'] = 'product';
+  }
 
   return {
     title: seo.title,
     description: seo.description,
+    keywords: seo.keywords.length > 0 ? seo.keywords : undefined,
     applicationName: seo.siteName,
     robots: shouldNoIndex ? { index: false, follow: false } : undefined,
     alternates: {
@@ -132,13 +143,13 @@ export async function generateMetadata(props: {
       apple: [{ url: seo.favicon.url, type: 'image/png' }],
     },
     openGraph: {
-      title: seo.title,
-      description: seo.description,
+      title: seo.ogTitle,
+      description: seo.ogDescription,
       url: seo.canonicalUrl,
       siteName: seo.siteName,
       locale: seo.locale,
-      type: seo.ogType,
-      ...(seo.ogType === 'article' && seo.publishedTime
+      type: nextOgType,
+      ...(nextOgType === 'article' && seo.publishedTime
         ? {
             publishedTime: seo.publishedTime,
             modifiedTime: seo.modifiedTime,
@@ -159,8 +170,9 @@ export async function generateMetadata(props: {
     },
     twitter: {
       card: seo.twitterCard,
-      title: seo.title,
-      description: seo.description,
+      site: seo.twitterHandle,
+      title: seo.ogTitle,
+      description: seo.ogDescription,
       images: [
         {
           url: seo.ogImage.url,
@@ -168,10 +180,7 @@ export async function generateMetadata(props: {
         },
       ],
     },
-    other: {
-      'theme-color': seo.themeColor,
-      'vz-tenant-status': isDraftPreview ? 'draft-preview' : 'active',
-    },
+    other: otherMeta,
   };
 }
 

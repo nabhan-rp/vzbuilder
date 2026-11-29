@@ -8,13 +8,16 @@ import {
   FileCode2,
   FolderOpen,
   Globe,
+  History,
   Layers,
+  Moon,
   PenLine,
   Plus,
   Scale,
   ShieldAlert,
   ShieldCheck,
   Store,
+  Sun,
   Trash2,
 } from 'lucide-react';
 import { UI_COPY } from '@/lib/i18n';
@@ -24,10 +27,12 @@ import type {
   Language,
   PortalHost,
   ServiceType,
+  ThemeMode,
 } from '@/lib/types';
 
 interface SidebarProps {
   lang: Language;
+  theme?: ThemeMode;
   activeHost: PortalHost;
   activeView: ActiveWorkspaceView;
   serviceFilter: ServiceType | 'all';
@@ -37,6 +42,7 @@ interface SidebarProps {
     business: number;
     blog: number;
     scheduledJobs: number;
+    auditLogs: number;
     mediaAssets: number;
     trashedItems: number;
     abuseReports: number;
@@ -49,10 +55,13 @@ interface SidebarProps {
   onSelectView: (view: ActiveWorkspaceView) => void;
   onOpenCreateSite: (presetService?: ServiceType) => void;
   onOpenAuth: () => void;
+  onToggleLang?: () => void;
+  onToggleTheme?: () => void;
 }
 
 export function Sidebar({
   lang,
+  theme = 'light',
   activeHost,
   activeView,
   serviceFilter,
@@ -65,6 +74,8 @@ export function Sidebar({
   onSelectView,
   onOpenCreateSite,
   onOpenAuth,
+  onToggleLang,
+  onToggleTheme,
 }: SidebarProps) {
   const t = UI_COPY[lang].nav;
 
@@ -245,6 +256,23 @@ export function Sidebar({
             <button
               type="button"
               onClick={() => {
+                onSelectView('audit');
+                onCloseMobile();
+              }}
+              className={navItemClass(activeView === 'audit')}
+            >
+              <span className="inline-flex items-center gap-2 truncate">
+                <History className="w-4 h-4 shrink-0" />
+                <span className="truncate">{t.auditLog}</span>
+              </span>
+              <span className="font-mono text-[11px] tabular-nums opacity-75">
+                {counts.auditLogs}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
                 onSelectView('trash');
                 onCloseMobile();
               }}
@@ -332,8 +360,39 @@ export function Sidebar({
         )}
       </nav>
 
-      {/* Bottom Ecosystem Links */}
-      <div className="p-3 border-t border-slate-200 dark:border-[#232732] space-y-1">
+      {/* Bottom Ecosystem Links & Mobile Quick Toggles */}
+      <div className="p-3 border-t border-slate-200 dark:border-[#232732] space-y-1.5">
+        {(onToggleLang || onToggleTheme) && (
+          <div className="lg:hidden grid grid-cols-2 gap-1.5 pb-1">
+            {onToggleLang && (
+              <button
+                type="button"
+                onClick={onToggleLang}
+                className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 dark:border-[#2A303E] text-xs font-mono font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1A1F2B] cursor-pointer"
+              >
+                {lang === 'id' ? 'Bahasa: ID' : 'Lang: EN'}
+              </button>
+            )}
+            {onToggleTheme && (
+              <button
+                type="button"
+                onClick={onToggleTheme}
+                className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 dark:border-[#2A303E] text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1A1F2B] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                {theme === 'dark' ? (
+                  <Sun className="w-3.5 h-3.5" />
+                ) : (
+                  <Moon className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {theme === 'dark'
+                    ? UI_COPY[lang].topBar.themeLight
+                    : UI_COPY[lang].topBar.themeDark}
+                </span>
+              </button>
+            )}
+          </div>
+        )}
         <a
           href="https://vz.gay"
           target="_blank"
