@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import {
   Check,
   Code2,
+  Eye,
   Layers,
   LayoutGrid,
   LayoutTemplate,
@@ -11,6 +12,7 @@ import {
   Lock,
   Palette,
   RotateCcw,
+  Search,
   Send,
   ShieldCheck,
   SlidersHorizontal,
@@ -37,6 +39,7 @@ import {
   DEFAULT_BUILDER_SETTINGS,
   DEFAULT_BUSINESS_SETTINGS,
   detachTemplateToScratch,
+  filterTemplatesCatalog,
   findTemplateForService,
   getTemplateCategoriesForService,
   getTemplatesForService,
@@ -47,6 +50,11 @@ import {
   resolveSiteCreationMode,
   type SiteTemplateDefinition,
 } from '@/lib/templates';
+import {
+  summarizeTemplateDefaults,
+  TemplatePreviewModal,
+  TemplateWireframePreview,
+} from './TemplatePreviewModal';
 import type {
   AdvancedDesignConfig,
   BlogLayoutStyle,
@@ -116,367 +124,6 @@ const SERVICE_META: Record<
   },
 };
 
-function TemplateWireframePreview({ tpl }: { tpl: SiteTemplateDefinition }) {
-  const layoutStyle = tpl.defaultSettings.layoutStyle ?? 'classic_stack';
-  const isDark = tpl.theme.surfaceMode === 'dark' || layoutStyle.startsWith('nuxt_');
-  const surfaceClass = isDark
-    ? 'bg-[#0B0D11] border-[#232732]'
-    : 'bg-[#FAFAFA] border-slate-200';
-  const primaryBar = isDark ? 'bg-slate-200/80' : 'bg-slate-800/80';
-  const mutedBar = isDark ? 'bg-slate-500/65' : 'bg-slate-400/65';
-  const cardTile = isDark ? 'bg-[#1A1F2B]' : 'bg-slate-200/85';
-  const accent = tpl.theme.accentHex;
-
-  // 1. Nuxt Dark Bento Wireframe
-  if (layoutStyle.startsWith('nuxt_')) {
-    return (
-      <div
-        className="h-28 rounded-lg border border-white/10 bg-[#090D16] p-2.5 flex flex-col justify-between mb-3 overflow-hidden"
-        style={{
-          backgroundImage: `radial-gradient(ellipse 80% 50% at 50% 0%, ${accent}33, transparent 70%)`,
-        }}
-      >
-        <div className="flex items-center justify-between gap-2">
-          <span className="h-1.5 w-14 rounded-xs" style={{ backgroundColor: accent }} />
-          <span className="text-[10px] font-mono text-slate-400">Nuxt Bento</span>
-        </div>
-        <div className="grid grid-cols-12 gap-1.5 flex-1 mt-2">
-          <div className="col-span-7 rounded-sm bg-white/10 border border-white/10 p-1.5 flex flex-col justify-end gap-1">
-            <span className="h-1.5 w-3/4 bg-slate-200/80 rounded-xs" />
-            <span className="h-1 w-1/2 bg-slate-400/60 rounded-xs" />
-          </div>
-          <div className="col-span-5 grid grid-rows-2 gap-1.5">
-            <div className="rounded-sm bg-white/10 border border-white/10" />
-            <div className="rounded-sm bg-white/10 border border-white/10" />
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // 2. Elementor Full-Bleed Alternating Bands Wireframe
-  if (layoutStyle.startsWith('elementor_')) {
-    return (
-      <div className={`h-28 rounded-lg border overflow-hidden flex flex-col mb-3 ${surfaceClass}`}>
-        <div className="px-2.5 py-2 flex items-center justify-between bg-white dark:bg-[#13161C]">
-          <span className="h-1.5 w-16 rounded-xs" style={{ backgroundColor: accent }} />
-          <span className="text-[10px] font-mono text-slate-500">Elementor</span>
-        </div>
-        <div className="px-2.5 py-2 bg-slate-100 dark:bg-[#191E2A] grid grid-cols-12 gap-2 items-center flex-1">
-          <div className="col-span-7 space-y-1">
-            <div className={`h-2 w-4/5 rounded-xs ${primaryBar}`} />
-            <div className={`h-1.5 w-3/5 rounded-xs ${mutedBar}`} />
-          </div>
-          <div className={`col-span-5 h-8 rounded-xs ${cardTile}`} />
-        </div>
-        <div className="px-2.5 py-1.5 flex items-center justify-center" style={{ backgroundColor: accent }}>
-          <span className="h-1.5 w-16 bg-white/90 rounded-xs" />
-        </div>
-      </div>
-    );
-  }
-
-  // 3. PHP Classic 2-Col / 3-Col Boxed Portal Wireframe
-  if (
-    layoutStyle === 'php_classic_portal' ||
-    layoutStyle === 'marketplace_portal' ||
-    layoutStyle === 'php_portal_berita' ||
-    layoutStyle === 'php_katalog_klasik'
-  ) {
-    const is3Col = layoutStyle !== 'php_katalog_klasik';
-    return (
-      <div className="h-28 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-200/70 dark:bg-[#080B12] p-2 flex flex-col mb-3">
-        <div className="flex-1 border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#11151E] flex flex-col overflow-hidden">
-          <div className="h-3.5 px-2 flex items-center justify-between" style={{ backgroundColor: accent }}>
-            <span className="h-1 w-10 bg-white/90" />
-            <span className="text-[9px] font-mono text-white/95">
-              {is3Col ? 'PHP 3-Col' : 'PHP 2-Col'}
-            </span>
-          </div>
-          <div className="flex-1 p-1.5 grid grid-cols-12 gap-1.5">
-            <div className={`col-span-3 p-1 space-y-1 ${cardTile}`}>
-              <div className={`h-1 w-full ${primaryBar}`} />
-              <div className={`h-1 w-4/5 ${mutedBar}`} />
-              <div className={`h-1 w-3/4 ${mutedBar}`} />
-            </div>
-            <div className={`${is3Col ? 'col-span-6' : 'col-span-9'} space-y-1`}>
-              <div className={`h-2 w-3/4 ${primaryBar}`} />
-              <div className="grid grid-cols-2 gap-1">
-                <div className={`h-7 ${cardTile}`} />
-                <div className={`h-7 ${cardTile}`} />
-              </div>
-            </div>
-            {is3Col && (
-              <div className={`col-span-3 p-1 flex flex-col justify-between ${cardTile}`}>
-                <div className={`h-1.5 w-full ${primaryBar}`} />
-                <div className="h-2 w-full" style={{ backgroundColor: accent }} />
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // 4. Koran Broadsheet Newspaper Wireframe
-  if (layoutStyle === 'koran_broadsheet') {
-    return (
-      <div className="h-28 rounded-lg border border-stone-300 bg-[#FBF9F5] p-2.5 flex flex-col justify-between mb-3">
-        <div className="border-b-2 border-stone-900 pb-1 flex items-center justify-between">
-          <span className="text-[10px] font-serif font-bold tracking-widest text-stone-900">
-            HARIAN EDITION
-          </span>
-          <span className="text-[9px] font-mono text-stone-500">Broadsheet</span>
-        </div>
-        <div className="grid grid-cols-12 gap-2 flex-1 pt-1.5">
-          <div className="col-span-7 space-y-1 border-r border-stone-300 pr-1.5">
-            <div className="h-2 w-full bg-stone-900/85" />
-            <div className="h-1.5 w-4/5 bg-stone-500/70" />
-            <div className="h-1 w-full bg-stone-400/60" />
-          </div>
-          <div className="col-span-5 space-y-1">
-            <div className="h-5 bg-stone-300/80" />
-            <div className="h-1 w-4/5 bg-stone-600/70" />
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // 5. Docs / Handbook Sticky Left Sidebar Wireframe
-  if (layoutStyle === 'docs_sidebar' || layoutStyle === 'docs_handbook') {
-    return (
-      <div className={`h-28 rounded-lg border p-2.5 flex flex-col mb-3 ${surfaceClass}`}>
-        <div className="flex items-center justify-between pb-1.5 border-b border-slate-200 dark:border-[#232732]">
-          <span className="h-1.5 w-12 rounded-xs" style={{ backgroundColor: accent }} />
-          <span className="text-[10px] font-mono text-slate-500">Docs Sidebar</span>
-        </div>
-        <div className="grid grid-cols-12 gap-2 flex-1 pt-1.5">
-          <div className="col-span-4 border-r border-slate-200 dark:border-[#232732] pr-1.5 space-y-1">
-            <div className="h-1.5 w-4/5 rounded-xs" style={{ backgroundColor: accent }} />
-            <div className={`h-1 w-full rounded-xs ${mutedBar}`} />
-            <div className={`h-1 w-3/4 rounded-xs ${mutedBar}`} />
-            <div className={`h-1 w-4/5 rounded-xs ${mutedBar}`} />
-          </div>
-          <div className="col-span-8 space-y-1.5">
-            <div className={`h-2 w-3/4 rounded-xs ${primaryBar}`} />
-            <div className={`h-1 w-full rounded-xs ${mutedBar}`} />
-            <div className={`h-1 w-5/6 rounded-xs ${mutedBar}`} />
-            <div className={`h-4 w-full rounded-xs ${cardTile}`} />
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // 6. Neo-Brutalist Wireframe
-  if (layoutStyle.startsWith('neo_brutalist')) {
-    return (
-      <div className="h-28 rounded-lg border-2 border-slate-950 bg-[#FAF7F0] p-2.5 flex flex-col justify-between mb-3">
-        <div className="flex items-center justify-between">
-          <span className="px-1.5 py-0.5 text-[9px] font-mono font-bold text-white" style={{ backgroundColor: accent }}>
-            BRUTALIST
-          </span>
-          <span className="h-2 w-8 border-2 border-slate-950 bg-white" />
-        </div>
-        <div className="grid grid-cols-2 gap-2 mt-1.5">
-          <div className="h-12 bg-white border-2 border-slate-950 shadow-[2px_2px_0_0_#0F172A] p-1.5 space-y-1">
-            <div className="h-1.5 w-3/4 bg-slate-950" />
-            <div className="h-1 w-1/2 bg-slate-500" />
-          </div>
-          <div className="h-12 bg-white border-2 border-slate-950 shadow-[2px_2px_0_0_#0F172A] p-1.5 space-y-1">
-            <div className="h-1.5 w-3/4 bg-slate-950" />
-            <div className="h-2 w-full" style={{ backgroundColor: accent }} />
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // 7. Retro Terminal / Price-List / Weblog Wireframe
-  if (layoutStyle.startsWith('retro_')) {
-    return (
-      <div className="h-28 rounded-lg border border-emerald-500/40 bg-[#070B08] p-2.5 flex flex-col justify-between mb-3 font-mono">
-        <div className="flex items-center justify-between text-[9px]" style={{ color: accent }}>
-          <span>$ index --list</span>
-          <span className="opacity-70">RETRO 1.0</span>
-        </div>
-        <div className="space-y-1 border-t border-emerald-500/25 pt-1.5">
-          {[0, 1, 2].map((r) => (
-            <div key={r} className="flex items-center justify-between gap-2 text-[9px] text-emerald-200/80">
-              <span className="h-1.5 w-2/3 bg-emerald-400/50" />
-              <span className="h-1.5 w-8" style={{ backgroundColor: accent }} />
-            </div>
-          ))}
-        </div>
-      </div>
-    );
-  }
-
-  // 8. Split-Screen Sticky Wireframe
-  if (layoutStyle.startsWith('split_')) {
-    return (
-      <div className={`h-28 rounded-lg border overflow-hidden grid grid-cols-12 mb-3 ${surfaceClass}`}>
-        <div className="col-span-5 bg-white dark:bg-[#11151E] border-r border-slate-200 dark:border-[#232732] p-2 flex flex-col justify-between">
-          <div className="space-y-1">
-            <span className="block h-1.5 w-8 rounded-xs" style={{ backgroundColor: accent }} />
-            <div className={`h-2 w-4/5 rounded-xs ${primaryBar}`} />
-          </div>
-          <div className="space-y-1">
-            <div className={`h-1 w-full rounded-xs ${mutedBar}`} />
-            <div className={`h-1 w-3/4 rounded-xs ${mutedBar}`} />
-          </div>
-        </div>
-        <div className="col-span-7 p-2 flex flex-col justify-between">
-          <span className="text-[9px] font-mono text-slate-500 self-end">Split Sticky</span>
-          <div className="space-y-1.5">
-            <div className={`h-6 rounded-xs ${cardTile}`} />
-            <div className={`h-6 rounded-xs ${cardTile}`} />
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // 9. Editorial Monograph / Boutique Wireframe
-  if (layoutStyle === 'editorial_monograph' || layoutStyle === 'editorial_boutique') {
-    return (
-      <div className="h-28 rounded-lg border border-stone-300 bg-[#FBF9F5] p-2.5 flex flex-col justify-between mb-3">
-        <div className="border-t-2 pt-1 flex items-center justify-between" style={{ borderColor: accent }}>
-          <span className="h-1.5 w-16 bg-stone-900/80" />
-          <span className="text-[9px] font-mono text-stone-500">Editorial</span>
-        </div>
-        <div className="grid grid-cols-2 gap-2">
-          <div className="h-11 bg-[#FFFDF9] border border-stone-300 p-1.5 flex flex-col justify-end">
-            <span className="h-1.5 w-3/4 bg-stone-800/75" />
-          </div>
-          <div className="h-11 bg-[#FFFDF9] border border-stone-300 p-1.5 flex flex-col justify-end">
-            <span className="h-1.5 w-2/3 bg-stone-800/75" />
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // Default Service Wireframes (Classic templates)
-  if (tpl.service === 'business') {
-    const cols = tpl.defaultSettings.catalogColumns;
-    return (
-      <div className={`h-28 rounded-lg border p-3 flex flex-col justify-between mb-3 ${surfaceClass}`}>
-        <div className="flex items-center justify-between gap-2">
-          <span className="h-1.5 w-24 rounded-xs" style={{ backgroundColor: accent }} />
-          <span className={`text-[10px] font-mono ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-            {cols} col · {tpl.defaultSettings.showSku ? 'SKU' : 'Clean'}
-          </span>
-        </div>
-        <div className="space-y-1">
-          <div className={`w-2/3 h-2 rounded-xs ${primaryBar}`} />
-          <div className={`w-1/2 h-1.5 rounded-xs ${mutedBar}`} />
-        </div>
-        <div className={`grid ${cols === 2 ? 'grid-cols-2' : 'grid-cols-3'} gap-1.5`}>
-          {Array.from({ length: cols }).map((_, idx) => (
-            <div key={idx} className={`h-7 rounded-xs p-1 flex flex-col justify-end ${cardTile}`}>
-              <span className="h-1.5 w-full rounded-xs opacity-85" style={{ backgroundColor: accent }} />
-            </div>
-          ))}
-        </div>
-      </div>
-    );
-  }
-
-  if (tpl.service === 'blog') {
-    const layout = tpl.defaultSettings.feedLayout;
-    return (
-      <div className={`h-28 rounded-lg border p-3 flex flex-col justify-between mb-3 ${surfaceClass}`}>
-        <div className="flex items-center justify-between gap-2">
-          <span className="h-1.5 w-16 rounded-xs" style={{ backgroundColor: accent }} />
-          <span className={`text-[10px] font-mono ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-            {layout} · {tpl.theme.fontStyle}
-          </span>
-        </div>
-        {layout === 'list' ? (
-          <div className="space-y-1.5">
-            {[0, 1, 2].map((row) => (
-              <div key={row} className={`h-4 rounded-xs px-1.5 flex items-center justify-between ${cardTile}`}>
-                <span className={`h-1.5 w-3/5 rounded-xs ${primaryBar}`} />
-                <span className={`h-1 w-8 rounded-xs ${mutedBar}`} />
-              </div>
-            ))}
-          </div>
-        ) : layout === 'magazine' ? (
-          <div className="space-y-1.5">
-            <div className={`h-7 rounded-xs p-1.5 flex flex-col justify-center gap-1 ${cardTile}`}>
-              <span className={`h-1.5 w-3/4 rounded-xs ${primaryBar}`} />
-              <span className={`h-1 w-1/2 rounded-xs ${mutedBar}`} />
-            </div>
-            <div className="grid grid-cols-2 gap-1.5">
-              <div className={`h-5 rounded-xs ${cardTile}`} />
-              <div className={`h-5 rounded-xs ${cardTile}`} />
-            </div>
-          </div>
-        ) : (
-          <div className="grid grid-cols-2 gap-1.5">
-            {[0, 1, 2, 3].map((cell) => (
-              <div key={cell} className={`h-6 rounded-xs p-1 flex flex-col justify-center gap-1 ${cardTile}`}>
-                <span className={`h-1.5 w-4/5 rounded-xs ${primaryBar}`} />
-                <span className={`h-1 w-1/2 rounded-xs ${mutedBar}`} />
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  // VZ Web Builder classic wireframe
-  const centered = tpl.defaultSettings.heroVariant === 'centered';
-  return (
-    <div className={`h-28 rounded-lg border p-3 flex flex-col justify-between mb-3 ${surfaceClass}`}>
-      <div className="flex items-center justify-between gap-2">
-        <span className="h-1.5 w-14 rounded-xs" style={{ backgroundColor: accent }} />
-        <span className={`text-[10px] font-mono ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-          {tpl.defaultSettings.heroVariant} · {tpl.defaultSettings.containerWidth}
-        </span>
-      </div>
-      <div className={`space-y-1.5 ${centered ? 'flex flex-col items-center' : ''}`}>
-        <div className={`w-3/4 h-2.5 rounded-xs ${primaryBar}`} />
-        <div className={`w-1/2 h-1.5 rounded-xs ${mutedBar}`} />
-      </div>
-      <div className="grid grid-cols-3 gap-1.5">
-        {[0, 1, 2].map((col) => (
-          <div key={col} className={`h-4 rounded-xs ${cardTile}`} />
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function summarizeTemplateDefaults(tpl: SiteTemplateDefinition, lang: Language): string {
-  const layoutLabel = getLayoutStyleLabel(
-    tpl.service,
-    tpl.defaultSettings.layoutStyle,
-    lang
-  );
-  if (tpl.service === 'builder') {
-    const s = tpl.defaultSettings;
-    return [layoutLabel, s.heroVariant, s.containerWidth].join(' · ');
-  }
-  if (tpl.service === 'business') {
-    const s = tpl.defaultSettings;
-    return [
-      layoutLabel,
-      `${s.catalogColumns} ${lang === 'id' ? 'kolom' : 'cols'}`,
-      s.showSku ? 'SKU' : 'Clean',
-    ].join(' · ');
-  }
-  const s = tpl.defaultSettings;
-  return [
-    layoutLabel,
-    s.feedLayout,
-    s.showRssButton ? 'RSS' : 'No RSS',
-  ].join(' · ');
-}
-
 export function TemplatesThemesPanel({
   lang,
   site,
@@ -485,6 +132,8 @@ export function TemplatesThemesPanel({
 }: TemplatesThemesPanelProps) {
   const [selectedStyleFamily, setSelectedStyleFamily] = useState<'all' | TemplateStyleFamily>('all');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [previewTemplate, setPreviewTemplate] = useState<SiteTemplateDefinition | null>(null);
   const [pendingTemplate, setPendingTemplate] = useState<SiteTemplateDefinition | null>(null);
   const [showDetachDialog, setShowDetachDialog] = useState(false);
   const [communityTemplates, setCommunityTemplates] = useState<CommunityTemplateRecord[]>([]);
@@ -581,13 +230,10 @@ export function TemplatesThemesPanel({
       ? selectedCategory
       : 'all';
 
-  const visibleTemplates = serviceTemplates.filter((t) => {
-    const family = t.styleFamily ?? 'standard';
-    const matchesFamily =
-      selectedStyleFamily === 'all' || family === selectedStyleFamily;
-    const matchesCategory =
-      effectiveCategory === 'all' || t.category === effectiveCategory;
-    return matchesFamily && matchesCategory;
+  const visibleTemplates = filterTemplatesCatalog(serviceTemplates, {
+    query: searchQuery,
+    category: effectiveCategory,
+    styleFamily: selectedStyleFamily,
   });
 
   const activeTemplate = findTemplateForService(site.service, site.templateId);
@@ -897,8 +543,43 @@ export function TemplatesThemesPanel({
             </div>
           </div>
 
-          {/* Style Family Architecture Filter */}
-          <div className="space-y-2">
+          {/* Search & Multi-Filter Controls */}
+          <div className="space-y-2.5">
+            {/* Search Input Bar */}
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+              <div className="relative flex-1">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={
+                    lang === 'id'
+                      ? `Cari dari ${serviceTemplates.length} template ${meta.name} (nama, kategori, gaya layout)...`
+                      : `Search ${serviceTemplates.length} ${meta.name} templates (name, category, layout style)...`
+                  }
+                  aria-label={lang === 'id' ? 'Cari template' : 'Search templates'}
+                  className="w-full pl-8 pr-8 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#13161C] text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-600"
+                />
+                {searchQuery.trim().length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label={lang === 'id' ? 'Bersihkan pencarian' : 'Clear search'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+              <div className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
+                {lang === 'id'
+                  ? `Menampilkan ${visibleTemplates.length} / ${serviceTemplates.length} template`
+                  : `Showing ${visibleTemplates.length} / ${serviceTemplates.length} templates`}
+              </div>
+            </div>
+
+            {/* Style Family Architecture Filter */}
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mr-1 inline-flex items-center gap-1">
                 <LayoutGrid className="w-3 h-3" />
@@ -924,10 +605,7 @@ export function TemplatesThemesPanel({
                   <button
                     key={fam.id}
                     type="button"
-                    onClick={() => {
-                      setSelectedStyleFamily(fam.id);
-                      setSelectedCategory('all');
-                    }}
+                    onClick={() => setSelectedStyleFamily(fam.id)}
                     className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer border transition-colors ${
                       selectedStyleFamily === fam.id
                         ? 'border-slate-900 dark:border-white bg-slate-900 dark:bg-white text-white dark:text-slate-950'
@@ -957,10 +635,7 @@ export function TemplatesThemesPanel({
                 <button
                   key={cat}
                   type="button"
-                  onClick={() => {
-                    setSelectedCategory(cat);
-                    setSelectedStyleFamily('all');
-                  }}
+                  onClick={() => setSelectedCategory(cat)}
                   className={`px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer border transition-colors ${
                     effectiveCategory === cat
                       ? 'border-blue-600 bg-blue-600 text-white'
@@ -974,59 +649,91 @@ export function TemplatesThemesPanel({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {visibleTemplates.map((tpl) => {
-            const isActive = site.templateId === tpl.id;
-            return (
-              <div
-                key={tpl.id}
-                className={`rounded-xl border p-4 flex flex-col justify-between transition-colors ${
-                  isActive
-                    ? 'border-blue-600 bg-blue-600/5 dark:bg-blue-500/10'
-                    : 'border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C]'
-                }`}
-              >
-                <div>
-                  <TemplateWireframePreview tpl={tpl} />
-
-                  <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                    {tpl.category} · {tpl.theme.surfaceMode}
-                  </div>
-                  <h4 className="mt-1 font-display text-sm font-semibold text-slate-900 dark:text-white">
-                    {tpl.name}
-                  </h4>
-                  <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                    {tpl.tagline}
-                  </p>
-                  <p className="mt-2 font-mono text-[10px] text-slate-500 dark:text-slate-400">
-                    {summarizeTemplateDefaults(tpl, lang)}
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setPendingTemplate(tpl)}
-                  className={`mt-4 w-full py-2 px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+        {visibleTemplates.length === 0 ? (
+          <div className="p-8 rounded-xl border border-dashed border-slate-300 dark:border-[#2A303E] bg-white dark:bg-[#13161C] text-center space-y-2.5">
+            <p className="text-xs text-slate-600 dark:text-slate-400">
+              {lang === 'id'
+                ? 'Tidak ada template yang cocok dengan kata kunci atau filter yang dipilih.'
+                : 'No templates match your current search or filter selection.'}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery('');
+                setSelectedCategory('all');
+                setSelectedStyleFamily('all');
+              }}
+              className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
+            >
+              {lang === 'id' ? 'Reset Semua Filter' : 'Reset All Filters'}
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {visibleTemplates.map((tpl) => {
+              const isActive = site.templateId === tpl.id;
+              return (
+                <div
+                  key={tpl.id}
+                  className={`rounded-xl border p-4 flex flex-col justify-between transition-colors ${
                     isActive
-                      ? 'bg-blue-600 text-white'
-                      : 'bg-slate-900 dark:bg-[#232938] hover:bg-blue-600 text-white'
+                      ? 'border-blue-600 bg-blue-600/5 dark:bg-blue-500/10'
+                      : 'border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C]'
                   }`}
                 >
-                  {isActive && <Check className="w-3.5 h-3.5" />}
-                  <span>
-                    {isActive
-                      ? lang === 'id'
-                        ? 'Template Aktif (Opsi Terapkan)'
-                        : 'Active Template (Apply Options)'
-                      : lang === 'id'
-                        ? 'Pilih Template'
-                        : 'Select Template'}
-                  </span>
-                </button>
-              </div>
-            );
-          })}
-        </div>
+                  <div>
+                    <TemplateWireframePreview tpl={tpl} />
+
+                    <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                      {tpl.category} · {tpl.theme.surfaceMode}
+                    </div>
+                    <h4 className="mt-1 font-display text-sm font-semibold text-slate-900 dark:text-white">
+                      {tpl.name}
+                    </h4>
+                    <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                      {tpl.tagline}
+                    </p>
+                    <p className="mt-2 font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                      {summarizeTemplateDefaults(tpl, lang)}
+                    </p>
+                  </div>
+
+                  <div className="mt-4 flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewTemplate(tpl)}
+                      className="px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] hover:border-blue-500 bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                    >
+                      <Eye className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                      <span>{lang === 'id' ? 'Pratinjau Live' : 'Live Preview'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setPendingTemplate(tpl)}
+                      className={`flex-1 py-2 px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                        isActive
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-slate-900 dark:bg-[#232938] hover:bg-blue-600 text-white'
+                      }`}
+                    >
+                      {isActive && <Check className="w-3.5 h-3.5" />}
+                      <span>
+                        {isActive
+                          ? lang === 'id'
+                            ? 'Aktif (Opsi)'
+                            : 'Active (Options)'
+                          : lang === 'id'
+                            ? 'Pilih Template'
+                            : 'Select Template'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       {/* Safe 2-Option Template Switch Confirmation Dialog */}
@@ -2378,6 +2085,23 @@ export function TemplatesThemesPanel({
           </div>
         </div>
       </section>
+
+      <TemplatePreviewModal
+        isOpen={previewTemplate !== null}
+        lang={lang}
+        template={previewTemplate}
+        templatesList={serviceTemplates}
+        activeSelectedId={site.templateId}
+        onClose={() => setPreviewTemplate(null)}
+        onChangePreviewTemplate={(nextTpl) => setPreviewTemplate(nextTpl)}
+        onSelectTemplate={(chosenTpl) => {
+          setPreviewTemplate(null);
+          setPendingTemplate(chosenTpl);
+        }}
+        previewOptions={{
+          existingSite: site,
+        }}
+      />
     </div>
   );
 }

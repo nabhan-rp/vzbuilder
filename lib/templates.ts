@@ -3140,3 +3140,251 @@ export function duplicateBlockAt(
   next.splice(index + 1, 0, cloned);
   return { blocks: next, duplicatedId };
 }
+
+export interface TemplateCatalogFilterOptions {
+  query?: string;
+  category?: string;
+  styleFamily?: 'all' | TemplateStyleFamily;
+}
+
+/**
+ * Pure filtering helper for the 20-per-service template gallery across CreateSiteModal
+ * and TemplatesThemesPanel. Combines styleFamily, category, and free-text query
+ * matching (name, category, tagline, template ID, and layoutStyle).
+ */
+export function filterTemplatesCatalog(
+  templates: readonly SiteTemplateDefinition[],
+  options: TemplateCatalogFilterOptions = {}
+): SiteTemplateDefinition[] {
+  const normalizedQuery = (options.query ?? '').trim().toLowerCase();
+  const category = options.category && options.category.trim() ? options.category.trim() : 'all';
+  const styleFamily = options.styleFamily ?? 'all';
+
+  return templates.filter((tpl) => {
+    const tplFamily = tpl.styleFamily ?? 'standard';
+    if (styleFamily !== 'all' && tplFamily !== styleFamily) {
+      return false;
+    }
+    if (category !== 'all' && tpl.category !== category) {
+      return false;
+    }
+    if (!normalizedQuery) {
+      return true;
+    }
+    const layoutStyle = String(tpl.defaultSettings.layoutStyle ?? 'classic_stack').toLowerCase();
+    const haystack = [
+      tpl.id,
+      tpl.name,
+      tpl.category,
+      tpl.tagline,
+      tplFamily,
+      layoutStyle,
+      tpl.theme.surfaceMode,
+      tpl.theme.fontStyle,
+    ]
+      .join(' ')
+      .toLowerCase();
+    return haystack.includes(normalizedQuery);
+  });
+}
+
+export interface BuildTemplatePreviewSiteOptions {
+  siteName?: string;
+  slug?: string;
+  rootDomain?: SiteProject['rootDomain'];
+  existingSite?: SiteProject | null;
+}
+
+/**
+ * Builds a complete, isolated demo SiteProject snapshot for any of the 60 templates
+ * (20 Web Builder, 20 VZ Business Marketplace, 20 Go-Blog) so users can inspect
+ * a full interactive Desktop & Mobile live preview before selecting or applying a template.
+ */
+export function buildTemplatePreviewSite(
+  template: SiteTemplateDefinition,
+  options: BuildTemplatePreviewSiteOptions = {}
+): SiteProject {
+  const defaultDomain: SiteProject['rootDomain'] =
+    template.service === 'blog'
+      ? 'kaca.blog'
+      : template.service === 'business'
+        ? 'jajanan.online'
+        : 'orgz.top';
+  const rootDomain = options.rootDomain ?? options.existingSite?.rootDomain ?? defaultDomain;
+  const slug =
+    (options.slug && options.slug.trim()) ||
+    options.existingSite?.slug ||
+    template.id.replace(/[^a-z0-9-]/gi, '-').toLowerCase();
+  const hostname = `${slug}.${rootDomain}`;
+  const siteName =
+    (options.siteName && options.siteName.trim()) ||
+    options.existingSite?.name ||
+    template.name;
+  const nowIso = '2026-11-28T10:00:00.000Z';
+
+  const demoPosts: SiteProject['posts'] =
+    options.existingSite && options.existingSite.posts.length > 0
+      ? options.existingSite.posts
+      : template.service === 'blog'
+        ? [
+            {
+              id: 'preview_post_1',
+              slug: 'arsitektur-edge-modern-dan-publikasi-cepat',
+              title: `Mengenal Gaya ${template.name} untuk Publikasi Independen`,
+              excerpt:
+                'Panduan menyusun artikel terstruktur, tipografi nyaman dibaca, serta distribusi RSS otomatis di ekosistem Go-Blog.',
+              content:
+                '## Bab 1: Tipografi & Ritme Baca\n\nTemplate ini dirancang agar pembaca fokus pada gagasan utama tanpa gangguan visual.\n\n- Dukungan Markdown & HTML penuh\n- Pembuatan RSS 2.0 dan Sitemap XML otomatis\n- Penjadwalan artikel terintegrasi Cloudflare Cron',
+              authorName: 'Redaksi Go-Blog',
+              tags: [template.category.toLowerCase(), 'editorial', 'go-blog'],
+              status: 'published',
+              publishedAt: nowIso,
+              scheduledAt: null,
+              source: 'manual',
+              updatedAt: nowIso,
+            },
+            {
+              id: 'preview_post_2',
+              slug: 'catatan-lapangan-dan-riset-produk',
+              title: 'Catatan Lapangan: Merancang Publikasi Digital yang Tahan Lama',
+              excerpt:
+                'Mengapa struktur artikel yang bersih dan metadata OpenGraph yang rapi meningkatkan keterbacaan di berbagai perangkat.',
+              content:
+                'Artikel kedua dalam pratinjau template ini memperlihatkan bagaimana daftar tulisan, waktu baca, dan baris tag bekerja secara harmonis di layar desktop maupun ponsel.',
+              authorName: 'Tim Riset',
+              tags: ['desain', 'riset'],
+              status: 'published',
+              publishedAt: '2026-11-27T09:30:00.000Z',
+              scheduledAt: null,
+              source: 'manual',
+              updatedAt: '2026-11-27T09:30:00.000Z',
+            },
+            {
+              id: 'preview_post_3',
+              slug: 'otomatisasi-jadwal-terbit-mingguan',
+              title: 'Otomatisasi Jadwal Terbit Mingguan Tanpa Server Berat',
+              excerpt:
+                'Tinjauan praktis memanfaatkan antrean auto-posting dan webhook terverifikasi untuk menjaga konsistensi terbitan.',
+              content:
+                'Dengan sistem penjadwalan terpadu, Anda dapat menyiapkan draf lebih awal dan membiarkan sistem menerbitkannya tepat waktu.',
+              authorName: 'Editor Tamu',
+              tags: ['otomasi', 'produktivitas'],
+              status: 'published',
+              publishedAt: '2026-11-26T08:15:00.000Z',
+              scheduledAt: null,
+              source: 'manual',
+              updatedAt: '2026-11-26T08:15:00.000Z',
+            },
+          ]
+        : [];
+
+  const demoProducts: SiteProject['products'] =
+    options.existingSite && options.existingSite.products.length > 0
+      ? options.existingSite.products
+      : template.service === 'business'
+        ? [
+            {
+              id: 'preview_prod_1',
+              sku: 'VZB-001',
+              name: `Paket Unggulan ${template.name}`,
+              category: template.category,
+              priceIdr: 149000,
+              stock: 24,
+              summary:
+                'Produk contoh dengan deskripsi ringkas, indikator stok langsung, dan tombol pemesanan cepat.',
+              checkoutUrl: `https://${hostname}/#checkout`,
+              qrisNote: 'Mendukung pembayaran QRIS & transfer instan',
+              status: 'active',
+              featured: true,
+              publishedAt: nowIso,
+            },
+            {
+              id: 'preview_prod_2',
+              sku: 'VZB-002',
+              name: 'Edisi Spesial Bundling Hemat',
+              category: 'Bundling',
+              priceIdr: 225000,
+              stock: 12,
+              summary:
+                'Paket hemat pilihan pelanggan dengan pengiriman hari yang sama dan garansi resmi.',
+              checkoutUrl: `https://${hostname}/#checkout`,
+              qrisNote: 'Tersedia pengiriman instan & kurir reguler',
+              status: 'active',
+              featured: true,
+              publishedAt: nowIso,
+            },
+            {
+              id: 'preview_prod_3',
+              sku: 'VZB-003',
+              name: 'Starter Kit Reguler',
+              category: template.category,
+              priceIdr: 89000,
+              stock: 40,
+              summary:
+                'Varian ekonomis untuk pelanggan baru yang ingin mencoba kualitas layanan utama kami.',
+              checkoutUrl: `https://${hostname}/#checkout`,
+              qrisNote: 'Stok selalu diperbarui otomatis',
+              status: 'active',
+              featured: false,
+              publishedAt: nowIso,
+            },
+          ]
+        : [];
+
+  const baseSite: SiteProject = {
+    id: `preview_${template.id}`,
+    name: siteName,
+    service: template.service,
+    accountMode: template.service === 'business' ? 'business' : 'personal',
+    slug,
+    rootDomain,
+    hostname,
+    status: 'published',
+    ownerEmail: '',
+    seoTitle: `${siteName} — ${template.category}`,
+    seoDescription: template.tagline,
+    creationMode: 'template',
+    templateId: template.id,
+    theme: { ...template.theme },
+    advancedDesign: {
+      ...DEFAULT_ADVANCED_DESIGN,
+      showSiteHeader: true,
+      showSiteFooter: true,
+    },
+    blocks: template.buildBlocks(siteName, hostname),
+    posts: demoPosts,
+    products: demoProducts,
+    analyticsConfig: {
+      enabled: false,
+      ga4MeasurementId: '',
+      cloudflareBeaconToken: '',
+      umamiWebsiteId: '',
+      umamiScriptUrl: '',
+    },
+    webhookEnabled: false,
+    webhookTokenPreview: '',
+    rssEnabled: template.service === 'blog',
+    monthlyViews: 0,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    publishedAt: nowIso,
+  };
+
+  if (template.service === 'builder') {
+    return {
+      ...baseSite,
+      builderSettings: sanitizeBuilderSettings(template.defaultSettings),
+    };
+  }
+  if (template.service === 'business') {
+    return {
+      ...baseSite,
+      businessSettings: sanitizeBusinessSettings(template.defaultSettings),
+    };
+  }
+  return {
+    ...baseSite,
+    blogSettings: sanitizeBlogSettings(template.defaultSettings),
+  };
+}
+

@@ -178,6 +178,34 @@ export const LEGAL_DOCS: Record<
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: 'v0.7.7-dev',
+    date: '2026-11-29',
+    status: 'under_development',
+    category: 'builder',
+    title: {
+      id: 'Galeri Visual 20 Template per Layanan (Pengganti Dropdown) & Pratinjau Interaktif Desktop/Mobile',
+      en: '20-Template Visual Gallery Picker (Replacing Native Dropdown) & Interactive Desktop/Mobile Live Preview',
+    },
+    summary: {
+      id: 'Mengganti dropdown pemilih template yang terpotong pada layar kecil dengan Galeri Kartu Visual yang dapat digulir penuh untuk ke-20 template di masing-masing dari 3 layanan (total 60 template), dilengkapi filter kategori, filter gaya desain, pencarian kata kunci, tombol Perbesar Galeri, serta modal Pratinjau Live interaktif mode Desktop & Mobile.',
+      en: 'Replaced the native template dropdown that clipped on compact screens with a scrollable Visual Card Gallery for all 20 templates across each of the 3 services (60 templates total), featuring category filters, design style filters, keyword search, an Expand Gallery toggle, and an interactive Desktop & Mobile Live Preview modal.',
+    },
+    items: {
+      id: [
+        'Galeri Kartu Visual di modal Buat Situs Baru menggantikan elemen <select> bawaan OS sehingga seluruh 20 template per layanan (VZ Web Builder, VZ Business Marketplace, dan Go-Blog) dapat digulir naik-turun secara mulus di layar laptop kecil maupun ponsel tanpa terpotong.',
+        'Dilengkapi tombol "Perbesar Galeri" (memperluas modal dari 2 kolom menjadi 3 kolom), kolom pencarian nama/kata kunci, filter gaya arsitektur (Standar, Nuxt Bento, Elementor, PHP Portal, Kreatif), serta filter kategori.',
+        'Modal Pratinjau Interaktif Penuh (TemplatePreviewModal) merender tampilan langsung setiap template lengkap dengan blok, contoh artikel Go-Blog, atau katalog produk Marketplace menggunakan sakelar viewport Desktop (100%) dan Mobile (375px), navigasi Sebelumnya/Berikutnya (←/→), serta tombol "Pakai Template Ini".',
+        'Panel Template & Desain di Studio Editor kini juga dilengkapi kolom pencarian instan serta tombol "Pratinjau Live" pada setiap kartu template sebelum menerapkan perubahan ke situs.',
+      ],
+      en: [
+        'Replaced the native OS <select> in Create Site Modal with a scrollable Visual Card Gallery so all 20 templates per service (VZ Web Builder, VZ Business Marketplace, and Go-Blog) scroll smoothly on compact laptops and mobile screens without clipping.',
+        'Added an "Expand Gallery" toggle (widening the modal from a 2-column to a 3-column grid), instant keyword search, style family filters (Standard, Nuxt Bento, Elementor, PHP Portal, Creative), and category filters.',
+        'Built a full interactive TemplatePreviewModal rendering a live demo of each template with sample blocks, Go-Blog articles, or Marketplace products, complete with a Desktop (100%) & Mobile (375px) viewport switcher, Prev/Next (←/→) navigation, and a primary "Use This Template" action.',
+        'Enhanced the Studio Editor Templates & Themes tab with instant keyword search and a "Live Preview" button on every template card prior to applying template changes.',
+      ],
+    },
+  },
+  {
     version: 'v0.7.6-dev',
     date: '2026-11-28',
     status: 'under_development',

@@ -106,8 +106,10 @@ import {
 } from './serviceBrand';
 import {
   applyTemplateToSite,
+  buildTemplatePreviewSite,
   detachTemplateToScratch,
   duplicateBlockAt,
+  filterTemplatesCatalog,
   findTemplateForService,
   getTemplateCategoriesForService,
   getTemplatesForService,
@@ -3821,12 +3823,94 @@ test('v0.7.6-dev: Draft preview access control prevents anonymous/non-owner leak
     resetIsolateMemoryStoreForTests();
   }
 
-  // 11. Top changelog entry is v0.7.6-dev
-  assert.equal(CHANGELOG_ENTRIES[0].version, 'v0.7.6-dev');
+  // 11. Changelog includes v0.7.6-dev
+  assert.ok(CHANGELOG_ENTRIES.some((e) => e.version === 'v0.7.6-dev'));
 });
 
+test('v0.7.7-dev template gallery filterTemplatesCatalog & buildTemplatePreviewSite cover all 60 templates across 3 services', () => {
+  for (const service of ['builder', 'business', 'blog'] as const) {
+    const allForService = getTemplatesForService(service);
+    assert.equal(allForService.length, 20, `Expected 20 templates for ${service}`);
 
+    // Default filter returns all 20 templates without clipping
+    const unfiltered = filterTemplatesCatalog(allForService);
+    assert.equal(unfiltered.length, 20);
 
+    // Filter by each styleFamily matches exact count
+    for (const family of [
+      'standard',
+      'elementor',
+      'nuxt',
+      'php_classic',
+      'editorial_docs',
+      'brutalist_retro',
+      'split',
+    ] as const) {
+      const byFamily = filterTemplatesCatalog(allForService, { styleFamily: family });
+      assert.ok(byFamily.length >= 1, `Expected at least 1 template in ${service} for family ${family}`);
+      assert.ok(
+        byFamily.every((t) => (t.styleFamily ?? 'standard') === family),
+        `All filtered templates in ${service} must belong to family ${family}`
+      );
+    }
 
+    // Filter by category
+    const categories = getTemplateCategoriesForService(service);
+    assert.ok(categories.length >= 4);
+    for (const category of categories) {
+      const byCat = filterTemplatesCatalog(allForService, { category });
+      assert.ok(byCat.length >= 1);
+      assert.ok(byCat.every((t) => t.category === category));
+    }
 
+    // Search query matches template name, tagline, or layout style
+    const sampleTpl = allForService[15];
+    const byNameQuery = filterTemplatesCatalog(allForService, {
+      query: sampleTpl.name.slice(0, 6).toUpperCase(),
+    });
+    assert.ok(byNameQuery.some((t) => t.id === sampleTpl.id));
 
+    // Combined styleFamily + category + query filter
+    const combined = filterTemplatesCatalog(allForService, {
+      styleFamily: sampleTpl.styleFamily ?? 'standard',
+      category: sampleTpl.category,
+      query: sampleTpl.name.slice(0, 5),
+    });
+    assert.ok(combined.some((t) => t.id === sampleTpl.id));
+
+    // Non-matching search returns empty array cleanly
+    const noMatch = filterTemplatesCatalog(allForService, {
+      query: '__tidak_ada_template_xyz_999__',
+    });
+    assert.equal(noMatch.length, 0);
+
+    // Build interactive live preview site snapshot for sample template
+    const previewSite = buildTemplatePreviewSite(sampleTpl, {
+      siteName: `Demo ${sampleTpl.name}`,
+      slug: 'pratinjau-demo',
+    });
+    assert.equal(previewSite.service, service);
+    assert.equal(previewSite.templateId, sampleTpl.id);
+    assert.equal(previewSite.name, `Demo ${sampleTpl.name}`);
+    assert.equal(previewSite.analyticsConfig?.enabled, false);
+    assert.ok(previewSite.blocks.length >= 2, `Preview site for ${sampleTpl.id} should have starter blocks`);
+
+    if (service === 'builder') {
+      assert.ok(previewSite.builderSettings);
+      assert.equal(previewSite.businessSettings, undefined);
+      assert.equal(previewSite.blogSettings, undefined);
+    } else if (service === 'business') {
+      assert.ok(previewSite.businessSettings);
+      assert.equal(previewSite.builderSettings, undefined);
+      assert.equal(previewSite.blogSettings, undefined);
+      assert.ok(previewSite.products.length >= 3);
+    } else {
+      assert.ok(previewSite.blogSettings);
+      assert.equal(previewSite.builderSettings, undefined);
+      assert.equal(previewSite.businessSettings, undefined);
+      assert.ok(previewSite.posts.length >= 3);
+    }
+  }
+
+  assert.equal(CHANGELOG_ENTRIES[0].version, 'v0.7.7-dev');
+});

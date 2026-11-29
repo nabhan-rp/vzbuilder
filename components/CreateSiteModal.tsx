@@ -2,7 +2,20 @@
 
 import Image from 'next/image';
 import { useEffect, useState } from 'react';
-import { Code2, Layers, LayoutTemplate, Lock, X } from 'lucide-react';
+import {
+  Check,
+  Code2,
+  Eye,
+  Layers,
+  LayoutGrid,
+  LayoutTemplate,
+  Lock,
+  Maximize2,
+  Minimize2,
+  Search,
+  X,
+} from 'lucide-react';
+import { STYLE_FAMILY_OPTIONS } from '@/lib/creativeTemplates';
 import {
   getAllowedDomainsForService,
   sanitizeSlug,
@@ -11,7 +24,12 @@ import {
 import { UI_COPY } from '@/lib/i18n';
 import { writeCachedLegalConsent } from '@/lib/legalConsent';
 import { SERVICE_BRANDS } from '@/lib/serviceBrand';
-import { getTemplatesForService } from '@/lib/templates';
+import {
+  filterTemplatesCatalog,
+  getTemplateCategoriesForService,
+  getTemplatesForService,
+  type SiteTemplateDefinition,
+} from '@/lib/templates';
 import type {
   BuilderAccountMode,
   Language,
@@ -21,10 +39,16 @@ import type {
   SiteProject,
   SiteStatus,
   SubdomainAvailabilityResult,
+  TemplateStyleFamily,
   WildcardRootDomain,
 } from '@/lib/types';
 import { LegalConsentScrollBox } from './LegalConsentScrollBox';
 import { SubdomainAvailabilityStatus } from './SubdomainAvailabilityStatus';
+import {
+  summarizeTemplateDefaults,
+  TemplatePreviewModal,
+  TemplateWireframePreview,
+} from './TemplatePreviewModal';
 
 interface CreateSiteModalProps {
   isOpen: boolean;
@@ -77,6 +101,14 @@ export function CreateSiteModal({
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>(
     initialTemplates[0]?.id ?? ''
   );
+  const [templateSearchQuery, setTemplateSearchQuery] = useState('');
+  const [templateStyleFilter, setTemplateStyleFilter] = useState<'all' | TemplateStyleFamily>(
+    'all'
+  );
+  const [templateCategoryFilter, setTemplateCategoryFilter] = useState<string>('all');
+  const [isGalleryExpanded, setIsGalleryExpanded] = useState(false);
+  const [previewTemplate, setPreviewTemplate] = useState<SiteTemplateDefinition | null>(null);
+
   const [name, setName] = useState('');
   const [slug, setSlug] = useState(presetSlug ? sanitizeSlug(presetSlug) : '');
   const [slugTouched, setSlugTouched] = useState(Boolean(presetSlug));
@@ -92,7 +124,7 @@ export function CreateSiteModal({
   const [serverError, setServerError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || previewTemplate) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !submitting) {
         onClose();
@@ -100,15 +132,31 @@ export function CreateSiteModal({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, submitting, onClose]);
+  }, [isOpen, previewTemplate, submitting, onClose]);
 
   const effectiveService: ServiceType =
     service === 'builder' && accountMode === 'business' ? 'business' : service;
   const domainRules = getAllowedDomainsForService(effectiveService, accountMode);
   const serviceTemplates = getTemplatesForService(effectiveService);
+  const serviceCategories = getTemplateCategoriesForService(effectiveService);
+  const effectiveCategoryFilter =
+    templateCategoryFilter === 'all' || serviceCategories.includes(templateCategoryFilter)
+      ? templateCategoryFilter
+      : 'all';
+
   const effectiveTemplateId = serviceTemplates.some((tpl) => tpl.id === selectedTemplateId)
     ? selectedTemplateId
     : (serviceTemplates[0]?.id ?? '');
+  const selectedTemplate =
+    serviceTemplates.find((tpl) => tpl.id === effectiveTemplateId) ??
+    serviceTemplates[0] ??
+    null;
+
+  const filteredTemplates = filterTemplatesCatalog(serviceTemplates, {
+    query: templateSearchQuery,
+    category: effectiveCategoryFilter,
+    styleFamily: templateStyleFilter,
+  });
 
   const handleSelectService = (nextService: ServiceType) => {
     const nextMode: BuilderAccountMode =
@@ -119,6 +167,9 @@ export function CreateSiteModal({
     setAccountMode(nextMode);
     setRootDomain(rules.defaultDomain);
     setSelectedTemplateId(nextTemplates[0]?.id ?? '');
+    setTemplateSearchQuery('');
+    setTemplateStyleFilter('all');
+    setTemplateCategoryFilter('all');
     setServerError(null);
   };
 
@@ -129,6 +180,9 @@ export function CreateSiteModal({
     const nextTemplates = getTemplatesForService(resolvedService);
     setRootDomain(rules.defaultDomain);
     setSelectedTemplateId(nextTemplates[0]?.id ?? '');
+    setTemplateSearchQuery('');
+    setTemplateStyleFilter('all');
+    setTemplateCategoryFilter('all');
     setServerError(null);
   };
 
@@ -214,14 +268,28 @@ export function CreateSiteModal({
     }
   };
 
+  const serviceDisplayName =
+    effectiveService === 'blog'
+      ? 'Go-Blog'
+      : effectiveService === 'business'
+        ? 'Marketplace'
+        : 'Web Builder';
+
+  const modalWidthClass =
+    startMode === 'template' && isGalleryExpanded
+      ? 'w-[min(980px,calc(100vw-1.5rem))]'
+      : 'w-[min(680px,calc(100vw-1.5rem))]';
+
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-2 sm:p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-label={t.title}
     >
-      <div className="w-[min(576px,calc(100vw-1.5rem))] rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] p-4 sm:p-6 space-y-4 sm:space-y-5 my-4 sm:my-8 max-h-[90vh] overflow-y-auto overflow-x-hidden">
+      <div
+        className={`${modalWidthClass} rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] p-4 sm:p-6 space-y-4 sm:space-y-5 my-3 sm:my-6 max-h-[92vh] overflow-y-auto overflow-x-hidden transition-all`}
+      >
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <h2 className="font-display text-base sm:text-lg font-bold text-slate-900 dark:text-white">
@@ -324,7 +392,7 @@ export function CreateSiteModal({
             </div>
           )}
 
-          {/* Step 2: Start from Scratch (DIY Default) vs Service-Isolated Template */}
+          {/* Step 2: Start from Scratch (DIY Default) vs Service-Isolated Visual Template Gallery */}
           <div className="space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
@@ -381,14 +449,8 @@ export function CreateSiteModal({
                 </div>
                 <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-400 leading-snug">
                   {lang === 'id'
-                    ? `Koleksi khusus ${
-                        effectiveService === 'blog'
-                          ? 'Go-Blog'
-                          : effectiveService === 'business'
-                            ? 'Marketplace'
-                            : 'Web Builder'
-                      } dengan blok siap pakai.`
-                    : 'Service-isolated starter layouts with ready-to-edit sections.'}
+                    ? `Galeri visual ${serviceDisplayName} dengan pratinjau interaktif Desktop & Mobile.`
+                    : 'Visual starter gallery with interactive Desktop & Mobile live preview.'}
                 </p>
               </button>
             </div>
@@ -478,38 +540,290 @@ export function CreateSiteModal({
                 </div>
               </div>
             ) : (
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label
-                    htmlFor="create-site-template"
-                    className="block text-xs font-medium text-slate-700 dark:text-slate-200"
+              /* Scrollable Visual Template Gallery (replaces clipped native <select> dropdown) */
+              <div className="p-3 sm:p-4 rounded-xl border border-slate-200 dark:border-[#232732] bg-[#FAFAFA] dark:bg-[#0B0D11] space-y-3">
+                {/* Gallery Header + Expand Toggle */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
+                      <LayoutTemplate className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                      <span>
+                        {lang === 'id'
+                          ? `Galeri Template ${serviceDisplayName} (${filteredTemplates.length}/${serviceTemplates.length})`
+                          : `${serviceDisplayName} Template Gallery (${filteredTemplates.length}/${serviceTemplates.length})`}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {lang === 'id'
+                        ? 'Gulir kartu di bawah, saring sesuai gaya, atau klik Pratinjau untuk melihat tampilan penuh Desktop & Mobile.'
+                        : 'Scroll the cards below, filter by style, or click Preview for a full Desktop & Mobile live demo.'}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setIsGalleryExpanded((prev) => !prev)}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#13161C] hover:border-blue-500 text-[11px] font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    {lang === 'id'
-                      ? `Pilih Template ${
-                          effectiveService === 'blog'
-                            ? 'Go-Blog'
-                            : effectiveService === 'business'
-                              ? 'Marketplace'
-                              : 'Web Builder'
-                        }`
-                      : 'Select Starter Template'}
-                  </label>
-                  <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
-                    {lang === 'id' ? 'Setelan terpisah per layanan' : 'Isolated per service'}
-                  </span>
+                    {isGalleryExpanded ? (
+                      <>
+                        <Minimize2 className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                        <span>{lang === 'id' ? 'Ringkaskan Galeri' : 'Compact Gallery'}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Maximize2 className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                        <span>{lang === 'id' ? 'Perbesar Galeri' : 'Expand Gallery'}</span>
+                      </>
+                    )}
+                  </button>
                 </div>
-                <select
-                  id="create-site-template"
-                  value={effectiveTemplateId}
-                  onChange={(e) => setSelectedTemplateId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
-                >
-                  {serviceTemplates.map((tpl) => (
-                    <option key={tpl.id} value={tpl.id}>
-                      {tpl.name} — {tpl.category}
-                    </option>
-                  ))}
-                </select>
+
+                {/* Selected Template Summary Banner */}
+                {selectedTemplate && (
+                  <div className="p-2.5 rounded-lg border border-blue-200 dark:border-blue-900/50 bg-blue-50/70 dark:bg-blue-950/25 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className="w-3 h-3 rounded-xs shrink-0"
+                        style={{ backgroundColor: selectedTemplate.theme.accentHex }}
+                        aria-hidden="true"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                          {lang === 'id' ? 'Dipilih: ' : 'Selected: '}
+                          {selectedTemplate.name}
+                        </div>
+                        <div className="font-mono text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                          {selectedTemplate.category} · {summarizeTemplateDefaults(selectedTemplate, lang)}
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setPreviewTemplate(selectedTemplate)}
+                      className="px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Eye className="w-3 h-3" />
+                      <span>{lang === 'id' ? 'Pratinjau Live' : 'Live Preview'}</span>
+                    </button>
+                  </div>
+                )}
+
+                {/* Search Input + Style Family Filter + Category Filter */}
+                <div className="space-y-2">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={templateSearchQuery}
+                      onChange={(e) => setTemplateSearchQuery(e.target.value)}
+                      placeholder={
+                        lang === 'id'
+                          ? `Cari dari ${serviceTemplates.length} template ${serviceDisplayName} (nama, kategori, bento, koran, dll.)...`
+                          : `Search ${serviceTemplates.length} ${serviceDisplayName} templates (name, category, layout)...`
+                      }
+                      aria-label={lang === 'id' ? 'Cari nama template' : 'Search templates'}
+                      className="w-full pl-8 pr-8 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#13161C] text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                    {templateSearchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setTemplateSearchQuery('')}
+                        aria-label={lang === 'id' ? 'Bersihkan pencarian' : 'Clear search'}
+                        className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Style Family Horizontal Filter Bar */}
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                    <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400 inline-flex items-center gap-1 shrink-0 mr-0.5">
+                      <LayoutGrid className="w-3 h-3" />
+                      <span>{lang === 'id' ? 'Gaya:' : 'Style:'}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setTemplateStyleFilter('all')}
+                      className={`px-2 py-1 rounded-md text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer border transition-colors ${
+                        templateStyleFilter === 'all'
+                          ? 'border-slate-900 dark:border-white bg-slate-900 dark:bg-white text-white dark:text-slate-950'
+                          : 'border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#13161C] text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {lang === 'id'
+                        ? `Semua Gaya (${serviceTemplates.length})`
+                        : `All Styles (${serviceTemplates.length})`}
+                    </button>
+                    {STYLE_FAMILY_OPTIONS.map((fam) => {
+                      const count = serviceTemplates.filter(
+                        (tpl) => (tpl.styleFamily ?? 'standard') === fam.id
+                      ).length;
+                      if (count === 0) return null;
+                      return (
+                        <button
+                          key={fam.id}
+                          type="button"
+                          onClick={() => setTemplateStyleFilter(fam.id)}
+                          className={`px-2 py-1 rounded-md text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer border transition-colors ${
+                            templateStyleFilter === fam.id
+                              ? 'border-slate-900 dark:border-white bg-slate-900 dark:bg-white text-white dark:text-slate-950'
+                              : 'border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#13161C] text-slate-600 dark:text-slate-300'
+                          }`}
+                        >
+                          {lang === 'id' ? fam.labelId : fam.labelEn} ({count})
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Category Horizontal Filter Bar */}
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                    <button
+                      type="button"
+                      onClick={() => setTemplateCategoryFilter('all')}
+                      className={`px-2 py-1 rounded-md text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer border transition-colors ${
+                        effectiveCategoryFilter === 'all'
+                          ? 'border-blue-600 bg-blue-600 text-white'
+                          : 'border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#13161C] text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {lang === 'id' ? 'Semua Kategori' : 'All Categories'}
+                    </button>
+                    {serviceCategories.map((cat) => (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setTemplateCategoryFilter(cat)}
+                        className={`px-2 py-1 rounded-md text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer border transition-colors ${
+                          effectiveCategoryFilter === cat
+                            ? 'border-blue-600 bg-blue-600 text-white'
+                            : 'border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#13161C] text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {cat}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Scrollable Mini Template Card Grid (Never clips on small desktop or mobile viewports) */}
+                {filteredTemplates.length === 0 ? (
+                  <div className="p-6 rounded-lg border border-dashed border-slate-300 dark:border-[#2A303E] text-center space-y-2">
+                    <p className="text-xs text-slate-600 dark:text-slate-400">
+                      {lang === 'id'
+                        ? 'Tidak ada template yang cocok dengan filter atau kata kunci pencarian Anda.'
+                        : 'No templates match your current filter or search query.'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTemplateSearchQuery('');
+                        setTemplateStyleFilter('all');
+                        setTemplateCategoryFilter('all');
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      {lang === 'id'
+                        ? `Tampilkan Semua ${serviceTemplates.length} Template`
+                        : `Show All ${serviceTemplates.length} Templates`}
+                    </button>
+                  </div>
+                ) : (
+                  <div
+                    role="listbox"
+                    aria-label={
+                      lang === 'id'
+                        ? `Daftar template ${serviceDisplayName}`
+                        : `${serviceDisplayName} templates list`
+                    }
+                    className={`grid ${
+                      isGalleryExpanded
+                        ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 max-h-[420px]'
+                        : 'grid-cols-1 sm:grid-cols-2 max-h-[300px] sm:max-h-[340px]'
+                    } gap-2.5 overflow-y-auto pr-1`}
+                  >
+                    {filteredTemplates.map((tpl) => {
+                      const isSelected = tpl.id === effectiveTemplateId;
+                      return (
+                        <div
+                          key={tpl.id}
+                          role="option"
+                          aria-selected={isSelected}
+                          onClick={() => setSelectedTemplateId(tpl.id)}
+                          className={`rounded-xl border p-3 flex flex-col justify-between transition-colors cursor-pointer ${
+                            isSelected
+                              ? 'border-2 border-blue-600 bg-blue-600/5 dark:bg-blue-500/10'
+                              : 'border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] hover:border-slate-300 dark:hover:border-[#394154]'
+                          }`}
+                        >
+                          <div>
+                            <TemplateWireframePreview tpl={tpl} compact={!isGalleryExpanded} />
+                            <div className="flex items-center justify-between gap-1.5">
+                              <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                                {tpl.category} · {tpl.theme.surfaceMode}
+                              </span>
+                              {isSelected && (
+                                <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-blue-600 dark:text-blue-400 shrink-0">
+                                  <Check className="w-3 h-3" />
+                                  <span>{lang === 'id' ? 'Dipilih' : 'Selected'}</span>
+                                </span>
+                              )}
+                            </div>
+                            <h4 className="mt-0.5 font-display text-xs font-bold text-slate-900 dark:text-white leading-snug">
+                              {tpl.name}
+                            </h4>
+                            <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-400 line-clamp-2 leading-snug">
+                              {tpl.tagline}
+                            </p>
+                            <p className="mt-1.5 font-mono text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                              {summarizeTemplateDefaults(tpl, lang)}
+                            </p>
+                          </div>
+
+                          <div className="mt-3 pt-2 border-t border-slate-100 dark:border-[#1E2330] flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setPreviewTemplate(tpl);
+                              }}
+                              className="flex-1 py-1.5 px-2.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-slate-50 dark:bg-[#191E2A] hover:border-blue-500 text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                            >
+                              <Eye className="w-3 h-3 text-blue-600 dark:text-blue-400" />
+                              <span>{lang === 'id' ? 'Pratinjau' : 'Preview'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedTemplateId(tpl.id);
+                              }}
+                              className={`flex-1 py-1.5 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                                isSelected
+                                  ? 'bg-blue-600 text-white'
+                                  : 'bg-slate-900 dark:bg-[#232938] hover:bg-blue-600 text-white'
+                              }`}
+                            >
+                              {isSelected && <Check className="w-3 h-3" />}
+                              <span>
+                                {isSelected
+                                  ? lang === 'id'
+                                    ? 'Aktif'
+                                    : 'Active'
+                                  : lang === 'id'
+                                    ? 'Pilih'
+                                    : 'Select'}
+                              </span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -715,6 +1029,28 @@ export function CreateSiteModal({
           </div>
         </form>
       </div>
+
+      {/* Full-Screen Interactive Desktop & Mobile Template Preview Modal */}
+      <TemplatePreviewModal
+        isOpen={Boolean(previewTemplate)}
+        lang={lang}
+        template={previewTemplate}
+        templatesList={filteredTemplates.length > 0 ? filteredTemplates : serviceTemplates}
+        activeSelectedId={effectiveTemplateId}
+        previewOptions={{
+          siteName: name.trim() || undefined,
+          slug: slug.trim() || undefined,
+          rootDomain,
+        }}
+        onChangePreviewTemplate={(nextTpl) => setPreviewTemplate(nextTpl)}
+        onSelectTemplate={(chosenTpl) => {
+          setStartMode('template');
+          setSelectedTemplateId(chosenTpl.id);
+          setPreviewTemplate(null);
+        }}
+        onClose={() => setPreviewTemplate(null)}
+      />
     </div>
   );
 }
+
