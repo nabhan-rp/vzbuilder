@@ -4,6 +4,7 @@ import {
   buildTenantJsonLd,
   buildTenantRssXml,
   buildTenantSitemapXml,
+  buildVzLinksUpstreamHeaders,
   checkReservedSubdomainGuard,
   DEFAULT_BLOG_DAILY_FAIR_USE_LIMIT,
   evaluateBlogPostQuota,
@@ -3912,5 +3913,37 @@ test('v0.7.7-dev template gallery filterTemplatesCatalog & buildTemplatePreviewS
     }
   }
 
-  assert.equal(CHANGELOG_ENTRIES[0].version, 'v0.7.7-dev');
+  assert.ok(CHANGELOG_ENTRIES.some((e) => e.version === 'v0.7.7-dev'));
+});
+
+test('v0.7.8-dev shortlink upstream headers forward Authorization, HTTPS Origin, Referer, X-VZ-Actor-Email, and X-VZ-Ecosystem-Key to links.vz.gay', () => {
+  // 1. Authenticated SSO request from https://builder.vz.gay with Bearer token and ecosystem key
+  const fullHeaders = buildVzLinksUpstreamHeaders({
+    actorEmail: 'nabhanraflipratama.publik@gmail.com',
+    incomingAuthHeader: 'Bearer eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.test',
+    incomingOrigin: 'https://business.vz.gay',
+    ecosystemApiKey: 'vzek_live_secret_123',
+  });
+  assert.equal(fullHeaders['Content-Type'], 'application/json');
+  assert.equal(fullHeaders.Accept, 'application/json');
+  assert.equal(fullHeaders.Origin, 'https://business.vz.gay');
+  assert.equal(fullHeaders.Referer, 'https://builder.vz.gay/');
+  assert.equal(fullHeaders['X-VZ-Actor-Email'], 'nabhanraflipratama.publik@gmail.com');
+  assert.equal(fullHeaders.Authorization, 'Bearer eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.test');
+  assert.equal(fullHeaders['X-VZ-Ecosystem-Key'], 'vzek_live_secret_123');
+
+  // 2. Non-HTTPS or missing incoming origin falls back to https://builder.vz.gay and omits empty optional headers
+  const fallbackHeaders = buildVzLinksUpstreamHeaders({
+    actorEmail: 'Nabhan@VZ.GAY',
+    incomingAuthHeader: '   ',
+    incomingOrigin: 'http://localhost:3000',
+    ecosystemApiKey: '',
+  });
+  assert.equal(fallbackHeaders.Origin, 'https://builder.vz.gay');
+  assert.equal(fallbackHeaders.Referer, 'https://builder.vz.gay/');
+  assert.equal(fallbackHeaders['X-VZ-Actor-Email'], 'nabhan@vz.gay');
+  assert.equal('Authorization' in fallbackHeaders, false);
+  assert.equal('X-VZ-Ecosystem-Key' in fallbackHeaders, false);
+
+  assert.equal(CHANGELOG_ENTRIES[0].version, 'v0.7.8-dev');
 });

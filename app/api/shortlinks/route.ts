@@ -3,6 +3,7 @@ import { resolveRequestActor } from '@/lib/auth0ServerAuth';
 import { sanitizeSlug, validateShortlinkTargetUrl } from '@/lib/domainRules';
 import {
   hydrateWorkspaceStoreFromEdge,
+  syncSiteToCloudflareEdge,
   writeWorkspaceStore,
 } from '@/lib/serverStore';
 import { canActorEditSite, canActorViewSite } from '@/lib/tenantVisibility';
@@ -112,14 +113,29 @@ export async function POST(req: NextRequest) {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 10_000);
 
+    const incomingAuthHeader = req.headers.get('authorization')?.trim() || '';
+    const incomingOrigin = req.headers.get('origin')?.trim() || 'https://builder.vz.gay';
+    const ecosystemApiKey = (process.env.VZ_ECOSYSTEM_API_KEY || '').trim();
+
+    const upstreamHeaders: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      Origin: incomingOrigin.startsWith('https://') ? incomingOrigin : 'https://builder.vz.gay',
+      Referer: 'https://builder.vz.gay/',
+      'X-VZ-Actor-Email': actor.email,
+    };
+    if (incomingAuthHeader) {
+      upstreamHeaders.Authorization = incomingAuthHeader;
+    }
+    if (ecosystemApiKey) {
+      upstreamHeaders['X-VZ-Ecosystem-Key'] = ecosystemApiKey;
+    }
+
     let upstreamRes: Response;
     try {
       upstreamRes = await fetch(VZ_LINKS_SHORTLINK_ENDPOINT, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
+        headers: upstreamHeaders,
         body: JSON.stringify({
           targetUrl: validation.normalizedUrl,
           customSlug: cleanedSlug || undefined,
@@ -195,6 +211,7 @@ export async function POST(req: NextRequest) {
         site.shortUrl = entry.shortUrl;
       }
       store.sites[targetSiteIndex] = site;
+      await syncSiteToCloudflareEdge(site);
     }
 
     writeWorkspaceStore(store);

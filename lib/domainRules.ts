@@ -641,6 +641,41 @@ export function validateShortlinkTargetUrl(rawUrl: string): {
   }
 }
 
+export interface BuildVzLinksUpstreamHeadersInput {
+  actorEmail: string;
+  incomingAuthHeader?: string | null;
+  incomingOrigin?: string | null;
+  ecosystemApiKey?: string | null;
+}
+
+/**
+ * Builds the server-to-server request headers forwarded from VZ Builder
+ * (`app/api/shortlinks/route.ts`) to `https://links.vz.gay/api/links/shortlinks`
+ * so authenticated SSO users bypass Turnstile and bind shortlink ownership (`ownerUser`).
+ */
+export function buildVzLinksUpstreamHeaders(
+  input: BuildVzLinksUpstreamHeadersInput
+): Record<string, string> {
+  const incomingAuthHeader = (input.incomingAuthHeader ?? '').trim();
+  const incomingOrigin = (input.incomingOrigin ?? '').trim() || 'https://builder.vz.gay';
+  const ecosystemApiKey = (input.ecosystemApiKey ?? '').trim();
+
+  const upstreamHeaders: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+    Origin: incomingOrigin.startsWith('https://') ? incomingOrigin : 'https://builder.vz.gay',
+    Referer: 'https://builder.vz.gay/',
+    'X-VZ-Actor-Email': input.actorEmail.trim().toLowerCase(),
+  };
+  if (incomingAuthHeader) {
+    upstreamHeaders.Authorization = incomingAuthHeader;
+  }
+  if (ecosystemApiKey) {
+    upstreamHeaders['X-VZ-Ecosystem-Key'] = ecosystemApiKey;
+  }
+  return upstreamHeaders;
+}
+
 /**
  * Allows only safe raster image URLs (internal media proxy, local assets, https URLs,
  * or safe non-SVG raster data URIs). Explicitly blocks javascript: and image/svg+xml.

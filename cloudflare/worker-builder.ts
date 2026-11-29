@@ -69,6 +69,7 @@ interface WorkerEnv {
   BREVO_SENDER_NAME?: string;
   BREVO_MODERATION_RECIPIENTS?: string;
   ABUSE_OWNER_EMAIL?: string;
+  VZ_ECOSYSTEM_API_KEY?: string;
 }
 
 interface ScheduledEventLike {
