@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -14,6 +14,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { WILDCARD_DOMAINS } from '@/lib/domainRules';
+import { fetchSubdomainAvailabilityWithRetry } from '@/lib/subdomainClient';
 import type {
   Language,
   ServiceType,
@@ -28,6 +29,14 @@ interface SubdomainCheckerWidgetProps {
     slug: string;
     rootDomain: WildcardRootDomain;
   }) => void;
+}
+
+interface SubdomainWidgetErrorState {
+  message: string;
+  statusCode: number | null;
+  errorCode: string;
+  technicalReason: string;
+  retried: boolean;
 }
 
 function inferServiceForRootDomain(rootDomain: WildcardRootDomain): ServiceType {
@@ -45,26 +54,41 @@ export function SubdomainCheckerWidget({
   const [rootDomain, setRootDomain] = useState<WildcardRootDomain>('kaca.blog');
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState<SubdomainAvailabilityResult | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [errorState, setErrorState] = useState<SubdomainWidgetErrorState | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
 
   const runProbe = async (
     targetSlug: string,
     targetRoot: WildcardRootDomain,
-    forceFresh: boolean = true
+    forceFresh: boolean = false
   ) => {
     const trimmed = targetSlug.trim();
     if (!trimmed) {
-      setError(
-        isId
+      setErrorState({
+        message: isId
           ? 'Masukkan nama subdomain yang ingin diperiksa.'
-          : 'Enter a subdomain slug to check.'
-      );
+          : 'Enter a subdomain slug to check.',
+        statusCode: null,
+        errorCode: 'EMPTY_SLUG',
+        technicalReason: '',
+        retried: false,
+      });
       setResult(null);
       return;
     }
 
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     setChecking(true);
-    setError(null);
+    setErrorState(null);
     try {
       const qs = new URLSearchParams({
         slug: trimmed,
@@ -73,31 +97,40 @@ export function SubdomainCheckerWidget({
       if (forceFresh) {
         qs.set('fresh', '1');
       }
-      const res = await fetch(`/api/subdomains/check?${qs.toString()}`, {
-        method: 'GET',
-        cache: 'no-store',
+
+      const response = await fetchSubdomainAvailabilityWithRetry({
+        query: qs,
+        lang,
+        signal: controller.signal,
       });
-      const data = (await res.json()) as SubdomainAvailabilityResult & { error?: string };
-      if (!res.ok) {
-        setError(data.error ?? 'Gagal memeriksa subdomain.');
+
+      if (controller.signal.aborted || (!response.ok && response.aborted)) {
+        return;
+      }
+
+      if (!response.ok) {
+        setErrorState({
+          message: response.errorMessage,
+          statusCode: response.statusCode,
+          errorCode: response.errorCode,
+          technicalReason: response.technicalReason,
+          retried: response.retried,
+        });
         setResult(null);
         return;
       }
-      setResult(data);
-    } catch {
-      setError(
-        isId
-          ? 'Gagal terhubung ke layanan pengecekan subdomain.'
-          : 'Failed to reach subdomain availability service.'
-      );
+
+      setResult(response.data);
     } finally {
-      setChecking(false);
+      if (abortControllerRef.current === controller) {
+        setChecking(false);
+      }
     }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    void runProbe(slugInput, rootDomain, true);
+    void runProbe(slugInput, rootDomain, false);
   };
 
   return (
@@ -170,9 +203,44 @@ export function SubdomainCheckerWidget({
         </button>
       </form>
 
-      {error && (
-        <div className="p-3 rounded-lg border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-950/30 text-xs text-red-700 dark:text-red-300">
-          {error}
+      {errorState && (
+        <div
+          role="alert"
+          data-testid="hub-checker-error"
+          className="p-3.5 rounded-lg border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-950/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        >
+          <div className="space-y-1 min-w-0">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-red-700 dark:text-red-300">
+              <span>{errorState.message}</span>
+              {errorState.statusCode !== null && (
+                <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-red-100 dark:bg-red-900/50 text-red-800 dark:text-red-200">
+                  HTTP {errorState.statusCode}
+                </span>
+              )}
+              {errorState.retried && (
+                <span className="font-mono text-[11px] text-red-600/90 dark:text-red-300/90">
+                  · {isId ? 'Auto-retry 1×' : 'Auto-retried 1×'}
+                </span>
+              )}
+            </div>
+            {(errorState.technicalReason || errorState.errorCode !== 'EMPTY_SLUG') && (
+              <p className="text-[11px] font-mono text-red-600/90 dark:text-red-300/80 break-words">
+                {errorState.errorCode}
+                {errorState.technicalReason ? ` — ${errorState.technicalReason}` : ''}
+              </p>
+            )}
+          </div>
+          {slugInput.trim().length > 0 && (
+            <button
+              type="button"
+              disabled={checking}
+              onClick={() => void runProbe(slugInput, rootDomain, true)}
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-300 dark:border-red-800 bg-white dark:bg-[#13161C] hover:bg-red-50 dark:hover:bg-red-950/40 text-red-700 dark:text-red-200 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${checking ? 'animate-spin' : ''}`} />
+              <span>{isId ? 'Cek Ulang' : 'Re-check'}</span>
+            </button>
+          )}
         </div>
       )}
 
@@ -346,7 +414,7 @@ export function SubdomainCheckerWidget({
                   type="button"
                   onClick={() => {
                     setSlugInput(alt);
-                    void runProbe(alt, rootDomain, true);
+                    void runProbe(alt, rootDomain, false);
                   }}
                   className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-[#2A303E] hover:border-blue-500 font-mono text-xs text-blue-700 dark:text-blue-300 cursor-pointer"
                 >

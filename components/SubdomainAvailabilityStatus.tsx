@@ -11,6 +11,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { sanitizeSlug } from '@/lib/domainRules';
+import { fetchSubdomainAvailabilityWithRetry } from '@/lib/subdomainClient';
 import type {
   BuilderAccountMode,
   Language,
@@ -33,6 +34,14 @@ interface SubdomainAvailabilityStatusProps {
   }) => void;
 }
 
+interface SubdomainStatusErrorDetail {
+  message: string;
+  statusCode: number | null;
+  errorCode: string;
+  technicalReason: string;
+  retried: boolean;
+}
+
 export function SubdomainAvailabilityStatus({
   lang,
   slug,
@@ -45,13 +54,20 @@ export function SubdomainAvailabilityStatus({
 }: SubdomainAvailabilityStatusProps) {
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState<SubdomainAvailabilityResult | null>(null);
-  const [networkError, setNetworkError] = useState<string | null>(null);
+  const [networkError, setNetworkError] = useState<SubdomainStatusErrorDetail | null>(null);
   const requestCounterRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
   const onStateChangeRef = useRef(onStateChange);
 
   useEffect(() => {
     onStateChangeRef.current = onStateChange;
   }, [onStateChange]);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
 
   const rawTrimmed = slug.trim();
   const normalized = sanitizeSlug(rawTrimmed);
@@ -98,6 +114,7 @@ export function SubdomainAvailabilityStatus({
   const runCheck = useCallback(
     async (forceFresh: boolean = false) => {
       if (!shouldQuery) {
+        abortControllerRef.current?.abort();
         setResult(null);
         setNetworkError(null);
         setChecking(false);
@@ -105,58 +122,63 @@ export function SubdomainAvailabilityStatus({
         return;
       }
 
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
       const reqId = ++requestCounterRef.current;
       setChecking(true);
       setNetworkError(null);
       onStateChangeRef.current?.({ checking: true, result: null });
 
-      try {
-        const qs = new URLSearchParams({
-          slug: rawTrimmed,
-          rootDomain,
-          service,
-          accountMode,
-        });
-        if (excludeHostname) {
-          qs.set('excludeHostname', excludeHostname);
-        }
-        if (forceFresh) {
-          qs.set('fresh', '1');
-        }
-        const res = await fetch(`/api/subdomains/check?${qs.toString()}`, {
-          method: 'GET',
-          cache: 'no-store',
-        });
-        if (reqId !== requestCounterRef.current) return;
-        if (!res.ok) {
-          const errData = (await res.json().catch(() => ({}))) as { error?: string };
-          const msg = errData.error ?? 'Gagal memeriksa ketersediaan subdomain. Klik Cek Ulang.';
-          setNetworkError(msg);
-          setChecking(false);
-          onStateChangeRef.current?.({
-            checking: false,
-            result: buildFallbackErrorResult(msg),
-          });
-          return;
-        }
-        const data = (await res.json()) as SubdomainAvailabilityResult;
-        if (reqId !== requestCounterRef.current) return;
-        setResult(data);
-        setChecking(false);
-        onStateChangeRef.current?.({ checking: false, result: data });
-      } catch {
-        if (reqId !== requestCounterRef.current) return;
-        const msg =
-          lang === 'id'
-            ? 'Gagal menghubungi API checker subdomain. Klik Cek Ulang sebelum melanjutkan.'
-            : 'Failed to reach subdomain checker API. Click Re-check before continuing.';
-        setNetworkError(msg);
+      const qs = new URLSearchParams({
+        slug: rawTrimmed,
+        rootDomain,
+        service,
+        accountMode,
+      });
+      if (excludeHostname) {
+        qs.set('excludeHostname', excludeHostname);
+      }
+      if (forceFresh) {
+        qs.set('fresh', '1');
+      }
+
+      const response = await fetchSubdomainAvailabilityWithRetry({
+        query: qs,
+        lang,
+        signal: controller.signal,
+      });
+
+      if (
+        reqId !== requestCounterRef.current ||
+        controller.signal.aborted ||
+        (!response.ok && response.aborted)
+      ) {
+        return;
+      }
+
+      if (!response.ok) {
+        const errDetail: SubdomainStatusErrorDetail = {
+          message: response.errorMessage,
+          statusCode: response.statusCode,
+          errorCode: response.errorCode,
+          technicalReason: response.technicalReason,
+          retried: response.retried,
+        };
+        setNetworkError(errDetail);
+        setResult(null);
         setChecking(false);
         onStateChangeRef.current?.({
           checking: false,
-          result: buildFallbackErrorResult(msg),
+          result: buildFallbackErrorResult(errDetail.message),
         });
+        return;
       }
+
+      setResult(response.data);
+      setChecking(false);
+      onStateChangeRef.current?.({ checking: false, result: response.data });
     },
     [
       shouldQuery,
@@ -197,7 +219,7 @@ export function SubdomainAvailabilityStatus({
       className={`p-3 rounded-lg border space-y-2 transition-colors ${statusTone}`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 min-w-0 text-xs font-semibold">
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0 text-xs font-semibold">
           {checking ? (
             <>
               <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600 dark:text-blue-400 shrink-0" />
@@ -210,7 +232,17 @@ export function SubdomainAvailabilityStatus({
           ) : networkError ? (
             <>
               <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
-              <span className="text-amber-800 dark:text-amber-300 truncate">{networkError}</span>
+              <span className="text-amber-800 dark:text-amber-300">{networkError.message}</span>
+              {networkError.statusCode !== null && (
+                <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-amber-200/70 dark:bg-amber-900/50 text-amber-900 dark:text-amber-200">
+                  HTTP {networkError.statusCode}
+                </span>
+              )}
+              {networkError.retried && (
+                <span className="font-mono text-[10px] text-amber-700 dark:text-amber-300/90">
+                  · {isId ? 'Auto-retry 1×' : 'Auto-retried 1×'}
+                </span>
+              )}
             </>
           ) : result?.status === 'available' ? (
             <>
@@ -266,6 +298,16 @@ export function SubdomainAvailabilityStatus({
           </button>
         </div>
       </div>
+
+      {networkError && !checking && (
+        <p
+          data-testid="subdomain-live-error-detail"
+          className="text-[11px] font-mono text-amber-800/90 dark:text-amber-300/90 break-words"
+        >
+          {networkError.errorCode}
+          {networkError.technicalReason ? ` — ${networkError.technicalReason}` : ''}
+        </p>
+      )}
 
       {result && !checking && (
         <>

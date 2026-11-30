@@ -22,8 +22,13 @@ import {
   checkSubdomainAvailability,
   clearWildcardBaselineCache,
   detectVzUnclaimedResponse,
+  evaluateSubdomainFastPathGuard,
   evaluateSubdomainSignals,
 } from './subdomainChecker';
+import {
+  fetchSubdomainAvailabilityWithRetry,
+  isTransientSubdomainHttpStatus,
+} from './subdomainClient';
 import { summarizeServiceHealth } from './serviceHealth';
 import {
   CURRENT_LEGAL_VERSION,
@@ -5078,6 +5083,160 @@ test('v0.9.6-dev Site Ownership Transfer supports all 3 services (builder, busin
   assert.equal(cancelled.updatedSite.ownershipTransfer?.pending, null);
   assert.equal(cancelled.historyEntry?.status, 'cancelled');
 });
+
+test('Subdomain Checker Resilience: fast-path guard runs synchronously before D1/KV, client retries transient HTML 5xx once, and surfaces exact HTTP status diagnostics', async () => {
+  // 1. Fast-path synchronous guard rejects reserved/invalid/mismatched slugs with 0 D1/KV/network calls
+  const reservedTest = evaluateSubdomainFastPathGuard({
+    slug: 'test',
+    rootDomain: 'kaca.blog',
+  });
+  assert.ok(reservedTest);
+  assert.equal(reservedTest.status, 'reserved');
+  assert.equal(reservedTest.reasonCode, 'RESERVED_SYSTEM');
+  assert.equal(reservedTest.dns.checked, false);
+  assert.equal(reservedTest.http.checked, false);
+
+  const underscoreGuard = evaluateSubdomainFastPathGuard({
+    slug: '_dmarc',
+    rootDomain: 'orgz.top',
+  });
+  assert.ok(underscoreGuard);
+  assert.equal(underscoreGuard.status, 'reserved');
+  assert.equal(underscoreGuard.reservedMatchRule, 'underscore_service');
+
+  const shortInvalid = evaluateSubdomainFastPathGuard({
+    slug: 'ab',
+    rootDomain: 'kaca.blog',
+  });
+  assert.ok(shortInvalid);
+  assert.equal(shortInvalid.status, 'invalid');
+  assert.equal(shortInvalid.reasonCode, 'INVALID_SLUG');
+
+  const wrongService = evaluateSubdomainFastPathGuard({
+    slug: 'karya-baru',
+    rootDomain: 'orgz.top',
+    service: 'blog',
+    accountMode: 'personal',
+  });
+  assert.ok(wrongService);
+  assert.equal(wrongService.status, 'invalid');
+  assert.equal(wrongService.reasonCode, 'DOMAIN_NOT_ALLOWED');
+
+  // Valid, non-reserved slug passes fast-path guard (returns null -> proceeds to D1/KV + DNS/HTTP)
+  const validPass = evaluateSubdomainFastPathGuard({
+    slug: 'pmiiadhumergrrgfff',
+    rootDomain: 'orgz.top',
+    service: 'builder',
+    accountMode: 'personal',
+  });
+  assert.equal(validPass, null);
+
+  // 2. Transient HTTP status classification
+  assert.equal(isTransientSubdomainHttpStatus(500), true);
+  assert.equal(isTransientSubdomainHttpStatus(502), true);
+  assert.equal(isTransientSubdomainHttpStatus(503), true);
+  assert.equal(isTransientSubdomainHttpStatus(524), true);
+  assert.equal(isTransientSubdomainHttpStatus(400), false);
+  assert.equal(isTransientSubdomainHttpStatus(404), false);
+
+  // 3. Client auto-retries once when Cloudflare returns an HTML 502 page on attempt 1 and JSON on attempt 2
+  let attempts = 0;
+  const flakyFetch = (async () => {
+    attempts += 1;
+    if (attempts === 1) {
+      return new Response('<!DOCTYPE html><html><body>502 Bad Gateway</body></html>', {
+        status: 502,
+        headers: { 'Content-Type': 'text/html' },
+      });
+    }
+    return new Response(
+      JSON.stringify({
+        hostname: 'kopi-baru.kaca.blog',
+        normalizedSlug: 'kopi-baru',
+        rootDomain: 'kaca.blog',
+        status: 'available',
+        canProceed: true,
+        reasonCode: 'AVAILABLE',
+        message: 'Subdomain tersedia.',
+        internalTaken: false,
+        wildcardDetected: true,
+        dns: { checked: true, ok: true, timedOut: false, hasRecords: true, aRecords: [], aaaaRecords: [], cnameRecords: [], matchesWildcardBaseline: true, latencyMs: 12 },
+        http: { checked: true, ok: true, timedOut: false, statusCode: 404, hasContent: true, bodyBytes: 0, matchesWildcardBaseline: true, isVzUnclaimedPage: true, latencyMs: 40 },
+        suggestions: [],
+        checkedAt: '2026-11-30T12:00:00.000Z',
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  }) as unknown as typeof fetch;
+
+  const recovered = await fetchSubdomainAvailabilityWithRetry({
+    query: new URLSearchParams({ slug: 'kopi-baru', rootDomain: 'kaca.blog' }),
+    lang: 'id',
+    fetchImpl: flakyFetch,
+    retryDelayMs: 0,
+  });
+  assert.equal(attempts, 2);
+  assert.equal(recovered.ok, true);
+  if (recovered.ok) {
+    assert.equal(recovered.retried, true);
+    assert.equal(recovered.data.status, 'available');
+  }
+
+  // 4. Persistent 503 HTML error surfaces exact HTTP 503 + diagnostic reason after 1x auto-retry (never dumps raw HTML)
+  let failAttempts = 0;
+  const persistent503Fetch = (async () => {
+    failAttempts += 1;
+    return new Response('<!DOCTYPE html><html><title>Error 1102</title></html>', {
+      status: 503,
+      headers: { 'Content-Type': 'text/html' },
+    });
+  }) as unknown as typeof fetch;
+
+  const failed503 = await fetchSubdomainAvailabilityWithRetry({
+    query: new URLSearchParams({ slug: 'cek-gagal', rootDomain: 'orgz.top' }),
+    lang: 'id',
+    fetchImpl: persistent503Fetch,
+    retryDelayMs: 0,
+  });
+  assert.equal(failAttempts, 2);
+  assert.equal(failed503.ok, false);
+  if (!failed503.ok) {
+    assert.equal(failed503.statusCode, 503);
+    assert.equal(failed503.retried, true);
+    assert.equal(failed503.errorCode, 'HTTP_503');
+    assert.ok(!failed503.technicalReason.includes('<html'));
+    assert.ok(failed503.errorMessage.includes('HTTP 503'));
+  }
+
+  // 5. Non-transient 400 JSON error does NOT retry and preserves server message + HTTP 400
+  let badReqAttempts = 0;
+  const badReqFetch = (async () => {
+    badReqAttempts += 1;
+    return new Response(
+      JSON.stringify({
+        error: 'rootDomain tidak valid.',
+        code: 'INVALID_ROOT_DOMAIN',
+      }),
+      { status: 400, headers: { 'Content-Type': 'application/json' } }
+    );
+  }) as unknown as typeof fetch;
+
+  const failed400 = await fetchSubdomainAvailabilityWithRetry({
+    query: new URLSearchParams({ slug: 'test', rootDomain: 'invalid.com' }),
+    lang: 'id',
+    fetchImpl: badReqFetch,
+    retryDelayMs: 0,
+  });
+  assert.equal(badReqAttempts, 1);
+  assert.equal(failed400.ok, false);
+  if (!failed400.ok) {
+    assert.equal(failed400.statusCode, 400);
+    assert.equal(failed400.retried, false);
+    assert.equal(failed400.errorCode, 'INVALID_ROOT_DOMAIN');
+    assert.equal(failed400.errorMessage, 'rootDomain tidak valid.');
+  }
+});
+
 
 
 

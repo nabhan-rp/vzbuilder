@@ -999,24 +999,25 @@ function emptyHttpSummary(): SubdomainHttpProbeSummary {
   };
 }
 
-export async function checkSubdomainAvailability(params: {
+/**
+ * Pure synchronous fast-path guard (0 D1/KV/DNS/HTTP subrequests).
+ * Evaluates underscore/punycode prefixes, slug format/length, service-domain
+ * exclusivity, and System Reserved Guard BEFORE any cloud storage or network I/O.
+ */
+export function evaluateSubdomainFastPathGuard(params: {
   slug: string;
   rootDomain: WildcardRootDomain;
   service?: ServiceType;
   accountMode?: BuilderAccountMode;
-  existingHostnames: string[];
-  recycledHostnames?: string[];
-  excludeHostname?: string;
-  fetchImpl?: typeof fetch;
-  timeoutMs?: number;
-  bypassBaselineCache?: boolean;
-}): Promise<SubdomainAvailabilityResult> {
-  const checkedAt = new Date().toISOString();
+  existingHostnames?: string[];
+  checkedAt?: string;
+}): SubdomainAvailabilityResult | null {
+  const checkedAt = params.checkedAt ?? new Date().toISOString();
   const rawSlug = params.slug ?? '';
   const normalizedSlug = sanitizeSlug(rawSlug);
   const rootDomain = params.rootDomain;
   const hostname = normalizedSlug ? `${normalizedSlug}.${rootDomain}` : '';
-  const allClaimed = [...params.existingHostnames, ...(params.recycledHostnames ?? [])];
+  const existing = params.existingHostnames ?? [];
 
   // 0. Guard leading underscore DNS service labels and xn-- punycode first
   const loweredRaw = rawSlug.trim().toLowerCase();
@@ -1037,7 +1038,7 @@ export async function checkSubdomainAvailability(params: {
       wildcardDetected: false,
       dns: emptyDnsSummary(),
       http: emptyHttpSummary(),
-      suggestions: buildSubdomainSuggestions(rawSlug, rootDomain, allClaimed),
+      suggestions: buildSubdomainSuggestions(rawSlug, rootDomain, existing),
       checkedAt,
     };
   }
@@ -1101,9 +1102,44 @@ export async function checkSubdomainAvailability(params: {
       wildcardDetected: false,
       dns: emptyDnsSummary(),
       http: emptyHttpSummary(),
-      suggestions: buildSubdomainSuggestions(normalizedSlug, rootDomain, allClaimed),
+      suggestions: buildSubdomainSuggestions(normalizedSlug, rootDomain, existing),
       checkedAt,
     };
+  }
+
+  return null;
+}
+
+export async function checkSubdomainAvailability(params: {
+  slug: string;
+  rootDomain: WildcardRootDomain;
+  service?: ServiceType;
+  accountMode?: BuilderAccountMode;
+  existingHostnames: string[];
+  recycledHostnames?: string[];
+  excludeHostname?: string;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+  bypassBaselineCache?: boolean;
+}): Promise<SubdomainAvailabilityResult> {
+  const checkedAt = new Date().toISOString();
+  const rawSlug = params.slug ?? '';
+  const normalizedSlug = sanitizeSlug(rawSlug);
+  const rootDomain = params.rootDomain;
+  const hostname = normalizedSlug ? `${normalizedSlug}.${rootDomain}` : '';
+  const allClaimed = [...params.existingHostnames, ...(params.recycledHostnames ?? [])];
+
+  // 0–3. Fast-path synchronous guards (underscore/punycode, format, service domain, System Reserved)
+  const fastPathResult = evaluateSubdomainFastPathGuard({
+    slug: rawSlug,
+    rootDomain,
+    service: params.service,
+    accountMode: params.accountMode,
+    existingHostnames: allClaimed,
+    checkedAt,
+  });
+  if (fastPathResult) {
+    return fastPathResult;
   }
 
   // 4a. Internal Workspace Store + Cloudflare D1/KV active duplicate check
