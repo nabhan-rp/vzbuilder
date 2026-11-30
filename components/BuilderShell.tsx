@@ -30,11 +30,13 @@ import {
   writeScopedLocalStorage,
 } from '@/lib/scopedStorage';
 import { getPortalBrandMeta } from '@/lib/serviceBrand';
+import { listIncomingSiteTransfersForActor } from '@/lib/siteOwnershipTransfer';
 import type {
   ActiveWorkspaceView,
   AuthSessionUser,
   AutoPostJob,
   AutoPostLog,
+  IncomingSiteTransferSummary,
   Language,
   LegalConsentRecord,
   LegalTabId,
@@ -148,6 +150,14 @@ export function BuilderShell({
   const [legalTab, setLegalTab] = useState<LegalTabId>('terms');
 
   const [sites, setSites] = useState<SiteProject[]>(initialData.sites);
+  const [incomingTransfers, setIncomingTransfers] = useState<IncomingSiteTransferSummary[]>(() =>
+    listIncomingSiteTransfersForActor(initialData.sites, null, {
+      includeAllPendingForLocalPreview:
+        initialHostHeader.split(':')[0].trim().toLowerCase() === 'localhost' ||
+        initialHostHeader.split(':')[0].trim().toLowerCase() === '127.0.0.1' ||
+        initialHostHeader.split(':')[0].trim().toLowerCase().endsWith('.run.app'),
+    })
+  );
   const [jobs, setJobs] = useState<AutoPostJob[]>(initialData.jobs);
   const [logs, setLogs] = useState<AutoPostLog[]>(initialData.logs);
   const [media, setMedia] = useState<SiteMediaAsset[]>(initialData.media ?? []);
@@ -391,10 +401,17 @@ export function BuilderShell({
       ]);
       if (sitesRes.status === 401) {
         setSites([]);
+        setIncomingTransfers([]);
       } else if (sitesRes.ok) {
-        const sitesData = (await sitesRes.json()) as { sites?: SiteProject[] };
+        const sitesData = (await sitesRes.json()) as {
+          sites?: SiteProject[];
+          incomingTransfers?: IncomingSiteTransferSummary[];
+        };
         if (Array.isArray(sitesData.sites)) {
           setSites(sitesData.sites);
+        }
+        if (Array.isArray(sitesData.incomingTransfers)) {
+          setIncomingTransfers(sitesData.incomingTransfers);
         }
       }
       if (autopostRes.status === 401) {
@@ -912,6 +929,7 @@ export function BuilderShell({
               activeHost={activeHost}
               serviceFilter={serviceFilter}
               sites={sites}
+              incomingTransfers={incomingTransfers}
               scheduledJobCount={jobs.filter((j) => j.status === 'scheduled').length}
               loading={false}
               onChangeFilter={setServiceFilter}
@@ -938,6 +956,74 @@ export function BuilderShell({
                 })
               }
               onDeleteSite={requestDeleteSite}
+              onResolveIncomingTransfer={async (transfer, decision) => {
+                try {
+                  const headers = await getAuthHeaders();
+                  const res = await fetch(
+                    `/api/sites/${encodeURIComponent(transfer.siteId)}/transfer`,
+                    {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json', ...headers },
+                      credentials: 'same-origin',
+                      body: JSON.stringify({
+                        action: decision,
+                        transferToken: transfer.token,
+                        origin:
+                          typeof window !== 'undefined'
+                            ? window.location.origin
+                            : 'https://builder.vz.gay',
+                      }),
+                    }
+                  );
+                  const data = (await res.json()) as {
+                    site?: SiteProject;
+                    auditLogs?: AutoPostLog[];
+                    error?: string;
+                  };
+                  if (!res.ok || !data.site) {
+                    showToast(
+                      data.error ??
+                        (lang === 'id'
+                          ? 'Gagal memproses keputusan transfer kepemilikan.'
+                          : 'Failed to resolve ownership transfer.')
+                    );
+                    return;
+                  }
+                  const resolvedSite = data.site;
+                  setSites((prev) => {
+                    const exists = prev.some((s) => s.id === resolvedSite.id);
+                    const nextSites = exists
+                      ? prev.map((s) => (s.id === resolvedSite.id ? resolvedSite : s))
+                      : [resolvedSite, ...prev];
+                    setIncomingTransfers(
+                      listIncomingSiteTransfersForActor(nextSites, activeActorEmail, {
+                        includeAllPendingForLocalPreview: isLocalPreviewRuntime,
+                      })
+                    );
+                    return nextSites;
+                  });
+                  if (Array.isArray(data.auditLogs) && data.auditLogs.length > 0) {
+                    setLogs((prev) => appendAuditLogs(prev, data.auditLogs!));
+                  }
+                  void refreshAccountSitesAndAutoPost();
+                  if (decision === 'accept') {
+                    void refreshAccountMediaAndTrash();
+                    showToast(
+                      lang === 'id'
+                        ? `Kepemilikan situs ${transfer.siteHostname} resmi diterima oleh ${resolvedSite.ownerEmail}.`
+                        : `Ownership of ${transfer.siteHostname} accepted.`
+                    );
+                  } else {
+                    showToast(
+                      lang === 'id'
+                        ? `Undangan transfer ${transfer.siteHostname} ditolak.`
+                        : `Transfer invitation for ${transfer.siteHostname} declined.`
+                    );
+                  }
+                } catch {
+                  showToast('Gagal menghubungi server transfer kepemilikan.');
+                }
+              }}
             />
           )}
 
@@ -1039,6 +1125,26 @@ export function BuilderShell({
               onSchedulePost={handleScheduleFromEditor}
               onOpenShortlink={(target) => setShortlinkTarget(target)}
               onNotify={showToast}
+              isLocalPreviewRuntime={isLocalPreviewRuntime}
+              onSiteTransferred={({ site: updatedSite, auditLogs, transferredMediaCount }) => {
+                setSites((prev) => {
+                  const nextSites = prev.map((s) =>
+                    s.id === updatedSite.id ? updatedSite : s
+                  );
+                  setIncomingTransfers(
+                    listIncomingSiteTransfersForActor(nextSites, activeActorEmail, {
+                      includeAllPendingForLocalPreview: isLocalPreviewRuntime,
+                    })
+                  );
+                  return nextSites;
+                });
+                if (Array.isArray(auditLogs) && auditLogs.length > 0) {
+                  setLogs((prev) => appendAuditLogs(prev, auditLogs));
+                }
+                if (transferredMediaCount && transferredMediaCount > 0) {
+                  void refreshAccountMediaAndTrash();
+                }
+              }}
             />
           )}
 

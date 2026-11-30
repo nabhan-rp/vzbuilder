@@ -53,6 +53,18 @@ export function getAuditActionLabel(actionType: AuditActionType, lang: Language 
     content_imported: { id: 'Konten Diimpor', en: 'Content Imported' },
     backup_restored: { id: 'Cadangan Dipulihkan', en: 'Backup Restored' },
     domain_updated: { id: 'Subdomain Diperbarui', en: 'Domain Updated' },
+    ownership_transfer_initiated: {
+      id: 'Transfer Kepemilikan Diajukan',
+      en: 'Ownership Transfer Initiated',
+    },
+    ownership_transferred: {
+      id: 'Kepemilikan Situs Dipindahkan',
+      en: 'Ownership Transferred',
+    },
+    ownership_transfer_cancelled: {
+      id: 'Transfer Kepemilikan Dibatalkan',
+      en: 'Ownership Transfer Cancelled',
+    },
     autopost_published: { id: 'Auto-Post Terbit', en: 'Auto-Post Published' },
     webhook_triggered: { id: 'Webhook Dieksekusi', en: 'Webhook Triggered' },
   };
@@ -85,6 +97,9 @@ export function getAuditActionCategory(
     case 'site_deleted':
     case 'site_restored':
     case 'domain_updated':
+    case 'ownership_transfer_initiated':
+    case 'ownership_transferred':
+    case 'ownership_transfer_cancelled':
     default:
       return 'site';
   }

@@ -819,6 +819,67 @@ export interface SiteAddonsConfig {
   };
 }
 
+export type SiteOwnershipTransferMode = 'invite_accept' | 'direct_handover';
+export type SiteOwnershipTransferStatus =
+  | 'pending'
+  | 'completed'
+  | 'cancelled'
+  | 'declined'
+  | 'expired';
+
+export interface SitePendingOwnershipTransfer {
+  id: string;
+  token: string;
+  fromEmail: string;
+  toEmail: string;
+  mode: SiteOwnershipTransferMode;
+  retainPreviousOwnerAsEditor: boolean;
+  transferSiteMedia: boolean;
+  rotateSecurityTokens: boolean;
+  note?: string;
+  initiatedByEmail: string;
+  createdAt: string;
+  expiresAt: string;
+  emailDeliveryStatus?: 'sent_brevo' | 'skipped_unconfigured' | 'failed';
+}
+
+export interface SiteOwnershipTransferHistoryEntry {
+  id: string;
+  fromEmail: string;
+  toEmail: string;
+  mode: SiteOwnershipTransferMode;
+  status: Exclude<SiteOwnershipTransferStatus, 'pending'>;
+  retainPreviousOwnerAsEditor: boolean;
+  transferSiteMedia: boolean;
+  transferredMediaCount?: number;
+  note?: string;
+  actorEmail: string;
+  initiatedAt: string;
+  resolvedAt: string;
+}
+
+export interface SiteOwnershipTransferState {
+  pending: SitePendingOwnershipTransfer | null;
+  history: SiteOwnershipTransferHistoryEntry[];
+}
+
+export interface IncomingSiteTransferSummary {
+  siteId: string;
+  siteName: string;
+  siteHostname: string;
+  service: ServiceType;
+  transferId: string;
+  token: string;
+  fromEmail: string;
+  toEmail: string;
+  retainPreviousOwnerAsEditor: boolean;
+  transferSiteMedia: boolean;
+  rotateSecurityTokens: boolean;
+  note?: string;
+  createdAt: string;
+  expiresAt: string;
+}
+
 export interface SiteProject {
   id: string;
   name: string;
@@ -847,6 +908,7 @@ export interface SiteProject {
   analyticsConfig?: SiteAnalyticsConfig;
   adsConfig?: SiteAdsConfig;
   collabShare?: SiteCollabShareConfig;
+  ownershipTransfer?: SiteOwnershipTransferState;
   theme: SiteThemeConfig;
   blocks: SiteBlock[];
   posts: BlogPost[];
@@ -903,6 +965,9 @@ export type AuditActionType =
   | 'content_imported'
   | 'backup_restored'
   | 'domain_updated'
+  | 'ownership_transfer_initiated'
+  | 'ownership_transferred'
+  | 'ownership_transfer_cancelled'
   | 'autopost_published'
   | 'webhook_triggered';
 

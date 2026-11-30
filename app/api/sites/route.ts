@@ -22,6 +22,7 @@ import {
   syncSiteToCloudflareEdge,
   writeWorkspaceStore,
 } from '@/lib/serverStore';
+import { listIncomingSiteTransfersForActor } from '@/lib/siteOwnershipTransfer';
 import { checkSubdomainAvailability } from '@/lib/subdomainChecker';
 import {
   DEFAULT_ADVANCED_DESIGN,
@@ -176,11 +177,15 @@ export async function GET(req: NextRequest) {
       );
   const activeSites = filterActiveSites(visibleSites);
   const trashedSites = filterTrashedSites(visibleSites);
+  const incomingTransfers = listIncomingSiteTransfersForActor(store.sites, actorEmail, {
+    includeAllPendingForLocalPreview: Boolean(actor.isLocalPreviewFallback),
+  });
   return NextResponse.json(
     {
       sites: activeSites,
       total: activeSites.length,
       trashedCount: trashedSites.length,
+      incomingTransfers,
     },
     { headers: { 'Cache-Control': 'no-store' } }
   );

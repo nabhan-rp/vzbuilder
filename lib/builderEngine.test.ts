@@ -86,6 +86,15 @@ import {
   sanitizeSiteForPublicView,
 } from './tenantVisibility';
 import {
+  buildOwnershipTransferEmailPayload,
+  createPendingOwnershipTransfer,
+  executeOwnershipTransferCompletion,
+  getEffectiveOwnershipTransferState,
+  listIncomingSiteTransfersForActor,
+  resolvePendingOwnershipTransferRejection,
+  validateOwnershipTransferRequest,
+} from './siteOwnershipTransfer';
+import {
   applyCommunityTemplateToSite,
   buildCollaboratorInviteEmailPayload,
   buildSanitizedCommunityTemplateSubmission,
@@ -4653,7 +4662,7 @@ test('v0.9.0-dev Per-Site Opt-In Modular Add-ons Engine validates EMVCo Dynamic 
 });
 
 test('v0.9.5-dev VZ Desk & Republik Jomokerto Per-Site Engine validates RGBA/CMYK Color Studio, 18 Built-in Fonts + Custom Font /fonts/ Media Asset Builder, 12-Language Hunspell Spell Check + .dic/.aff Parser, 5-Mode Case Transform, Auto-TOC, Academic Citations (APA/IEEE/MLA/Chicago + BibTeX), Member Card PNG Serial/QR, and CDN-Safe Community Image Guard', () => {
-  assert.equal(CHANGELOG_ENTRIES[0].version, 'v0.9.5-dev');
+  assert.ok(CHANGELOG_ENTRIES.some((entry) => entry.version === 'v0.9.5-dev'));
 
   // 1. VZ Desk Color Studio: HEX <-> RGBA <-> CMYK conversions
   assert.equal(rgbaToHex(hexToRgba('2563eb')), '#2563EB');
@@ -4800,6 +4809,276 @@ test('v0.9.5-dev VZ Desk & Republik Jomokerto Per-Site Engine validates RGBA/CMY
   assert.equal(validateCdnSafeCommunityImageMime('video/mp4', 'klip.mp4').ok, false);
   assert.equal(validateCdnSafeCommunityImageMime('application/pdf', 'dokumen.pdf').ok, false);
 });
+
+test('v0.9.6-dev Site Ownership Transfer supports all 3 services (builder, business, blog), enforces owner/SSO/hostname guards, handles 2-step invite & direct handover, transfers media, rotates tokens, and strips private transfer data from public views', () => {
+  assert.ok(CHANGELOG_ENTRIES.some((e) => e.version === 'v0.9.6-dev'));
+
+  const makeSite = (
+    service: 'builder' | 'business' | 'blog',
+    hostname: string,
+    rootDomain: 'orgz.top' | 'jajanan.online' | 'kaca.blog'
+  ): SiteProject => ({
+    id: `site_trf_${service}`,
+    name: `Demo ${service}`,
+    service,
+    accountMode: service === 'business' ? 'business' : 'personal',
+    slug: `demo-${service}`,
+    rootDomain,
+    hostname,
+    status: 'published',
+    ownerEmail: 'owner-lama@gmail.com',
+    seoTitle: `Demo ${service}`,
+    seoDescription: 'Test transfer ownership',
+    theme: {
+      accentHex: '#2563EB',
+      surfaceMode: 'light',
+      fontStyle: 'modern',
+      borderRadius: 'medium',
+    },
+    collabShare: {
+      shareEnabled: true,
+      shareToken: 'vze_oldtoken_123456',
+      publicAccessMode: 'view',
+      collaborators: [
+        {
+          id: 'col_recipient',
+          email: 'pemilik-baru@gmail.com',
+          role: 'editor',
+          invitedByEmail: 'owner-lama@gmail.com',
+          invitedAt: '2026-11-29T00:00:00.000Z',
+        },
+      ],
+      collabVersion: 2,
+      updatedAt: '2026-11-29T00:00:00.000Z',
+    },
+    blocks: [],
+    posts: [],
+    products: [],
+    webhookEnabled: true,
+    webhookTokenPreview: 'vzb_live_***aaaa',
+    rssEnabled: service === 'blog',
+    monthlyViews: 42,
+    createdAt: '2026-11-29T00:00:00.000Z',
+    updatedAt: '2026-11-29T00:00:00.000Z',
+    publishedAt: '2026-11-29T00:00:00.000Z',
+  });
+
+  const builderSite = makeSite('builder', 'ruang-studio.orgz.top', 'orgz.top');
+  const businessSite = makeSite('business', 'toko-kopi.jajanan.online', 'jajanan.online');
+  const blogSite = makeSite('blog', 'jurnal-tech.kaca.blog', 'kaca.blog');
+
+  // 1. Validation guards
+  assert.equal(
+    validateOwnershipTransferRequest({
+      site: builderSite,
+      targetEmail: 'pemilik-baru@gmail.com',
+      confirmationHostname: builderSite.hostname,
+      actorEmail: 'stranger@gmail.com',
+    }).errorCode,
+    'NOT_SITE_OWNER'
+  );
+  assert.equal(
+    validateOwnershipTransferRequest({
+      site: builderSite,
+      targetEmail: 'alias@imy.li',
+      confirmationHostname: builderSite.hostname,
+      actorEmail: 'owner-lama@gmail.com',
+    }).errorCode,
+    'DISALLOWED_INTERNAL_MAIL_DOMAIN'
+  );
+  assert.equal(
+    validateOwnershipTransferRequest({
+      site: businessSite,
+      targetEmail: 'owner-lama@gmail.com',
+      confirmationHostname: businessSite.hostname,
+      actorEmail: 'owner-lama@gmail.com',
+    }).errorCode,
+    'SAME_AS_CURRENT_OWNER'
+  );
+  assert.equal(
+    validateOwnershipTransferRequest({
+      site: blogSite,
+      targetEmail: 'pemilik-baru@gmail.com',
+      confirmationHostname: 'salah.kaca.blog',
+      actorEmail: 'owner-lama@gmail.com',
+    }).errorCode,
+    'HOSTNAME_CONFIRMATION_MISMATCH'
+  );
+  assert.equal(
+    validateOwnershipTransferRequest({
+      site: { ...blogSite, deletedAt: '2026-11-30T00:00:00.000Z' },
+      targetEmail: 'pemilik-baru@gmail.com',
+      confirmationHostname: blogSite.hostname,
+      actorEmail: 'owner-lama@gmail.com',
+    }).errorCode,
+    'SITE_DELETED'
+  );
+
+  // Valid for all 3 services
+  for (const s of [builderSite, businessSite, blogSite]) {
+    const check = validateOwnershipTransferRequest({
+      site: s,
+      targetEmail: '  PEMILIK-BARU@GMAIL.COM ',
+      confirmationHostname: s.hostname,
+      actorEmail: 'owner-lama@gmail.com',
+    });
+    assert.equal(check.valid, true);
+    assert.equal(check.normalizedTargetEmail, 'pemilik-baru@gmail.com');
+  }
+
+  // 2. Two-Step Pending Invitation + Incoming Listing + Public Sanitization + Completion with Media Transfer
+  const { pending, nextState } = createPendingOwnershipTransfer({
+    site: businessSite,
+    toEmail: 'pemilik-baru@gmail.com',
+    initiatedByEmail: 'owner-lama@gmail.com',
+    mode: 'invite_accept',
+    retainPreviousOwnerAsEditor: true,
+    transferSiteMedia: true,
+    rotateSecurityTokens: true,
+    note: 'Serah terima toko <script>alert(1)</script>',
+    token: 'vzt_secure_test_token_123456',
+    nowIso: '2026-11-30T01:00:00.000Z',
+  });
+  const pendingBusinessSite: SiteProject = {
+    ...businessSite,
+    ownershipTransfer: nextState,
+  };
+
+  // Incoming transfer discovery for recipient
+  const incomingForRecipient = listIncomingSiteTransfersForActor(
+    [builderSite, pendingBusinessSite, blogSite],
+    'pemilik-baru@gmail.com',
+    { nowMs: Date.parse('2026-11-30T02:00:00.000Z') }
+  );
+  assert.equal(incomingForRecipient.length, 1);
+  assert.equal(incomingForRecipient[0].siteId, businessSite.id);
+  assert.equal(incomingForRecipient[0].service, 'business');
+
+  // Stranger sees 0 incoming transfers
+  assert.equal(
+    listIncomingSiteTransfersForActor(
+      [builderSite, pendingBusinessSite, blogSite],
+      'other@gmail.com',
+      { nowMs: Date.parse('2026-11-30T02:00:00.000Z') }
+    ).length,
+    0
+  );
+
+  // Public sanitization MUST strip ownershipTransfer completely
+  const publicView = sanitizeSiteForPublicView(pendingBusinessSite);
+  assert.equal(publicView.ownershipTransfer, undefined);
+  assert.equal(publicView.ownerEmail, '');
+
+  // Brevo email escapes HTML in note & fields
+  const mailPayload = buildOwnershipTransferEmailPayload({
+    site: pendingBusinessSite,
+    transfer: pending,
+    completed: false,
+    portalOrigin: 'https://business.vz.gay',
+  });
+  assert.equal(mailPayload.to[0].email, 'pemilik-baru@gmail.com');
+  assert.ok(!mailPayload.htmlContent.includes('<script>'));
+  assert.ok(mailPayload.htmlContent.includes('&lt;script&gt;'));
+
+  // Complete transfer & verify ownerEmail, collaborator retention, token rotation, media handover, and history
+  const sampleMedia: SiteMediaAsset[] = [
+    {
+      id: 'med_shop_1',
+      siteId: businessSite.id,
+      filename: 'banner.webp',
+      url: '/api/media/med_shop_1',
+      mimeType: 'image/webp',
+      originalMimeType: 'image/png',
+      originalBytes: 10000,
+      compressedBytes: 4000,
+      width: 800,
+      height: 600,
+      preset: 'standard',
+      ownerEmail: 'owner-lama@gmail.com',
+      createdAt: '2026-11-29T00:00:00.000Z',
+    },
+    {
+      id: 'med_other_site',
+      siteId: blogSite.id,
+      filename: 'cover.webp',
+      url: '/api/media/med_other_site',
+      mimeType: 'image/webp',
+      originalMimeType: 'image/png',
+      originalBytes: 8000,
+      compressedBytes: 3000,
+      width: 800,
+      height: 600,
+      preset: 'standard',
+      ownerEmail: 'owner-lama@gmail.com',
+      createdAt: '2026-11-29T00:00:00.000Z',
+    },
+  ];
+
+  const completed = executeOwnershipTransferCompletion({
+    site: pendingBusinessSite,
+    transfer: pending,
+    actorEmail: 'pemilik-baru@gmail.com',
+    mediaList: sampleMedia,
+    newWebhookSuffix: '9f8e',
+    nowIso: '2026-11-30T03:00:00.000Z',
+  });
+
+  assert.equal(completed.updatedSite.ownerEmail, 'pemilik-baru@gmail.com');
+  assert.equal(completed.updatedSite.ownershipTransfer?.pending, null);
+  assert.equal(completed.updatedSite.ownershipTransfer?.history.length, 1);
+  assert.equal(completed.updatedSite.ownershipTransfer?.history[0].status, 'completed');
+  assert.equal(completed.updatedSite.ownershipTransfer?.history[0].transferredMediaCount, 1);
+  // New owner removed from collaborators, old owner retained as editor
+  assert.equal(
+    completed.updatedSite.collabShare?.collaborators.some((c) => c.email === 'pemilik-baru@gmail.com'),
+    false
+  );
+  assert.equal(
+    completed.updatedSite.collabShare?.collaborators.some(
+      (c) => c.email === 'owner-lama@gmail.com' && c.role === 'editor'
+    ),
+    true
+  );
+  // Security tokens rotated
+  assert.notEqual(completed.updatedSite.collabShare?.shareToken, 'vze_oldtoken_123456');
+  assert.equal(completed.updatedSite.webhookTokenPreview, 'vzb_live_***9f8e');
+  // Only media belonging to businessSite transferred
+  assert.deepEqual(completed.transferredMediaIds, ['med_shop_1']);
+  assert.equal(completed.updatedMedia[0].ownerEmail, 'pemilik-baru@gmail.com');
+  assert.equal(completed.updatedMedia[1].ownerEmail, 'owner-lama@gmail.com');
+
+  // 3. Cancellation & Expiration transitions
+  const blogPending = createPendingOwnershipTransfer({
+    site: blogSite,
+    toEmail: 'penulis-baru@gmail.com',
+    initiatedByEmail: 'owner-lama@gmail.com',
+    mode: 'invite_accept',
+    retainPreviousOwnerAsEditor: false,
+    transferSiteMedia: false,
+    rotateSecurityTokens: false,
+    token: 'vzt_blog_tok',
+    nowIso: '2026-11-30T01:00:00.000Z',
+  });
+  const blogWithPending: SiteProject = { ...blogSite, ownershipTransfer: blogPending.nextState };
+  // Expired after 8 days
+  const expiredState = getEffectiveOwnershipTransferState(
+    blogWithPending,
+    Date.parse('2026-12-09T00:00:00.000Z')
+  );
+  assert.equal(expiredState.pending, null);
+  assert.equal(expiredState.history[0].status, 'expired');
+
+  // Cancelled before expiry
+  const cancelled = resolvePendingOwnershipTransferRejection({
+    site: blogWithPending,
+    outcome: 'cancelled',
+    actorEmail: 'owner-lama@gmail.com',
+    nowIso: '2026-11-30T04:00:00.000Z',
+  });
+  assert.equal(cancelled.updatedSite.ownershipTransfer?.pending, null);
+  assert.equal(cancelled.historyEntry?.status, 'cancelled');
+});
+
 
 
 

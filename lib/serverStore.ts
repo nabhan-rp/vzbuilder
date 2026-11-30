@@ -809,6 +809,7 @@ export async function syncSiteToCloudflareEdge(
             root_domain = excluded.root_domain,
             hostname = excluded.hostname,
             status = excluded.status,
+            owner_sub = excluded.owner_sub,
             owner_email = excluded.owner_email,
             seo_title = excluded.seo_title,
             seo_description = excluded.seo_description,
@@ -1950,4 +1951,33 @@ export async function findSiteByHostnameFromEdge(
   if (!allowDrafts && localMatch.status !== 'published') return null;
   return localMatch;
 }
+
+/**
+ * Updates owner_email for site-scoped media assets in Cloudflare D1 when
+ * a site ownership transfer opts to include attached site media.
+ */
+export async function syncTransferredMediaOwnerToCloudflareEdge(
+  mediaIds: string[],
+  newOwnerEmail: string
+): Promise<{ d1Updated: number }> {
+  if (!mediaIds.length) return { d1Updated: 0 };
+  const { db } = await getCloudflareBindings();
+  if (!db) return { d1Updated: 0 };
+
+  const cleanOwner = newOwnerEmail.trim().toLowerCase();
+  let d1Updated = 0;
+  for (const id of mediaIds.slice(0, 500)) {
+    try {
+      await db
+        .prepare('UPDATE media_assets SET owner_email = ? WHERE id = ?')
+        .bind(cleanOwner, id)
+        .run();
+      d1Updated += 1;
+    } catch {
+      // Non-fatal in preview or read-only schemas
+    }
+  }
+  return { d1Updated };
+}
+
 

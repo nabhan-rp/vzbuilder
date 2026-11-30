@@ -90,6 +90,7 @@ export async function GET(
     ownerEmail: '',
     webhookTokenPreview: '',
     collabShare: undefined,
+    ownershipTransfer: undefined,
     posts: site.posts.filter((p) => p.status === 'published'),
     products: site.products.filter((p) => p.status === 'active'),
   };

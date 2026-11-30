@@ -178,6 +178,34 @@ export const LEGAL_DOCS: Record<
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: 'v0.9.6-dev',
+    date: '2026-11-30',
+    status: 'under_development',
+    category: 'security',
+    title: {
+      id: 'Transfer Kepemilikan Situs Lintas 3 Layanan (VZ Web Builder · VZ Business · Go-Blog)',
+      en: 'Site Ownership Transfer Across All 3 Services (VZ Web Builder · VZ Business · Go-Blog)',
+    },
+    summary: {
+      id: 'Menambahkan fitur Transfer Kepemilikan Situs penuh di tab Domain & Pengaturan dan dasbor Hub yang berlaku untuk ketiga jenis layanan (*.orgz.top / *.kopi.pw, *.jajanan.online, dan *.kaca.blog) lengkap dengan mode Undangan 2-Langkah (7 hari) maupun Transfer Langsung, pengaman konfirmasi subdomain, transfer aset media situs opsional, rotasi token keamanan, notifikasi email Brevo, dan pencatatan Audit Log.',
+      en: 'Added full Site Ownership Transfer in Domains & Settings and Workspace Hub supporting all 3 services (*.orgz.top / *.kopi.pw, *.jajanan.online, and *.kaca.blog) with 2-Step Invitation (7-day TTL) and Direct Handover modes, subdomain confirmation guard, optional site media transfer, security token rotation, Brevo email notifications, and Audit Log trails.',
+    },
+    items: {
+      id: [
+        'Berlaku untuk Seluruh 3 Layanan: Pemilik situs VZ Web Builder (*.orgz.top / *.kopi.pw), VZ Business Marketplace (*.jajanan.online), dan Go-Blog (*.kaca.blog) kini dapat memindahkan hak pemilik penuh ke akun SSO lain (accounts.vz.gay).',
+        'Dua Mode Serah Terima + Konfirmasi Anti Salah Kirim: Mendukung Undangan 2-Langkah (berlaku 7 hari dengan tombol Terima/Tolak di Hub penerima) dan Transfer Langsung Instan, keduanya mewajibkan pengetikan ulang subdomain persis serta memblokir alias internal @imy.li / mail.vz.gay.',
+        'Kontrol Akses & Kebersihan Keamanan Otomatis: Opsi mempertahankan pemilik lama sebagai Kolaborator Editor, memindahkan kepemilikan aset media yang terpasang pada situs, serta rotasi otomatis token berbagi kolaborasi dan pratinjau webhook.',
+        'Sinkronisasi Cloud & Jejak Audit: Perubahan pemilik langsung tersinkronisasi ke Cloudflare D1 & KV, menghapus data privat transfer pada tampilan publik, serta mencatat seluruh proses di Riwayat Transfer & Audit Log.',
+      ],
+      en: [
+        'Applies to All 3 Services: Site owners across VZ Web Builder (*.orgz.top / *.kopi.pw), VZ Business Marketplace (*.jajanan.online), and Go-Blog (*.kaca.blog) can transfer full ownership to another accounts.vz.gay SSO account.',
+        'Two Handover Modes + Subdomain Confirmation Guard: Supports 2-Step Invitation (7-day expiry with Accept/Decline banner in recipient Hub) and Direct Instant Handover, requiring exact subdomain re-entry and blocking internal @imy.li / mail.vz.gay aliases.',
+        'Access Control & Security Hygiene: Options to retain previous owner as Editor collaborator, transfer site-attached media assets, and automatically rotate collaboration share & webhook tokens.',
+        'Cloud Sync & Audit Trail: Ownership updates sync directly to Cloudflare D1 & KV, strip private transfer data from public views, and record immutable Transfer History & Audit Log entries.',
+      ],
+    },
+  },
+  {
     version: 'v0.9.5-dev',
     date: '2026-11-30',
     status: 'under_development',

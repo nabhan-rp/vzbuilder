@@ -84,6 +84,7 @@ import type { ShortlinkModalTarget } from './ShortlinkModal';
 import { SiteAddonsPanel } from './SiteAddonsPanel';
 import { SiteAdsPanel } from './SiteAdsPanel';
 import { SiteAnalyticsPanel } from './SiteAnalyticsPanel';
+import { SiteOwnershipTransferPanel } from './SiteOwnershipTransferPanel';
 import { SitePaymentPanel } from './SitePaymentPanel';
 import { SubdomainAvailabilityStatus } from './SubdomainAvailabilityStatus';
 import { TemplatesThemesPanel } from './TemplatesThemesPanel';
@@ -122,6 +123,13 @@ interface VisualBuilderProps {
   onSchedulePost: (site: SiteProject, title: string, content: string, isProduct: boolean) => void;
   onOpenShortlink: (target: ShortlinkModalTarget) => void;
   onNotify: (message: string) => void;
+  isLocalPreviewRuntime?: boolean;
+  onSiteTransferred?: (payload: {
+    site: SiteProject;
+    auditLogs?: import('@/lib/types').AutoPostLog[];
+    status: 'pending' | 'completed' | 'cancelled' | 'declined';
+    transferredMediaCount?: number;
+  }) => void;
   readOnly?: boolean;
   shareToken?: string;
   collaboratorDisplayName?: string;
@@ -431,6 +439,8 @@ export function VisualBuilder({
   onSchedulePost,
   onOpenShortlink,
   onNotify,
+  isLocalPreviewRuntime = false,
+  onSiteTransferred,
   readOnly = false,
   shareToken,
   collaboratorDisplayName,
@@ -3168,6 +3178,20 @@ export function VisualBuilder({
                 <span>{site.shortUrl ? 'Kelola imy.li' : 'Buat Tautan imy.li'}</span>
               </button>
             </div>
+
+            {/* Site Ownership Transfer (All 3 Services: VZ Builder, VZ Business, Go-Blog) */}
+            <SiteOwnershipTransferPanel
+              lang={lang}
+              site={site}
+              actorEmail={collaboratorEmail || actorEmail}
+              isLocalPreviewRuntime={isLocalPreviewRuntime}
+              getAuthHeaders={getAuthHeaders}
+              onSiteTransferred={(payload) => {
+                onChangeSite(payload.site);
+                onSiteTransferred?.(payload);
+              }}
+              onNotify={onNotify}
+            />
           </div>
         </div>
       )}

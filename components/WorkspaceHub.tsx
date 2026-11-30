@@ -4,16 +4,22 @@ import Image from 'next/image';
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
+  ArrowLeftRight,
+  ArrowRight,
+  CheckCircle2,
   ExternalLink,
   Eye,
   Link2,
+  Loader2,
   Plus,
   Search,
   Trash2,
+  XCircle,
 } from 'lucide-react';
 import { UI_COPY } from '@/lib/i18n';
 import { getPortalBrandMeta, SERVICE_BRANDS } from '@/lib/serviceBrand';
 import type {
+  IncomingSiteTransferSummary,
   Language,
   PortalHost,
   ServiceType,
@@ -27,6 +33,7 @@ interface WorkspaceHubProps {
   activeHost: PortalHost;
   serviceFilter: ServiceType | 'all';
   sites: SiteProject[];
+  incomingTransfers?: IncomingSiteTransferSummary[];
   scheduledJobCount: number;
   loading: boolean;
   onChangeFilter: (filter: ServiceType | 'all') => void;
@@ -38,6 +45,10 @@ interface WorkspaceHubProps {
   onPreviewSite: (site: SiteProject) => void;
   onOpenShortlink: (site: SiteProject) => void;
   onDeleteSite: (siteId: string) => void;
+  onResolveIncomingTransfer?: (
+    transfer: IncomingSiteTransferSummary,
+    decision: 'accept' | 'decline'
+  ) => Promise<void>;
 }
 
 export function WorkspaceHub({
@@ -45,6 +56,7 @@ export function WorkspaceHub({
   activeHost,
   serviceFilter,
   sites,
+  incomingTransfers = [],
   scheduledJobCount,
   loading,
   onChangeFilter,
@@ -53,10 +65,12 @@ export function WorkspaceHub({
   onPreviewSite,
   onOpenShortlink,
   onDeleteSite,
+  onResolveIncomingTransfer,
 }: WorkspaceHubProps) {
   const t = UI_COPY[lang].hub;
   const st = UI_COPY[lang].status;
   const [query, setQuery] = useState('');
+  const [busyTransferId, setBusyTransferId] = useState<string | null>(null);
 
   const activeBrand = getPortalBrandMeta(activeHost);
 
@@ -252,6 +266,112 @@ export function WorkspaceHub({
           onOpenCreate(service, { slug, rootDomain })
         }
       />
+
+      {/* Incoming Site Ownership Transfers Banner (All 3 Services) */}
+      {incomingTransfers.length > 0 && onResolveIncomingTransfer && (
+        <section
+          aria-label={
+            lang === 'id'
+              ? 'Undangan Transfer Kepemilikan Masuk'
+              : 'Incoming Ownership Transfer Invitations'
+          }
+          data-testid="hub-incoming-transfers"
+          className="p-4 sm:p-5 rounded-xl bg-amber-50/80 dark:bg-amber-950/20 border border-amber-300 dark:border-amber-800/70 space-y-3"
+        >
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2">
+              <ArrowLeftRight className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
+              <h2 className="font-display text-sm font-bold text-amber-950 dark:text-amber-100">
+                {lang === 'id'
+                  ? `Transfer Kepemilikan Situs Menunggu Persetujuan (${incomingTransfers.length})`
+                  : `Pending Site Ownership Transfers (${incomingTransfers.length})`}
+              </h2>
+            </div>
+            <span className="font-mono text-[11px] text-amber-800 dark:text-amber-300">
+              VZ Builder · VZ Business · Go-Blog
+            </span>
+          </div>
+
+          <div className="space-y-2.5">
+            {incomingTransfers.map((tr) => {
+              const isBusy = busyTransferId === tr.transferId;
+              return (
+                <div
+                  key={tr.transferId}
+                  className="p-3.5 rounded-lg bg-white dark:bg-[#13161C] border border-amber-200 dark:border-amber-900/50 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-xs font-bold text-slate-900 dark:text-white">
+                        {tr.siteName}
+                      </span>
+                      <span className="font-mono text-[11px] text-blue-600 dark:text-blue-400">
+                        {tr.siteHostname}
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-[#1E2330] font-mono text-[10px] text-slate-600 dark:text-slate-300">
+                        {serviceLabel(tr.service)}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 flex-wrap font-mono text-[11px] text-slate-600 dark:text-slate-300">
+                      <span>{tr.fromEmail}</span>
+                      <ArrowRight className="w-3 h-3 text-slate-400" />
+                      <span className="font-semibold text-slate-900 dark:text-white">
+                        {tr.toEmail}
+                      </span>
+                    </div>
+                    {tr.note && (
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 italic">
+                        &ldquo;{tr.note}&rdquo;
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={async () => {
+                        setBusyTransferId(tr.transferId);
+                        try {
+                          await onResolveIncomingTransfer(tr, 'accept');
+                        } finally {
+                          setBusyTransferId(null);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      {isBusy ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {lang === 'id' ? 'Terima Kepemilikan' : 'Accept Ownership'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={async () => {
+                        setBusyTransferId(tr.transferId);
+                        try {
+                          await onResolveIncomingTransfer(tr, 'decline');
+                        } finally {
+                          setBusyTransferId(null);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] hover:bg-slate-50 dark:hover:bg-[#1E2330] text-slate-700 dark:text-slate-300 text-xs font-semibold cursor-pointer"
+                    >
+                      <XCircle className="w-3.5 h-3.5" />
+                      <span>{lang === 'id' ? 'Tolak' : 'Decline'}</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Filter Bar + Sites Data Table */}
       <section aria-label="Daftar Situs" className="space-y-4">

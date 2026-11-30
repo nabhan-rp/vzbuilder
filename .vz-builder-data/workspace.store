@@ -164,7 +164,7 @@
       "rssEnabled": true,
       "monthlyViews": 8910,
       "createdAt": "2026-11-12T06:00:00.000Z",
-      "updatedAt": "2026-11-29T16:29:23.015Z",
+      "updatedAt": "2026-11-30T11:40:57.920Z",
       "publishedAt": "2026-11-12T06:45:00.000Z",
       "templateId": "bld-nuxt-bento",
       "builderSettings": {
@@ -189,6 +189,24 @@
         "ogDescription": "Deskripsi Open Graph kustom untuk pratinjau WhatsApp dan X.",
         "ogType": "website",
         "twitterCard": "summary_large_image"
+      },
+      "ownershipTransfer": {
+        "pending": null,
+        "history": [
+          {
+            "id": "trf_mx375tm3_1z2gu",
+            "fromEmail": "nabhan@vz.gay",
+            "toEmail": "partner-qa@gmail.com",
+            "mode": "invite_accept",
+            "status": "declined",
+            "retainPreviousOwnerAsEditor": true,
+            "transferSiteMedia": true,
+            "note": "Serah terima situs proyek klien Q4",
+            "actorEmail": "partner-qa@gmail.com",
+            "initiatedAt": "2026-11-30T11:40:54.698Z",
+            "resolvedAt": "2026-11-30T11:40:57.920Z"
+          }
+        ]
       }
     },
     {
@@ -614,6 +632,34 @@
     }
   ],
   "logs": [
+    {
+      "id": "log_owners_mx375w4n_w39yuk",
+      "jobId": null,
+      "siteId": "site_builder_studio",
+      "siteHostname": "ruangkarya.orgz.top",
+      "siteName": "Studio Ruang Karya",
+      "trigger": "dashboard",
+      "actionType": "ownership_transfer_cancelled",
+      "actionLabel": "Ownership Transfer Declined",
+      "actorEmail": "partner-qa@gmail.com",
+      "outcome": "success",
+      "message": "Undangan transfer kepemilikan \"Studio Ruang Karya\" (ruangkarya.orgz.top) ditolak oleh penerima (partner-qa@gmail.com).",
+      "executedAt": "2026-11-30T11:40:57.920Z"
+    },
+    {
+      "id": "log_owners_mx375tnc_cbgkec",
+      "jobId": null,
+      "siteId": "site_builder_studio",
+      "siteHostname": "ruangkarya.orgz.top",
+      "siteName": "Studio Ruang Karya",
+      "trigger": "studio",
+      "actionType": "ownership_transfer_initiated",
+      "actionLabel": "Ownership Transfer Initiated",
+      "actorEmail": "nabhan@vz.gay",
+      "outcome": "success",
+      "message": "Undangan transfer kepemilikan VZ Web Builder (*.orgz.top / *.kopi.pw) \"Studio Ruang Karya\" (ruangkarya.orgz.top) dikirim ke partner-qa@gmail.com (berlaku 7 hari).",
+      "executedAt": "2026-11-30T11:40:54.698Z"
+    },
     {
       "id": "log_seo_up_mx220y82_z4mgvo",
       "jobId": null,

@@ -100,6 +100,7 @@ export function sanitizeSiteForPublicView(
     ownerEmail: '',
     webhookTokenPreview: '',
     collabShare: undefined,
+    ownershipTransfer: undefined,
     deletedBy: undefined,
     posts: allowDraftContent
       ? site.posts
