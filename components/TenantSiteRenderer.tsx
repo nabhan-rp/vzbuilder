@@ -32,6 +32,7 @@ import {
   resolveBusinessSettings,
   resolveSiteCreationMode,
 } from '@/lib/templates';
+import { StorefrontCheckoutDrawer } from './StorefrontCheckoutDrawer';
 import type {
   AdSlotPlacement,
   AnalyticsEventRecord,
@@ -277,7 +278,6 @@ export function TenantSiteRenderer({
     Array<{ product: MarketplaceProduct; qty: number }>
   >([]);
   const [cartOpen, setCartOpen] = useState(false);
-  const [checkoutDone, setCheckoutDone] = useState(false);
 
   // Strictly resolve ONLY the active service's isolated template settings
   const builderCfg = site.service === 'builder' ? resolveBuilderSettings(site) : null;
@@ -548,7 +548,6 @@ export function TenantSiteRenderer({
   };
 
   const addToCart = (product: MarketplaceProduct) => {
-    setCheckoutDone(false);
     setCart((prev) => {
       const existing = prev.find((i) => i.product.id === product.id);
       if (existing) {
@@ -562,6 +561,18 @@ export function TenantSiteRenderer({
       setCartOpen(true);
     }
     trackFirstParty('cart_add', `/product/${product.sku.toLowerCase()}`);
+  };
+
+  const updateCartQty = (productId: string, delta: number) => {
+    setCart((prev) =>
+      prev
+        .map((item) =>
+          item.product.id === productId
+            ? { ...item, qty: Math.max(0, item.qty + delta) }
+            : item
+        )
+        .filter((item) => item.qty > 0)
+    );
   };
 
   const removeFromCart = (productId: string) => {
@@ -1747,14 +1758,12 @@ export function TenantSiteRenderer({
             type="button"
             disabled={cart.length === 0}
             onClick={() => {
-              setCheckoutDone(true);
-              setCart([]);
               setCartOpen(true);
             }}
             className="w-full py-2 px-3 text-xs font-semibold disabled:opacity-40 cursor-pointer"
             style={{ backgroundColor: accent, color: accentTextColor }}
           >
-            Checkout QRIS
+            Lanjut Checkout
           </button>
         </div>
       ) : site.service === 'blog' ? (
@@ -2360,93 +2369,20 @@ export function TenantSiteRenderer({
         </footer>
       )}
 
-      {/* Storefront Interactive Cart Drawer (VZ Business *.jajanan.online) */}
+      {/* Storefront Interactive Cart & Merchant Payment Checkout Drawer (VZ Business *.jajanan.online) */}
       {cartOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-black/50 flex justify-end"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Keranjang Belanja"
-        >
-          <div
-            className={`w-full max-w-md h-full flex flex-col p-6 border-l ${
-              isDark
-                ? 'bg-[#13161C] border-[#232732] text-slate-100'
-                : 'bg-white border-slate-200 text-slate-900'
-            }`}
-          >
-            <div className="flex items-center justify-between pb-4 border-b border-current/10">
-              <h3 className="font-display text-lg font-bold">
-                Keranjang Pesanan
-              </h3>
-              <button
-                type="button"
-                onClick={() => setCartOpen(false)}
-                aria-label="Tutup keranjang"
-                className="p-1.5 rounded-lg hover:bg-current/10 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="flex-1 overflow-y-auto py-4 space-y-3">
-              {cart.length === 0 ? (
-                <p className="text-sm opacity-70">Keranjang masih kosong.</p>
-              ) : (
-                cart.map((item) => (
-                  <div
-                    key={item.product.id}
-                    className="flex items-start justify-between gap-3 pb-3 border-b border-current/10"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold truncate">
-                        {item.product.name}
-                      </p>
-                      <p className="text-xs font-mono opacity-70 tabular-nums mt-0.5">
-                        {item.qty} × Rp{' '}
-                        {item.product.priceIdr.toLocaleString('id-ID')}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => removeFromCart(item.product.id)}
-                      aria-label={`Hapus ${item.product.name}`}
-                      className="p-1.5 text-red-500 hover:bg-red-500/10 rounded-lg cursor-pointer"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                ))
-              )}
-              {checkoutDone && (
-                <div className="p-4 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-xs leading-relaxed">
-                  Pesanan simulasi berhasil dicatat. Pada produksi{' '}
-                  <span className="font-mono">{site.hostname}</span>, invoice
-                  QRIS dinamis diterbitkan otomatis melalui gateway VZ Business.
-                </div>
-              )}
-            </div>
-            <div className="pt-4 border-t border-current/10 space-y-3">
-              <div className="flex items-center justify-between text-sm font-semibold">
-                <span>Total Pembayaran</span>
-                <span className="font-mono tabular-nums">
-                  Rp {cartTotal.toLocaleString('id-ID')}
-                </span>
-              </div>
-              <button
-                type="button"
-                disabled={cart.length === 0}
-                onClick={() => {
-                  setCheckoutDone(true);
-                  setCart([]);
-                }}
-                className={`w-full py-2.5 px-4 text-sm font-semibold ${radiusClass} disabled:opacity-40 cursor-pointer`}
-                style={{ backgroundColor: accent, color: accentTextColor }}
-              >
-                Lanjut Checkout QRIS
-              </button>
-            </div>
-          </div>
-        </div>
+        <StorefrontCheckoutDrawer
+          site={site}
+          isDark={isDark}
+          accent={accent}
+          accentTextColor={accentTextColor}
+          radiusClass={radiusClass}
+          cart={cart}
+          onClose={() => setCartOpen(false)}
+          onUpdateQty={updateCartQty}
+          onRemoveItem={removeFromCart}
+          onClearCart={() => setCart([])}
+        />
       )}
     </div>
   );

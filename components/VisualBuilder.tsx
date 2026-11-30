@@ -8,6 +8,7 @@ import {
   BarChart3,
   Code2,
   Copy,
+  CreditCard,
   ExternalLink,
   Eye,
   EyeOff,
@@ -81,6 +82,7 @@ import { SeoConfigPanel } from './SeoConfigPanel';
 import type { ShortlinkModalTarget } from './ShortlinkModal';
 import { SiteAdsPanel } from './SiteAdsPanel';
 import { SiteAnalyticsPanel } from './SiteAnalyticsPanel';
+import { SitePaymentPanel } from './SitePaymentPanel';
 import { SubdomainAvailabilityStatus } from './SubdomainAvailabilityStatus';
 import { TemplatesThemesPanel } from './TemplatesThemesPanel';
 import { TenantSiteRenderer } from './TenantSiteRenderer';
@@ -2172,6 +2174,36 @@ export function VisualBuilder({
               </div>
             )}
 
+            {/* Quick Bar to Jump to Merchant Payment & VZ Pay Configuration */}
+            <div className="p-4 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <CreditCard className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <div className="font-display text-xs font-bold text-slate-900 dark:text-white">
+                    {lang === 'id'
+                      ? 'Pembayaran Mandiri Merchant & VZ Pay (pay.vz.gay · Tripay)'
+                      : 'Merchant Self-Managed Payments & VZ Pay (pay.vz.gay · Tripay)'}
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                    {lang === 'id'
+                      ? 'Matriks 6 Kanal (QRIS Statis, Bank/E-Wallet, WhatsApp, Link & API Eksternal, COD, VZ Pay Tripay) + 3 Mode Alur Checkout'
+                      : '6-Channel Payment Matrix + 3 Buyer Checkout Flow Modes + Frontend API Configurator'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const el = document.getElementById('merchant-payment-config-section');
+                  el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }}
+                className="px-3.5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <CreditCard className="w-3.5 h-3.5" />
+                <span>{lang === 'id' ? 'Atur Pembayaran & Checkout' : 'Configure Payments & Checkout'}</span>
+              </button>
+            </div>
+
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
               <form
                 ref={prodFormRef}
@@ -2470,6 +2502,25 @@ export function VisualBuilder({
                 )}
               </div>
             </div>
+
+            {/* Merchant Payment & Checkout Configuration Panel (6 Matrix + 3 Checkout Modes + VZ Pay Tripay + Frontend API) */}
+            <SitePaymentPanel
+              lang={lang}
+              site={site}
+              media={media}
+              onUpdatePaymentConfig={(nextPaymentConfig) =>
+                onChangeSite({ ...site, paymentConfig: nextPaymentConfig })
+              }
+              onSaveNow={(overrideConfig) => {
+                const updatedSite = overrideConfig
+                  ? { ...site, paymentConfig: overrideConfig }
+                  : site;
+                onChangeSite(updatedSite);
+                void onSaveSite(updatedSite, site.status, clientIdRef.current);
+              }}
+              onOpenMediaTab={() => setStudioTab('media')}
+              onNotify={onNotify}
+            />
           </div>
         </div>
       )}
@@ -2645,6 +2696,33 @@ export function VisualBuilder({
               >
                 <Search className="w-3.5 h-3.5" />
                 <span>{lang === 'id' ? 'Buka Panel SEO & OG' : 'Open SEO & OG Panel'}</span>
+              </button>
+            </div>
+
+            {/* Shortcut to Merchant Payment & VZ Pay (Tripay) Configuration */}
+            <div className="p-4 sm:p-5 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <CreditCard className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                    {lang === 'id'
+                      ? 'Konfigurasi Pembayaran Mandiri Merchant & VZ Pay (pay.vz.gay · Tripay)'
+                      : 'Merchant Self-Managed Payments & VZ Pay (pay.vz.gay · Tripay)'}
+                  </h3>
+                </div>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 truncate">
+                  {lang === 'id'
+                    ? 'Atur matriks 6 kanal (QRIS Statis, Transfer Bank, WhatsApp, Link & API Eksternal, COD, VZ Pay Tripay) serta 3 mode checkout keranjang.'
+                    : 'Configure the 6-channel payment matrix, frontend API endpoint, and 3 buyer checkout flow modes.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStudioTab('products')}
+                className="min-h-[40px] px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <CreditCard className="w-3.5 h-3.5" />
+                <span>{lang === 'id' ? 'Buka Panel Pembayaran' : 'Open Payment Panel'}</span>
               </button>
             </div>
 

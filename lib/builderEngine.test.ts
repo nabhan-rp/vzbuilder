@@ -208,6 +208,20 @@ import {
   normalizeFolderPath,
 } from './mediaManager';
 import {
+  buildDefaultQrisSvgDataUri,
+  buildExternalApiCheckoutPayload,
+  buildWhatsappCheckoutUrl,
+  EXTERNAL_PROVIDER_PRESETS,
+  generateStoreInvoiceNumber,
+  getDefaultSitePaymentConfig,
+  getEnabledPaymentChannels,
+  normalizeSitePaymentConfig,
+  sanitizeExternalPaymentUrl,
+  sanitizeQrisImageUrl,
+  sanitizeWhatsappNumber,
+  TRIPAY_AUTOMATED_CHANNEL_CATALOG,
+} from './paymentEngine';
+import {
   aggregateSiteAnalytics,
   buildAnalyticsCsv,
   isValidCloudflareBeaconToken,
@@ -4163,6 +4177,154 @@ test('v0.7.9-dev Audit Log engine detects Site Published, Post Created, Template
   assert.equal(queryHit.length, 1);
   assert.equal(queryHit[0].actionType, 'post_created');
 
-  assert.equal(CHANGELOG_ENTRIES[0].version, 'v0.7.9-dev');
+  assert.ok(CHANGELOG_ENTRIES.some((e) => e.version === 'v0.7.9-dev'));
 });
+
+test('v0.8.0-dev Merchant Payment & Checkout Engine validates 6-channel matrix, 3 checkout flow modes, Tripay Coming Soon catalog, WhatsApp formatter, Store Invoice, and Frontend Client API configurator', () => {
+  assert.equal(CHANGELOG_ENTRIES[0].version, 'v0.8.0-dev');
+  assert.ok(TRIPAY_AUTOMATED_CHANNEL_CATALOG.length >= 10);
+  assert.ok(EXTERNAL_PROVIDER_PRESETS.some((p) => p.id === 'tripay_direct'));
+
+  // 1. WhatsApp & External URL Sanitization
+  assert.equal(sanitizeWhatsappNumber('0812-3456-7890'), '6281234567890');
+  assert.equal(sanitizeWhatsappNumber('+62 813 9988 7766'), '6281399887766');
+  assert.equal(
+    sanitizeExternalPaymentUrl('https://tripay.co.id/api-sandbox/transaction/create'),
+    'https://tripay.co.id/api-sandbox/transaction/create'
+  );
+  assert.equal(sanitizeExternalPaymentUrl('javascript:alert(1)'), '');
+  assert.equal(sanitizeExternalPaymentUrl('http://localhost:8080/pay'), '');
+  assert.equal(sanitizeExternalPaymentUrl('https://127.0.0.1/pay'), '');
+  assert.equal(sanitizeExternalPaymentUrl('https://192.168.1.1/pay'), '');
+
+  // 2. QRIS SVG & Image Sanitization
+  const defaultSvgUri = buildDefaultQrisSvgDataUri('Warung Kopi', 'ID1026008899123');
+  assert.ok(defaultSvgUri.startsWith('data:image/svg+xml;utf8,'));
+  assert.equal(sanitizeQrisImageUrl(defaultSvgUri), defaultSvgUri);
+  assert.equal(
+    sanitizeQrisImageUrl('data:image/svg+xml;utf8,<svg onload="alert(1)"></svg>'),
+    ''
+  );
+
+  // 3. Default & Normalized 6-Channel Matrix + 3 Checkout Flow Modes
+  const storeSite: SiteProject = {
+    id: 'site_warung_1',
+    name: 'Warung Kopi',
+    service: 'business',
+    accountMode: 'business',
+    slug: 'warung-kopi',
+    rootDomain: 'jajanan.online',
+    hostname: 'warung-kopi.jajanan.online',
+    status: 'published',
+    ownerEmail: 'merchant@vz.gay',
+    seoTitle: 'Warung Kopi',
+    seoDescription: 'Kopi segar harian',
+    theme: { accentHex: '#059669', surfaceMode: 'light', fontStyle: 'modern', borderRadius: 'medium' },
+    blocks: [],
+    posts: [],
+    products: [],
+    webhookEnabled: false,
+    webhookTokenPreview: 'vzb_***1',
+    rssEnabled: false,
+    monthlyViews: 0,
+    createdAt: '2026-11-30T00:00:00.000Z',
+    updatedAt: '2026-11-30T00:00:00.000Z',
+    publishedAt: '2026-11-30T00:00:00.000Z',
+  };
+
+  const defCfg = getDefaultSitePaymentConfig(storeSite);
+  assert.equal(defCfg.checkoutFlowMode, 'modal_assisted');
+  assert.equal(defCfg.channels.qris_static.enabled, true);
+  assert.equal(defCfg.channels.bank_transfer.enabled, true);
+  assert.equal(defCfg.channels.whatsapp_checkout.enabled, true);
+  assert.equal(defCfg.channels.cod_pickup.enabled, true);
+  assert.equal(defCfg.channels.external_link.enabled, false);
+  assert.equal(defCfg.channels.vz_pay_tripay.waitlistJoined, true);
+
+  const enabledDefault = getEnabledPaymentChannels(defCfg);
+  assert.equal(enabledDefault.length, 4);
+
+  // Enable external_link with frontend API config and switch to store_invoice_proof mode
+  const customCfg = normalizeSitePaymentConfig(
+    {
+      ...defCfg,
+      checkoutFlowMode: 'store_invoice_proof',
+      channels: {
+        ...defCfg.channels,
+        external_link: {
+          ...defCfg.channels.external_link,
+          enabled: true,
+          providerPreset: 'tripay_direct',
+          checkoutUrl: 'https://tripay.co.id/checkout/T0001-INV',
+          buttonLabel: 'Bayar via Tripay API',
+          openInNewTab: true,
+          apiConfig: {
+            ...defCfg.channels.external_link.apiConfig,
+            apiEnabled: true,
+            provider: 'tripay',
+            environment: 'sandbox',
+            apiEndpointUrl: 'https://tripay.co.id/api-sandbox/transaction/create',
+            merchantCode: 'T9988',
+            paymentChannelCode: 'QRIS2',
+          },
+        },
+      },
+    },
+    storeSite
+  );
+
+  assert.equal(customCfg.checkoutFlowMode, 'store_invoice_proof');
+  const enabledAll5 = getEnabledPaymentChannels(customCfg);
+  assert.equal(enabledAll5.length, 5);
+  assert.ok(enabledAll5.some((c) => c.id === 'external_link' && c.shortBadge === 'API:TRIPAY'));
+
+  // 4. Store Invoice & WhatsApp Order Summary Builder
+  const invNum = generateStoreInvoiceNumber('INV-WARUNG', 'warung-kopi.jajanan.online');
+  assert.ok(invNum.startsWith('INV-WARUNG-WARU-'));
+
+  const waResult = buildWhatsappCheckoutUrl({
+    config: customCfg,
+    siteName: storeSite.name,
+    siteHostname: storeSite.hostname,
+    items: [{ name: 'Paket Perdana Warung Kopi', sku: 'ITEM-001', qty: 2, priceIdr: 75000 }],
+    buyerName: 'Budi Santoso',
+    buyerPhone: '081234567890',
+    buyerAddress: 'Jl. Sudirman No. 1',
+    selectedMethodLabel: 'QRIS Statis Toko',
+    invoiceNumber: invNum,
+    proofRef: 'Ref BCA 99281',
+  });
+  assert.ok(waResult.url.startsWith('https://wa.me/6281288990011?text='));
+  assert.ok(waResult.messageText.includes('Paket Perdana Warung Kopi'));
+  assert.ok(waResult.messageText.includes('Rp 150.000'));
+  assert.ok(waResult.messageText.includes('Ref BCA 99281'));
+
+  // 5. Frontend Client API Payload Builder
+  const apiPayload = buildExternalApiCheckoutPayload({
+    config: customCfg,
+    siteHostname: storeSite.hostname,
+    siteName: storeSite.name,
+    invoiceNumber: invNum,
+    items: [{ sku: 'ITEM-001', name: 'Paket Perdana Warung Kopi', priceIdr: 75000, qty: 2 }],
+    buyerName: 'Budi Santoso',
+    buyerPhone: '081234567890',
+  });
+  assert.equal(apiPayload.provider, 'tripay');
+  assert.equal(apiPayload.bodyPayload.merchant_code, 'T9988');
+  assert.equal(apiPayload.bodyPayload.method, 'QRIS2');
+  assert.equal(apiPayload.bodyPayload.amount, 150000);
+
+  // 6. Audit Log detects payment_updated mutation
+  const paymentMutatedSite: SiteProject = {
+    ...storeSite,
+    paymentConfig: customCfg,
+  };
+  const auditEvents = detectSiteMutationAuditEvents(
+    storeSite,
+    paymentMutatedSite,
+    'merchant@vz.gay'
+  );
+  assert.ok(auditEvents.some((e) => e.actionType === 'payment_updated'));
+});
+
 

@@ -48,6 +48,7 @@ export function getAuditActionLabel(actionType: AuditActionType, lang: Language 
     product_created: { id: 'Produk Ditambahkan', en: 'Product Created' },
     template_changed: { id: 'Template Diubah', en: 'Template Changed' },
     seo_updated: { id: 'SEO Diperbarui', en: 'SEO Updated' },
+    payment_updated: { id: 'Pembayaran Diperbarui', en: 'Payment Config Updated' },
     domain_updated: { id: 'Subdomain Diperbarui', en: 'Domain Updated' },
     autopost_published: { id: 'Auto-Post Terbit', en: 'Auto-Post Published' },
     webhook_triggered: { id: 'Webhook Dieksekusi', en: 'Webhook Triggered' },
@@ -65,6 +66,7 @@ export function getAuditActionCategory(
     case 'post_created':
     case 'post_updated':
     case 'product_created':
+    case 'payment_updated':
       return 'content';
     case 'template_changed':
       return 'design';
@@ -122,6 +124,10 @@ function stableSeoSnapshot(site: SiteProject): string {
     ogImageUrl: site.advancedDesign?.ogImageUrl || '',
     faviconUrl: site.advancedDesign?.faviconUrl || '',
   });
+}
+
+function stablePaymentSnapshot(site: SiteProject): string {
+  return JSON.stringify(site.paymentConfig || {});
 }
 
 /**
@@ -227,6 +233,19 @@ export function detectSiteMutationAuditEvents(
     );
   }
 
+  // 5b. Merchant Payment & Checkout configuration updated
+  if (stablePaymentSnapshot(previousSite) !== stablePaymentSnapshot(updatedSite)) {
+    const flowLabel = updatedSite.paymentConfig?.checkoutFlowMode || 'modal_assisted';
+    events.push(
+      createSiteAuditLogEntry({
+        ...base,
+        actionType: 'payment_updated',
+        actionLabel: 'Payment Config Updated',
+        message: `Konfigurasi pembayaran & checkout "${updatedSite.name}" (${updatedSite.hostname}) diperbarui [mode: ${flowLabel}].`,
+      })
+    );
+  }
+
   // 6. Subdomain / hostname changed
   if (previousSite.hostname !== updatedSite.hostname) {
     events.push(
@@ -293,6 +312,9 @@ export function inferActionTypeFromLegacyLog(log: AutoPostLog): AuditActionType 
   if (msg.includes('template')) return 'template_changed';
   if (msg.includes('seo') || msg.includes('canonical') || msg.includes('open graph')) {
     return 'seo_updated';
+  }
+  if (msg.includes('pembayaran') || msg.includes('payment') || msg.includes('qris') || msg.includes('tripay')) {
+    return 'payment_updated';
   }
   if (msg.includes('artikel') || msg.includes('post')) return 'post_created';
   if (msg.includes('produk') || msg.includes('product')) return 'product_created';

@@ -441,6 +441,105 @@ export interface CommunityTemplateRecord {
   blocks: SiteBlock[];
 }
 
+export type MerchantCheckoutFlowMode =
+  | 'modal_assisted'
+  | 'direct_redirect'
+  | 'store_invoice_proof';
+
+export type MerchantPaymentChannelId =
+  | 'vz_pay_tripay'
+  | 'qris_static'
+  | 'bank_transfer'
+  | 'whatsapp_checkout'
+  | 'external_link'
+  | 'cod_pickup';
+
+export type ExternalPaymentProviderPreset =
+  | 'lynkid'
+  | 'saweria'
+  | 'midtrans'
+  | 'xendit'
+  | 'mayar'
+  | 'tripay_direct'
+  | 'custom_api';
+
+export interface MerchantBankAccount {
+  id: string;
+  providerType: 'bank' | 'ewallet';
+  bankName: string;
+  accountNumber: string;
+  accountHolder: string;
+  note?: string;
+}
+
+export interface MerchantExternalApiConfig {
+  apiEnabled: boolean;
+  provider: 'tripay' | 'midtrans' | 'xendit' | 'mayar' | 'custom_rest';
+  environment: 'sandbox' | 'production';
+  apiEndpointUrl: string;
+  merchantCode: string;
+  publicClientKey: string;
+  authHeaderName: string;
+  paymentChannelCode: string;
+  callbackWebhookUrl: string;
+  returnRedirectUrl: string;
+  customHeadersJson?: string;
+}
+
+export interface MerchantPaymentChannelMatrix {
+  vz_pay_tripay: {
+    enabled: boolean;
+    waitlistJoined: boolean;
+    merchantRefPrefix: string;
+    selectedTripayChannels: string[];
+    autoCallbackWebhook: boolean;
+  };
+  qris_static: {
+    enabled: boolean;
+    merchantName: string;
+    nmid: string;
+    qrisImageUrl: string;
+    instructions: string;
+  };
+  bank_transfer: {
+    enabled: boolean;
+    accounts: MerchantBankAccount[];
+    instructions: string;
+  };
+  whatsapp_checkout: {
+    enabled: boolean;
+    whatsappNumber: string;
+    adminName: string;
+    greetingTemplate: string;
+    askShippingAddress: boolean;
+  };
+  external_link: {
+    enabled: boolean;
+    providerPreset: ExternalPaymentProviderPreset;
+    checkoutUrl: string;
+    buttonLabel: string;
+    openInNewTab: boolean;
+    apiConfig: MerchantExternalApiConfig;
+  };
+  cod_pickup: {
+    enabled: boolean;
+    allowCod: boolean;
+    allowStorePickup: boolean;
+    coverageArea: string;
+    storeAddress: string;
+    instructions: string;
+  };
+}
+
+export interface SitePaymentConfig {
+  checkoutFlowMode: MerchantCheckoutFlowMode;
+  directRedirectTarget: 'whatsapp' | 'external_link' | 'custom_api';
+  defaultChannel: MerchantPaymentChannelId;
+  invoicePrefix: string;
+  requireBuyerPhone: boolean;
+  channels: MerchantPaymentChannelMatrix;
+}
+
 export interface SiteProject {
   id: string;
   name: string;
@@ -461,6 +560,7 @@ export interface SiteProject {
   builderSettings?: BuilderTemplateSettings;
   businessSettings?: BusinessTemplateSettings;
   blogSettings?: BlogTemplateSettings;
+  paymentConfig?: SitePaymentConfig;
   advancedDesign?: AdvancedDesignConfig;
   customCode?: CustomCodeConfig;
   customDomains?: CustomDomainRecord[];
@@ -518,6 +618,7 @@ export type AuditActionType =
   | 'product_created'
   | 'template_changed'
   | 'seo_updated'
+  | 'payment_updated'
   | 'domain_updated'
   | 'autopost_published'
   | 'webhook_triggered';

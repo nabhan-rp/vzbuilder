@@ -178,6 +178,34 @@ export const LEGAL_DOCS: Record<
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: 'v0.8.0-dev',
+    date: '2026-11-30',
+    status: 'under_development',
+    category: 'builder',
+    title: {
+      id: 'Konfigurasi Pembayaran Mandiri Merchant (Matriks 6 Kanal), 3 Mode Checkout, Konfigurasi API Frontend, & VZ Pay (pay.vz.gay · Tripay)',
+      en: 'Configurable Merchant Payments (6-Channel Matrix), 3 Checkout Modes, Frontend Client API Setup, & VZ Pay (pay.vz.gay · Tripay)',
+    },
+    summary: {
+      id: 'Menggantikan pesan simulasi checkout statis pada keranjang pesanan VZ Business (*.jajanan.online) dengan sistem pembayaran mandiri merchant berbasis matriks 6 kanal (QRIS Statis, Transfer Bank/E-Wallet Manual, Checkout WhatsApp Otomatis, Tautan & API Payment Gateway Eksternal, COD/Pickup, serta VZ Pay pay.vz.gay bertenaga Tripay Coming Soon) dan 3 mode alur checkout pembeli.',
+      en: 'Replaced the static simulation cart notice on VZ Business (*.jajanan.online) storefronts with a full 6-channel merchant payment matrix, 3 selectable buyer checkout flow modes, a frontend client API configurator, and an official VZ Pay (pay.vz.gay powered by Tripay) Coming Soon card.',
+    },
+    items: {
+      id: [
+        'Matriks 6 Kanal Pembayaran memungkinkan merchant mengaktifkan/menonaktifkan QRIS Statis (unggah gambar QRIS atau pilih dari Pustaka Media), Transfer Bank & E-Wallet Manual (multi-rekening dengan tombol salin 1-klik), Checkout WhatsApp dengan ringkasan pesanan otomatis, Tautan Pembayaran Eksternal, serta Bayar di Tempat (COD) / Ambil di Toko.',
+        'Kartu resmi VZ Pay (pay.vz.gay · Powered by Tripay Payment Gateway) berstatus Coming Soon menampilkan pratinjau interaktif 10 channel otomatis Tripay (QRIS Dinamis, BCA/BRI/Mandiri/BNI/BSI VA, OVO, DANA, ShopeePay, Alfamart/Indomaret) yang dapat dipra-konfigurasi oleh merchant.',
+        'Panel Konfigurasi API Payment Gateway via Frontend memudahkan client mengatur Endpoint REST API (Sandbox/Production), Provider Schema (Tripay, Midtrans, Xendit, Mayar, Custom REST), Kode Merchant, Header Autentikasi, serta menyimulasikan payload JSON transaksi langsung di antarmuka.',
+        'Tersedia 3 Mode Alur Checkout Pembeli di Keranjang Pesanan: (1) Pilih metode bayar, tampilkan instruksi/QRIS, lalu konfirmasi WhatsApp, (2) Langsung arahkan ke WhatsApp atau tautan/API pembayaran eksternal, dan (3) Tampilkan halaman Invoice Toko (INV-...) interaktif dengan formulir unggah bukti pembayaran.',
+      ],
+      en: [
+        '6-Channel Payment Matrix lets merchants enable/disable Static QRIS (upload QRIS image or pick from Media Library), Manual Bank & E-Wallet Transfer (multi-account with 1-click copy), Automated WhatsApp Order Summary Checkout, External Payment Links, and Cash on Delivery (COD) / Store Pickup.',
+        'Dedicated VZ Pay (pay.vz.gay · Powered by Tripay Payment Gateway) Coming Soon card provides an interactive preview of 10 automated Tripay payment channels (Dynamic QRIS, Bank Virtual Accounts, E-Wallets, Convenience Stores) for merchant pre-configuration.',
+        'Frontend Client API Configurator enables merchants to configure REST API endpoints (Sandbox/Production), provider schemas (Tripay, Midtrans, Xendit, Mayar, Custom REST), merchant codes, auth headers, and live JSON payload simulation directly from the frontend UI.',
+        '3 Configurable Buyer Checkout Flow Modes in the storefront cart drawer: (1) Select payment method, view QRIS/instructions, and confirm via WhatsApp, (2) Direct 1-click redirect to WhatsApp or external payment link/API, and (3) Interactive Store Invoice (INV-...) page with proof-of-payment upload.',
+      ],
+    },
+  },
+  {
     version: 'v0.7.9-dev',
     date: '2026-11-29',
     status: 'under_development',
