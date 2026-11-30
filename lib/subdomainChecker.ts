@@ -3,7 +3,9 @@ import {
   checkReservedSubdomainGuard,
   getAllowedDomainsForService,
   sanitizeSlug,
+  shouldSuppressSubdomainSuggestions,
   WILDCARD_DOMAINS,
+  type ReservedGuardResult,
 } from './domainRules';
 import type {
   BuilderAccountMode,
@@ -638,8 +640,22 @@ export async function getWildcardBaseline(
 export function buildSubdomainSuggestions(
   rawSlug: string,
   rootDomain: WildcardRootDomain,
-  existingHostnames: string[] = []
+  existingHostnames: string[] = [],
+  guardContext?: ReservedGuardResult | string
 ): string[] {
+  const effectiveRuleId =
+    typeof guardContext === 'string'
+      ? guardContext
+      : guardContext !== undefined
+        ? guardContext.reserved
+          ? guardContext.ruleId
+          : undefined
+        : checkReservedSubdomainGuard(rawSlug, rootDomain).ruleId;
+
+  if (shouldSuppressSubdomainSuggestions(effectiveRuleId)) {
+    return [];
+  }
+
   const base = sanitizeSlug(rawSlug) || 'situs';
   const strippedBase =
     base
@@ -1019,10 +1035,29 @@ export function evaluateSubdomainFastPathGuard(params: {
   const hostname = normalizedSlug ? `${normalizedSlug}.${rootDomain}` : '';
   const existing = params.existingHostnames ?? [];
 
-  // 0. Guard leading underscore DNS service labels and xn-- punycode first
+  // 0. Guard nested 4th-level dots, leading underscore DNS service labels, and xn-- punycode first
   const loweredRaw = rawSlug.trim().toLowerCase();
+  if (loweredRaw.includes('.')) {
+    return {
+      hostname: '',
+      normalizedSlug,
+      rootDomain,
+      status: 'reserved',
+      canProceed: false,
+      reasonCode: 'RESERVED_SYSTEM',
+      reservedMatchRule: 'nested_subdomain',
+      message: `Subdomain bertingkat (tingkat 4 seperti "a.b.${rootDomain}") tidak didukung. Gunakan satu tingkat subdomain tanpa tanda titik (.).`,
+      internalTaken: false,
+      wildcardDetected: false,
+      dns: emptyDnsSummary(),
+      http: emptyHttpSummary(),
+      suggestions: buildSubdomainSuggestions(rawSlug, rootDomain, existing, 'nested_subdomain'),
+      checkedAt,
+    };
+  }
   if (loweredRaw.startsWith('_') || loweredRaw.startsWith('xn--')) {
     const isUnderscore = loweredRaw.startsWith('_');
+    const ruleId = isUnderscore ? 'underscore_service' : 'punycode';
     return {
       hostname,
       normalizedSlug,
@@ -1030,7 +1065,7 @@ export function evaluateSubdomainFastPathGuard(params: {
       status: 'reserved',
       canProceed: false,
       reasonCode: 'RESERVED_SYSTEM',
-      reservedMatchRule: isUnderscore ? 'underscore_service' : 'punycode',
+      reservedMatchRule: ruleId,
       message: isUnderscore
         ? 'Prefiks underscore (_) dicadangkan khusus untuk record layanan DNS sistem.'
         : 'Prefiks IDN Punycode (xn--) dicadangkan oleh sistem dan tidak diperbolehkan sebagai subdomain.',
@@ -1038,7 +1073,7 @@ export function evaluateSubdomainFastPathGuard(params: {
       wildcardDetected: false,
       dns: emptyDnsSummary(),
       http: emptyHttpSummary(),
-      suggestions: buildSubdomainSuggestions(rawSlug, rootDomain, existing),
+      suggestions: buildSubdomainSuggestions(rawSlug, rootDomain, existing, ruleId),
       checkedAt,
     };
   }
@@ -1102,7 +1137,7 @@ export function evaluateSubdomainFastPathGuard(params: {
       wildcardDetected: false,
       dns: emptyDnsSummary(),
       http: emptyHttpSummary(),
-      suggestions: buildSubdomainSuggestions(normalizedSlug, rootDomain, existing),
+      suggestions: buildSubdomainSuggestions(rawSlug, rootDomain, existing, reservedGuard),
       checkedAt,
     };
   }

@@ -21,114 +21,151 @@ export const PORTAL_HOSTS: readonly PortalHost[] = [
 
 export const RESERVED_SLUGS: Readonly<Record<string, readonly string[]>> = {
   '*': [
-    'www',
-    'api',
-    'admin',
-    'administrator',
-    'auth',
-    'accounts',
-    'account',
-    'login',
-    'signin',
-    'signup',
-    'sso',
-    'oauth',
-    'mail',
-    'webmail',
-    'email',
-    'smtp',
-    'imap',
-    'pop',
-    'pop3',
-    'mx',
-    'ftp',
-    'sftp',
-    'ssh',
-    'vpn',
-    'cpanel',
-    'whm',
-    'plesk',
-    'panel',
-    'dashboard',
-    'console',
-    'ns1',
-    'ns2',
-    'ns3',
-    'ns4',
-    'dns',
-    'doh',
-    'cdn',
-    'static',
-    'assets',
-    'media',
-    'files',
-    'storage',
-    'r2',
-    's3',
-    'status',
-    'health',
-    'monitor',
-    'metrics',
-    'support',
-    'help',
-    'docs',
-    'billing',
-    'pay',
-    'payment',
-    'checkout',
-    'root',
-    'system',
-    'sys',
-    'internal',
-    'localhost',
-    'local',
-    'dev',
-    'staging',
-    'stage',
-    'test',
-    'sandbox',
-    'beta',
-    'alpha',
-    'preview',
-    'security',
-    'abuse',
-    'dmca',
-    'legal',
-    'privacy',
-    'terms',
-    'tos',
-    'whois',
-    'postmaster',
-    'hostmaster',
-    'webmaster',
-    'noreply',
-    'no-reply',
-    'autodiscover',
-    'autoconfig',
-    'mta-sts',
-    'vz',
-    'vz-builder',
-    'builder',
-    'business',
-    'desk',
-    'links',
-    'proxy',
-    'worker',
-    'workers',
-    'edge',
-    'gateway',
-    'webhook',
-    'webhooks',
-    'cron',
-    'rss',
-    'sitemap',
-    'robots',
+    // Infrastruktur, Protokol & Jaringan
+    'www', 'api', 'graphql', 'grpc', 'ws', 'wss', 'socket', 'rpc',
+    'v1', 'v2', 'v3', 'ns1', 'ns2', 'ns3', 'ns4', 'dns', 'doh',
+    'cdn', 'static', 'assets', 'media', 'files', 'storage', 'r2', 's3',
+    'proxy', 'worker', 'workers', 'edge', 'gateway', 'ingress', 'origin',
+    'lb', 'mirror', 'relay', 'resolver', 'waf', 'firewall', 'bastion',
+    'ftp', 'sftp', 'ssh', 'vpn', 'wpad', 'isatap', 'teredo',
+    'intranet', 'extranet', 'corp', 'localhost', 'local', 'internal',
+    'webhook', 'webhooks', 'cron', 'rss', 'sitemap', 'robots',
+    'cache', 'db', 'database', 'sql', 'redis', 'git', 'ci', 'cd',
+    'k8s', 'docker', 'registry', 'backup', 'backups', 'logs', 'log',
+    'audit', 'telemetry', 'analytics', 'status', 'health', 'monitor', 'metrics',
+    'upload', 'uploads', 'img', 'images', 'download', 'downloads',
+    'update', 'updates', 'install', 'setup', 'config', 'settings',
+    'app', 'apps', 'mobile', 'amp', 'server', 'servers',
+
+    // Email & Sertifikat
+    'mail', 'webmail', 'email', 'emails', 'smtp', 'imap', 'pop', 'pop3', 'mx',
+    'postmaster', 'hostmaster', 'webmaster', 'noreply', 'no-reply',
+    'autodiscover', 'autoconfig', 'mta-sts', 'dkim', 'spf', 'dmarc', 'bimi',
+    'acme', 'cert', 'certs', 'ssl', 'tls', 'pki', 'ocsp', 'crl',
+    'bounce', 'unsubscribe', 'newsletter', 'alerts', 'notifications',
+
+    // Admin, Auth & Panel
+    'admin', 'administrator', 'moderator', 'root', 'system', 'sys', 'sistem',
+    'auth', 'accounts', 'account', 'login', 'signin', 'signup', 'register',
+    'logout', 'signout', 'sso', 'oauth', 'oauth2', 'oidc', 'saml',
+    'verify', 'verification', 'confirm', 'reset', 'recovery', 'password',
+    'passwd', 'token', 'callback', 'redirect', 'mfa', '2fa',
+    'cpanel', 'whm', 'plesk', 'panel', 'dashboard', 'console',
+
+    // Environment & Testing
+    'dev', 'staging', 'stage', 'test', 'sandbox', 'beta', 'alpha', 'preview',
+
+    // Legal, Support & Navigasi Platform
+    'security', 'abuse', 'dmca', 'legal', 'privacy', 'terms', 'tos', 'whois',
+    'support', 'help', 'helpdesk', 'docs', 'ticket', 'tickets', 'cs', 'livechat',
+    'billing', 'pay', 'payment', 'checkout', 'pricing', 'plans', 'pro',
+    'premium', 'enterprise', 'partners', 'affiliate', 'careers', 'jobs',
+    'about', 'contact', 'faq', 'press', 'community', 'forum', 'wiki',
+    'changelog', 'roadmap', 'feedback', 'report', 'trust', 'safety',
+    'explore', 'discover', 'trending', 'featured', 'directory',
+    'templates', 'themes', 'plugins',
+
+    // JS / Runtime Reserved
+    'constructor', 'prototype', 'null', 'undefined', 'true', 'false', 'nan',
+
+    // Ekosistem & Brand Internal (vz.gay & sub-layanan)
+    'vz', 'vz-builder', 'builder', 'business', 'work', 'biz',
+    'desk', 'view', 'pub', 'sheets', 'presentations', 'forms', 'diary',
+    'craft', 'design', 'motion', 'draw', 'flowcharts', 'math',
+    'ekonometrics', 'econometrics', 'groups', 'contacts',
+    'search', 'file', 'links', 'link', 'lynk', 'ads', 'profile',
+    'codeplace', 'code', 'cloud', 'platform', 'tools', 'nurdb',
+    'play', 'game', 'games', 'wonderplace', 'menfess',
+    'film', 'music', 'photo', 'comic', 'manga',
+    'culture', 'books', 'library', 'journal', 'green', 'fit',
+    'talk', 'room', 'cast',
+    'religion', 'religi', 'spiritual', 'consiousness', 'consciousness',
+    '21zone',
+    'vault', 'data', 'disk', 'drive', 'nic', 'portal', 'home', 'go',
+    'blog', 'blogs', 'go-blog', 'goblog', 'site', 'sites', 'web', 'webs',
+    'website', 'websites', 'service', 'services',
+    'jajanserver', 'jajanservers', 'skripx', 'qiospay', 'qioslink',
+    'omnipostai', 'omnipost', 'lovelogicai', 'lovelogicalai', 'wiyataxlms',
+    'lensastudio', 'lensa-studio', 'marimenulis', 'mari-menulis',
+    'republikjomokerto', 'jomokerto', 'myvault', 'ciphervaultpro',
+    'pdftoblade', 'directqr', 'inkframeflipbook', 'inkframe',
+    'reaksi-cepat', 'reaksicepat', 'semangatliterasi',
+    'wisatamasalalu', 'wisata-masalalu', 'wisata-masa-lalu',
+    'ai-wisatamasalalu', 'wisatamasalalu-ai', 'wisatamasalalu-id',
+    'wisatamasalalu-web', 'wisatamasalalu-hub',
+    'nabhan', 'nabhanrp', 'nabhanrafli', 'nabhanraflipratama', 'raflipratama',
+    'narprastore', 'narpra', 'narpradigital', 'visionzinc',
+    'unul', 'unul-ai', 'unulai', 'enki', 'anf', 'anis',
+
+    // TLD / SLDs & Kata Generik Sensitif
+    'ooo', 'or', 'id', 'org', 'com', 'net', 'gay', 'to', 'ac', 'ai', 'my', 'me',
+    'or-id', 'ac-id', 'go-id', 'co-id', 'web-id', 'sch-id', 'mil-id',
+    'video', 'videos', 'movie', 'movies', 'chat', 'chats',
+    'office', 'offices', 'official', 'officials', 'real', 'reals',
+    'studio', 'studios', 'porn', 'porns', 'crime', 'crimes', 'drug', 'drugs',
+    'phising', 'phishing',
+
+    // Instansi Pemerintah, Militer & Layanan Publik (RI & Global)
+    'gov', 'govt', 'govs', 'police', 'polices', 'polisi', 'polri',
+    'militer', 'military', 'militaries', 'tni',
+    'kominfo', 'komdigi', 'kemkominfo', 'bpjs', 'pajak', 'djp', 'coretax',
+    'efaktur', 'emeterai', 'prakerja', 'bansos', 'cekbansos', 'sscasn',
+    'cpns', 'bkn', 'dukcapil', 'imigrasi', 'kpk', 'kpu', 'bawaslu',
+    'satusehat', 'pertamina', 'mypertamina', 'pln', 'pdam',
+    'telkom', 'telkomsel', 'indihome', 'indosat', 'smartfren',
+    'kai', 'posindonesia', 'jne', 'jnt', 'sicepat', 'anteraja',
+
+    // Bank, Fintech, Payment, Pinjol & Kripto
+    'bri', 'brimo', 'bni', 'bjb', 'bca', 'mybca', 'my-bca', 'mybank', 'my-bank',
+    'bankjateng', 'bank-jateng', 'mandiri', 'livin', 'bsi', 'btn', 'cimb',
+    'danamon', 'permata', 'ocbc', 'maybank', 'panin', 'seabank',
+    'bankjago', 'jago', 'neobank', 'jenius', 'allobank',
+    'bankindonesia', 'ojk', 'lps', 'pegadaian',
+    'dana', 'ovo', 'gopay', 'linkaja', 'shopeepay', 'qris', 'bifast',
+    'midtrans', 'tripay', 'duitku', 'xendit', 'doku', 'flip',
+    'duit', 'pinjamduit', 'pinjam-duit', 'adakami', 'ada-kami',
+    'kredivo', 'akulaku', 'indodana', 'kreditpintar', 'easycash',
+    'paylater', 'spaylater',
+    'indodax', 'tokocrypto', 'pintu', 'ajaib', 'bibit', 'stockbit',
+    'paypal', 'stripe', 'wise', 'binance', 'metamask',
+
+    // E-Commerce, Tech, Sosmed & Brand Populer
+    'gojek', 'grab', 'shopee', 'tokopedia', 'blibli', 'bli-bli',
+    'lazada', 'bukalapak', 'traveloka', 'tiket', 'amazon', 'shopify',
+    'google', 'googles', 'gmail', 'youtube', 'firebase', 'gemini',
+    'meta', 'facebook', 'instagram', 'threads', 'whatsapp', 'whatsapps',
+    'microsoft', 'azure', 'office365', 'outlook', 'github', 'linkedin',
+    'apple', 'iphone', 'ios', 'mac', 'ipod', 'itunes', 'icloud',
+    'twitter', 'tiktok', 'telegram', 'discord', 'reddit', 'line', 'dubsmash', 'dubmash',
+    'openai', 'chatgpt', 'claude', 'cloudflare', 'vercel', 'netlify', 'aws', 'gitlab',
+    'netflix', 'spotify', 'twitch', 'steam', 'roblox', 'garena',
+    'yahoo', 'zoom', 'slack', 'notion', 'canva', 'adobe', 'dropbox', 'wordpress',
+    'samsung', 'nokia', 'blackberry', 'xos', 'lenovo', 'asus', 'acer', 'hp',
+    'toshiba', 'polytron', 'sharp',
+    'aqua', 'le-minerale', 'leminerale', 'kfc', 'mcd', 'mcdonalds', 'mc-donalds',
+    'mcdonals', 'mc-donals', 'adidas',
   ],
-  'jajanan.online': ['demo', 'selfhost', 'reseller-demo', 'marketplace', 'store-admin'],
-  'kaca.blog': ['go-blog', 'goblog', 'blog', 'editorial-admin'],
-  'kopi.pw': ['lovelogicai', 'lovelogicalai', 'bladegenerator'],
-  'orgz.top': ['wiyataxlms', 'myvault', 'qioslink-demo', 'semangatliterasi'],
+  'jajanan.online': [
+    'demo', 'selfhost', 'reseller-demo', 'marketplace', 'store-admin', 'jajanan',
+    'seller', 'merchant', 'mitra', 'kasir', 'pos', 'toko', 'katalog',
+    'kurir', 'ongkir', 'escrow', 'rekber', 'cart', 'order', 'orders',
+    'invoice', 'promo', 'voucher', 'flashsale', 'store', 'shop',
+  ],
+  'kaca.blog': [
+    'go-blog', 'goblog', 'blog', 'editorial-admin', 'kaca',
+    'writer', 'author', 'editor', 'redaksi', 'news', 'berita', 'artikel',
+    'feed', 'feeds', 'archive', 'tags', 'category', 'categories',
+  ],
+  'kopi.pw': ['lovelogicai', 'lovelogicalai', 'bladegenerator', 'kopi'],
+  'orgz.top': ['wiyataxlms', 'myvault', 'qioslink-demo', 'semangatliterasi', 'orgz'],
 };
+
+const GLOBAL_RESERVED_SET: ReadonlySet<string> = new Set(RESERVED_SLUGS['*'] ?? []);
+const DOMAIN_RESERVED_SETS: Readonly<Record<string, ReadonlySet<string>>> = Object.fromEntries(
+  Object.entries(RESERVED_SLUGS)
+    .filter(([key]) => key !== '*')
+    .map(([domain, slugs]) => [domain, new Set(slugs)])
+);
 
 const RESERVED_PATTERN_RULES: ReadonlyArray<{
   id: string;
@@ -140,6 +177,11 @@ const RESERVED_PATTERN_RULES: ReadonlyArray<{
   { id: 'vz_brand_prefix', regex: /^vz-/, label: 'Prefiks brand ekosistem (vz-*) dicadangkan sistem' },
   { id: 'nameserver_pattern', regex: /^ns\d+$/, label: 'Pola nameserver (ns1, ns2, ...) dicadangkan sistem' },
   {
+    id: 'numbered_infra',
+    regex: /^(www|api|cdn|mx|mail|smtp|app|web|edge|node|srv|server|db|cache)\d+$/,
+    label: 'Pola node/server bernomor (www2, api1, cdn1, mx1, dll.) dicadangkan sistem',
+  },
+  {
     id: 'infra_suffix',
     regex: /-(admin|auth|sso|internal|system|api|mail|webmail|status|health|cpanel)$/,
     label: 'Akhiran infrastruktur/keamanan (-admin, -auth, -api, -status, dll.) dicadangkan sistem',
@@ -148,6 +190,31 @@ const RESERVED_PATTERN_RULES: ReadonlyArray<{
     id: 'infra_prefix',
     regex: /^(admin|auth|sso|internal|system|cpanel|webmail)-/,
     label: 'Prefiks infrastruktur/keamanan (admin-, auth-, sso-, system-, dll.) dicadangkan sistem',
+  },
+  {
+    id: 'judol_illegal_content',
+    regex: /(slot|gacor|maxwin|togel|judol|judi|casino|kasino|sbobet|bokep|porn|hentai|xxx|openbo|phishing|phising|carding|ransomware)/,
+    label: 'Kata kunci konten ilegal, perjudian, atau penyalahgunaan tidak diperbolehkan',
+  },
+  {
+    id: 'brand_impersonation',
+    regex: /(^|-)(bca|bri|bni|mandiri|brimo|livin|dana|ovo|gopay|shopeepay|shopee|tokopedia|gojek|grab|whatsapp|instagram|facebook|google|apple|icloud|microsoft|paypal|binance|kominfo|komdigi|bpjs|pajak|djp|polri|pertamina|pln)(-|$)/,
+    label: 'Nama brand finansial, teknologi, atau instansi pemerintah tidak diperbolehkan (mencegah phishing)',
+  },
+  {
+    id: 'phishing_lure',
+    regex: /(^|-)(login|signin|verify|verifikasi|reset-password|helpdesk|bansos|cekbansos|undian)(-|$)/,
+    label: 'Pola tautan sensitif/rawan phishing tidak diperbolehkan',
+  },
+  {
+    id: 'numeric_only',
+    regex: /^\d+$/,
+    label: 'Subdomain tidak boleh hanya berisi angka',
+  },
+  {
+    id: 'ecosystem_project_impersonation',
+    regex: /(wisatamasalalu|wisata-masa-lalu|wisata-masalalu|wiyataxlms|lovelogicai|omnipostai|jajanserver|narprastore|visionzinc|ciphervaultpro|inkframeflipbook|republikjomokerto)/,
+    label: 'Nama proyek resmi ekosistem vz.gay dan variasinya dicadangkan oleh sistem',
   },
 ];
 
@@ -158,14 +225,42 @@ export interface ReservedGuardResult {
 }
 
 /**
- * Multi-layer guard blocking exact global reserved names, per-domain active system/project names,
- * and structural DNS/security patterns (e.g. `_acme-challenge`, `xn--`, `vz-*`, `*-admin`).
+ * Guard rule IDs whose blocked slugs must never produce alternative subdomain
+ * suggestions (-id, -web, -hub, or generic fallbacks) to prevent phishing,
+ * impersonation, illegal content, nested DNS, or brand-prefix abuse.
+ */
+export const NO_SUGGESTION_RULE_IDS: ReadonlySet<string> = new Set([
+  'judol_illegal_content',
+  'brand_impersonation',
+  'ecosystem_project_impersonation',
+  'phishing_lure',
+  'nested_subdomain',
+  'underscore_service',
+  'punycode',
+  'vz_brand_prefix',
+  'numeric_only',
+]);
+
+export function shouldSuppressSubdomainSuggestions(ruleId?: string): boolean {
+  return Boolean(ruleId && NO_SUGGESTION_RULE_IDS.has(ruleId));
+}
+
+/**
+ * Multi-layer guard blocking nested 4th-level subdomains, exact global reserved names,
+ * per-domain active system/project names, and structural DNS/security/anti-abuse patterns.
  */
 export function checkReservedSubdomainGuard(
   rawSlug: string,
   rootDomain: WildcardRootDomain
 ): ReservedGuardResult {
   const loweredRaw = rawSlug.toLowerCase().trim();
+  if (loweredRaw.includes('.')) {
+    return {
+      reserved: true,
+      ruleId: 'nested_subdomain',
+      reason: `Subdomain bertingkat (tingkat 4 seperti "a.b.${rootDomain}") tidak didukung. Gunakan satu tingkat subdomain tanpa tanda titik (.).`,
+    };
+  }
   if (loweredRaw.startsWith('_')) {
     return {
       reserved: true,
@@ -186,8 +281,20 @@ export function checkReservedSubdomainGuard(
     return { reserved: false };
   }
 
-  const globalReserved = RESERVED_SLUGS['*'] ?? [];
-  if (globalReserved.includes(normalized)) {
+  // Evaluate security, impersonation, illegal-content, vz-*, and numeric-only patterns
+  // BEFORE exact global/domain reserved sets so overlapping slugs (e.g. "wisatamasalalu",
+  // "bca", "porn", "vz-builder") receive their specific security ruleId and suppress suggestions.
+  for (const rule of RESERVED_PATTERN_RULES) {
+    if (NO_SUGGESTION_RULE_IDS.has(rule.id) && rule.regex.test(normalized)) {
+      return {
+        reserved: true,
+        ruleId: rule.id,
+        reason: `Subdomain "${normalized}.${rootDomain}" ditolak oleh guard sistem: ${rule.label}.`,
+      };
+    }
+  }
+
+  if (GLOBAL_RESERVED_SET.has(normalized)) {
     return {
       reserved: true,
       ruleId: 'global_reserved',
@@ -195,8 +302,7 @@ export function checkReservedSubdomainGuard(
     };
   }
 
-  const domainReserved = RESERVED_SLUGS[rootDomain] ?? [];
-  if (domainReserved.includes(normalized)) {
+  if (DOMAIN_RESERVED_SETS[rootDomain]?.has(normalized)) {
     return {
       reserved: true,
       ruleId: 'domain_reserved',
@@ -205,7 +311,7 @@ export function checkReservedSubdomainGuard(
   }
 
   for (const rule of RESERVED_PATTERN_RULES) {
-    if (rule.regex.test(normalized)) {
+    if (!NO_SUGGESTION_RULE_IDS.has(rule.id) && rule.regex.test(normalized)) {
       return {
         reserved: true,
         ruleId: rule.id,
@@ -304,6 +410,18 @@ export function validateSiteSubdomain(params: {
   const rawSlugTrimmed = params.slug.toLowerCase().trim();
   const normalizedSlug = sanitizeSlug(params.slug);
   const rules = getAllowedDomainsForService(params.service, params.accountMode);
+
+  // Guard 4th-level / nested subdomains (dots) before sanitizeSlug strips them
+  if (rawSlugTrimmed.includes('.')) {
+    return {
+      valid: false,
+      normalizedSlug,
+      hostname: '',
+      errorCode: 'INVALID_SLUG',
+      reservedRuleId: 'nested_subdomain',
+      errorMessage: `Subdomain tingkat 4 / bertingkat tidak diperbolehkan. Jangan gunakan tanda titik (.) pada slug untuk .${params.rootDomain}.`,
+    };
+  }
 
   // Guard leading underscore / DNS service labels before stripping characters
   if (rawSlugTrimmed.startsWith('_')) {

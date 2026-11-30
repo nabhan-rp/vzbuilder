@@ -9,11 +9,13 @@ import {
   DEFAULT_BLOG_DAILY_FAIR_USE_LIMIT,
   evaluateBlogPostQuota,
   getAllowedDomainsForService,
+  NO_SUGGESTION_RULE_IDS,
   PORTAL_HOSTS,
   resolveIncomingHost,
   resolvePortalNavigationAction,
   sanitizeHref,
   sanitizeMediaImageUrl,
+  shouldSuppressSubdomainSuggestions,
   validateShortlinkTargetUrl,
   validateSiteSubdomain,
 } from './domainRules';
@@ -5235,6 +5237,93 @@ test('Subdomain Checker Resilience: fast-path guard runs synchronously before D1
     assert.equal(failed400.errorCode, 'INVALID_ROOT_DOMAIN');
     assert.equal(failed400.errorMessage, 'rootDomain tidak valid.');
   }
+});
+
+test('Rule-aware subdomain suggestion suppression hides suggestions for abuse/impersonation/DNS/vz-*/numeric rules while preserving safe fallbacks', () => {
+  const expectedSuppressedRules = [
+    'judol_illegal_content',
+    'brand_impersonation',
+    'ecosystem_project_impersonation',
+    'phishing_lure',
+    'nested_subdomain',
+    'underscore_service',
+    'punycode',
+    'vz_brand_prefix',
+    'numeric_only',
+  ];
+  for (const ruleId of expectedSuppressedRules) {
+    assert.equal(NO_SUGGESTION_RULE_IDS.has(ruleId), true, `Expected ${ruleId} in NO_SUGGESTION_RULE_IDS`);
+    assert.equal(shouldSuppressSubdomainSuggestions(ruleId), true);
+  }
+  assert.equal(shouldSuppressSubdomainSuggestions('global_reserved'), false);
+  assert.equal(shouldSuppressSubdomainSuggestions('domain_reserved'), false);
+
+  const suppressedCases: Array<{
+    slug: string;
+    rootDomain: 'kaca.blog' | 'orgz.top' | 'jajanan.online' | 'kopi.pw';
+    expectedRuleId: string;
+  }> = [
+    { slug: 'slotgacor', rootDomain: 'kaca.blog', expectedRuleId: 'judol_illegal_content' },
+    { slug: 'porn', rootDomain: 'orgz.top', expectedRuleId: 'judol_illegal_content' },
+    { slug: 'bca', rootDomain: 'jajanan.online', expectedRuleId: 'brand_impersonation' },
+    { slug: 'bca-promo', rootDomain: 'orgz.top', expectedRuleId: 'brand_impersonation' },
+    { slug: 'wisatamasalalu', rootDomain: 'orgz.top', expectedRuleId: 'ecosystem_project_impersonation' },
+    { slug: 'wisatamasalalu-official', rootDomain: 'kopi.pw', expectedRuleId: 'ecosystem_project_impersonation' },
+    { slug: 'cekbansos', rootDomain: 'kaca.blog', expectedRuleId: 'phishing_lure' },
+    { slug: 'a.b', rootDomain: 'kaca.blog', expectedRuleId: 'nested_subdomain' },
+    { slug: '_dmarc', rootDomain: 'kaca.blog', expectedRuleId: 'underscore_service' },
+    { slug: 'xn--p1ai', rootDomain: 'kopi.pw', expectedRuleId: 'punycode' },
+    { slug: 'vz-builder', rootDomain: 'orgz.top', expectedRuleId: 'vz_brand_prefix' },
+    { slug: 'vz-official', rootDomain: 'kaca.blog', expectedRuleId: 'vz_brand_prefix' },
+    { slug: '123456', rootDomain: 'jajanan.online', expectedRuleId: 'numeric_only' },
+  ];
+
+  for (const item of suppressedCases) {
+    const guard = checkReservedSubdomainGuard(item.slug, item.rootDomain);
+    assert.equal(guard.reserved, true, `${item.slug} should be reserved`);
+    assert.equal(guard.ruleId, item.expectedRuleId, `${item.slug} should match ${item.expectedRuleId}`);
+
+    const directSuggestions = buildSubdomainSuggestions(item.slug, item.rootDomain);
+    assert.deepEqual(directSuggestions, [], `${item.slug} direct suggestions must be empty`);
+
+    const fastPath = evaluateSubdomainFastPathGuard({
+      slug: item.slug,
+      rootDomain: item.rootDomain,
+    });
+    assert.ok(fastPath, `${item.slug} should be caught by fast-path guard`);
+    assert.equal(fastPath?.status, 'reserved');
+    assert.equal(fastPath?.reservedMatchRule, item.expectedRuleId);
+    assert.deepEqual(fastPath?.suggestions, [], `${item.slug} fast-path suggestions must be empty`);
+  }
+
+  // General reserved slugs (domain_reserved / global_reserved non-abuse) still return safe generic fallbacks
+  const demoFastPath = evaluateSubdomainFastPathGuard({
+    slug: 'demo',
+    rootDomain: 'jajanan.online',
+  });
+  assert.ok(demoFastPath);
+  assert.equal(demoFastPath?.reservedMatchRule, 'domain_reserved');
+  assert.deepEqual(demoFastPath?.suggestions, ['situs-id', 'situs-web', 'situs-hub']);
+
+  const adminFastPath = evaluateSubdomainFastPathGuard({
+    slug: 'admin',
+    rootDomain: 'kaca.blog',
+  });
+  assert.ok(adminFastPath);
+  assert.equal(adminFastPath?.reservedMatchRule, 'global_reserved');
+  assert.deepEqual(adminFastPath?.suggestions, ['situs-id', 'situs-web', 'situs-hub']);
+
+  // Normal slug already taken still generates slug-based suggestions
+  const takenSuggestions = buildSubdomainSuggestions(
+    'kopi-nusantara',
+    'jajanan.online',
+    ['kopi-nusantara.jajanan.online']
+  );
+  assert.deepEqual(takenSuggestions, [
+    'kopi-nusantara-id',
+    'kopi-nusantara-web',
+    'kopi-nusantara-hub',
+  ]);
 });
 
 
