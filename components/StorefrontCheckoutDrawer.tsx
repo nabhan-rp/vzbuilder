@@ -12,6 +12,7 @@ import {
   MessageCircle,
   Minus,
   Plus,
+  Printer,
   QrCode,
   Receipt,
   ShieldCheck,
@@ -30,6 +31,10 @@ import {
   normalizeSitePaymentConfig,
   sanitizeExternalPaymentUrl,
 } from '@/lib/paymentEngine';
+import {
+  buildDynamicQrisPayload,
+  calculateCheckoutDownPayment,
+} from '@/lib/siteAddonsEngine';
 import type {
   Language,
   MarketplaceProduct,
@@ -127,6 +132,8 @@ export function StorefrontCheckoutDrawer({
     messagePreview: string;
   } | null>(null);
 
+  const [payWithDownPayment, setPayWithDownPayment] = useState<boolean>(false);
+
   const cartTotal = useMemo(
     () => cart.reduce((acc, item) => acc + item.product.priceIdr * item.qty, 0),
     [cart]
@@ -143,6 +150,50 @@ export function StorefrontCheckoutDrawer({
       ),
     [activeItemsForInvoice]
   );
+
+  const dpBreakdown = useMemo(
+    () =>
+      calculateCheckoutDownPayment({
+        totalIdr: cartTotal,
+        downPaymentConfig: paymentConfig.downPayment,
+        selectedPayScheme: payWithDownPayment ? 'dp' : 'full',
+      }),
+    [cartTotal, paymentConfig.downPayment, payWithDownPayment]
+  );
+
+  const invoiceDpBreakdown = useMemo(
+    () =>
+      calculateCheckoutDownPayment({
+        totalIdr: activeTotalForInvoice,
+        downPaymentConfig: paymentConfig.downPayment,
+        selectedPayScheme: payWithDownPayment ? 'dp' : 'full',
+      }),
+    [activeTotalForInvoice, paymentConfig.downPayment, payWithDownPayment]
+  );
+
+  const liveDynamicQris = useMemo(() => {
+    if (!paymentConfig.dynamicQris?.enabled) return null;
+    const targetAmount = invoiceViewOpen
+      ? invoiceDpBreakdown.payableNowIdr
+      : dpBreakdown.payableNowIdr;
+    return buildDynamicQrisPayload({
+      staticPayload: paymentConfig.dynamicQris.staticPayload,
+      merchantName:
+        paymentConfig.channels.qris_static.merchantName || site.name,
+      nmid: paymentConfig.channels.qris_static.nmid,
+      amountIdr: targetAmount,
+      feeType: paymentConfig.dynamicQris.feeType,
+      feeValue: paymentConfig.dynamicQris.feeValue,
+    });
+  }, [
+    paymentConfig.dynamicQris,
+    paymentConfig.channels.qris_static.merchantName,
+    paymentConfig.channels.qris_static.nmid,
+    site.name,
+    invoiceViewOpen,
+    invoiceDpBreakdown.payableNowIdr,
+    dpBreakdown.payableNowIdr,
+  ]);
 
   const selectedChannelMeta =
     enabledChannels.find((c) => c.id === activeChannelId) || enabledChannels[0];
@@ -410,6 +461,40 @@ export function StorefrontCheckoutDrawer({
                       Rp {activeTotalForInvoice.toLocaleString('id-ID')}
                     </span>
                   </div>
+                  {invoiceDpBreakdown.isDpApplied && (
+                    <div className="pt-1.5 space-y-1 text-xs border-t border-current/10">
+                      <div className="flex items-center justify-between font-bold text-blue-500">
+                        <span>Dibayar Sekarang ({invoiceDpBreakdown.dpLabel})</span>
+                        <span className="font-mono tabular-nums">
+                          Rp {invoiceDpBreakdown.payableNowIdr.toLocaleString('id-ID')}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between opacity-75">
+                        <span>Sisa Pelunasan</span>
+                        <span className="font-mono tabular-nums">
+                          Rp {invoiceDpBreakdown.remainingBalanceIdr.toLocaleString('id-ID')}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="pt-2 border-t border-current/10 flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (typeof window !== 'undefined' && typeof window.print === 'function') {
+                        window.print();
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-current/20 text-xs font-semibold hover:bg-current/10 cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5 text-emerald-500" />
+                    <span>Cetak / Simpan Invoice PDF</span>
+                  </button>
+                  <span className="font-mono text-[10px] opacity-70">
+                    {site.hostname}
+                  </span>
                 </div>
               </div>
 
@@ -812,6 +897,22 @@ export function StorefrontCheckoutDrawer({
                         NMID: {paymentConfig.channels.qris_static.nmid}
                       </span>
                     )}
+                    {liveDynamicQris && (
+                      <div
+                        data-testid="cart-dynamic-qris-crc16-box"
+                        className="w-full p-2.5 rounded-lg bg-slate-900 text-slate-100 font-mono text-[10px] text-left space-y-1"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-emerald-400 font-bold">
+                            EMVCo QRIS Dinamis · CRC-16: 0x{liveDynamicQris.crc16}
+                          </span>
+                          <span className="tabular-nums">
+                            Tag 54: Rp {liveDynamicQris.amountInjected.toLocaleString('id-ID')}
+                          </span>
+                        </div>
+                        <div className="truncate opacity-80">{liveDynamicQris.payload}</div>
+                      </div>
+                    )}
                     <p className="text-[11px] opacity-80 leading-relaxed">
                       {paymentConfig.channels.qris_static.instructions}
                     </p>
@@ -987,10 +1088,58 @@ export function StorefrontCheckoutDrawer({
         {/* Footer Checkout Action */}
         {!invoiceViewOpen && (
           <div className="pt-3.5 border-t border-current/10 space-y-2.5 shrink-0">
+            {paymentConfig.downPayment?.enabled && cart.length > 0 && (
+              <div
+                data-testid="cart-down-payment-selector"
+                className="p-2.5 rounded-xl border border-current/15 bg-current/[0.03] space-y-2 text-xs"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold">Skema Pembayaran Toko:</span>
+                  <div className="inline-flex rounded-lg border border-current/20 p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setPayWithDownPayment(false)}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
+                        !payWithDownPayment
+                          ? 'bg-emerald-600 text-white'
+                          : 'opacity-75'
+                      }`}
+                    >
+                      Bayar Lunas (100%)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPayWithDownPayment(true)}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
+                        payWithDownPayment
+                          ? 'bg-emerald-600 text-white'
+                          : 'opacity-75'
+                      }`}
+                    >
+                      Bayar DP
+                    </button>
+                  </div>
+                </div>
+                {dpBreakdown.isDpApplied && (
+                  <div className="flex items-center justify-between text-[11px] pt-1 border-t border-current/10">
+                    <span className="text-emerald-500 font-semibold">
+                      Tagihan DP Sekarang: Rp {dpBreakdown.payableNowIdr.toLocaleString('id-ID')}
+                    </span>
+                    <span className="font-mono opacity-75 tabular-nums">
+                      Sisa: Rp {dpBreakdown.remainingBalanceIdr.toLocaleString('id-ID')}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
             <div className="flex items-center justify-between text-sm font-semibold">
-              <span>Total Pembayaran</span>
+              <span>
+                {dpBreakdown.isDpApplied
+                  ? `Dibayar Sekarang (${dpBreakdown.dpLabel})`
+                  : 'Total Pembayaran'}
+              </span>
               <span className="font-mono tabular-nums text-base font-bold">
-                Rp {cartTotal.toLocaleString('id-ID')}
+                Rp {dpBreakdown.payableNowIdr.toLocaleString('id-ID')}
               </span>
             </div>
             <button

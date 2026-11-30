@@ -49,6 +49,9 @@ export function getAuditActionLabel(actionType: AuditActionType, lang: Language 
     template_changed: { id: 'Template Diubah', en: 'Template Changed' },
     seo_updated: { id: 'SEO Diperbarui', en: 'SEO Updated' },
     payment_updated: { id: 'Pembayaran Diperbarui', en: 'Payment Config Updated' },
+    addons_updated: { id: 'Modul Situs Diperbarui', en: 'Site Add-ons Updated' },
+    content_imported: { id: 'Konten Diimpor', en: 'Content Imported' },
+    backup_restored: { id: 'Cadangan Dipulihkan', en: 'Backup Restored' },
     domain_updated: { id: 'Subdomain Diperbarui', en: 'Domain Updated' },
     autopost_published: { id: 'Auto-Post Terbit', en: 'Auto-Post Published' },
     webhook_triggered: { id: 'Webhook Dieksekusi', en: 'Webhook Triggered' },
@@ -67,6 +70,9 @@ export function getAuditActionCategory(
     case 'post_updated':
     case 'product_created':
     case 'payment_updated':
+    case 'addons_updated':
+    case 'content_imported':
+    case 'backup_restored':
       return 'content';
     case 'template_changed':
       return 'design';
@@ -128,6 +134,10 @@ function stableSeoSnapshot(site: SiteProject): string {
 
 function stablePaymentSnapshot(site: SiteProject): string {
   return JSON.stringify(site.paymentConfig || {});
+}
+
+function stableAddonsSnapshot(site: SiteProject): string {
+  return JSON.stringify(site.addonsConfig || {});
 }
 
 /**
@@ -242,6 +252,18 @@ export function detectSiteMutationAuditEvents(
         actionType: 'payment_updated',
         actionLabel: 'Payment Config Updated',
         message: `Konfigurasi pembayaran & checkout "${updatedSite.name}" (${updatedSite.hostname}) diperbarui [mode: ${flowLabel}].`,
+      })
+    );
+  }
+
+  // 5c. Per-Site Opt-In Add-ons configuration updated
+  if (stableAddonsSnapshot(previousSite) !== stableAddonsSnapshot(updatedSite)) {
+    events.push(
+      createSiteAuditLogEntry({
+        ...base,
+        actionType: 'addons_updated',
+        actionLabel: 'Site Add-ons Updated',
+        message: `Modul & add-on opsional situs "${updatedSite.name}" (${updatedSite.hostname}) diperbarui.`,
       })
     );
   }

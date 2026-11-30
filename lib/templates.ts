@@ -221,6 +221,22 @@ export const DEFAULT_ADVANCED_DESIGN: AdvancedDesignConfig = {
   customSurfaceHex: '',
   customTextHex: '',
   secondaryAccentHex: '',
+  customHeaderHex: '',
+  customCardHex: '',
+  customSwatches: [
+    '#2563EB',
+    '#059669',
+    '#D97706',
+    '#DC2626',
+    '#7C3AED',
+    '#0F172A',
+    '#1E293B',
+    '#FAFAFA',
+  ],
+  headingFontId: 'jakarta',
+  bodyFontId: 'jakarta',
+  monoFontId: 'mono',
+  customFonts: [],
   fontScale: 'normal',
   sectionSpacing: 'comfortable',
   customFooterText: '',
@@ -275,6 +291,25 @@ export function sanitizeAdvancedDesign(
         .filter((l) => l.label.length > 0)
     : fallback.customNavLinks;
 
+  const rawSwatches = Array.isArray(input.customSwatches)
+    ? input.customSwatches
+        .map((s) => sanitizeHexColor(s))
+        .filter((s) => s.length > 0)
+        .slice(0, 24)
+    : (fallback.customSwatches ?? []);
+
+  const rawCustomFonts = Array.isArray(input.customFonts)
+    ? input.customFonts
+        .filter(
+          (f) =>
+            f &&
+            typeof f.id === 'string' &&
+            typeof f.familyName === 'string' &&
+            typeof f.dataUrl === 'string'
+        )
+        .slice(0, 12)
+    : (fallback.customFonts ?? []);
+
   return {
     customBgHex:
       input.customBgHex !== undefined
@@ -292,6 +327,28 @@ export function sanitizeAdvancedDesign(
       input.secondaryAccentHex !== undefined
         ? sanitizeHexColor(input.secondaryAccentHex)
         : fallback.secondaryAccentHex,
+    customHeaderHex:
+      input.customHeaderHex !== undefined
+        ? sanitizeHexColor(input.customHeaderHex)
+        : (fallback.customHeaderHex ?? ''),
+    customCardHex:
+      input.customCardHex !== undefined
+        ? sanitizeHexColor(input.customCardHex)
+        : (fallback.customCardHex ?? ''),
+    customSwatches: rawSwatches.length > 0 ? rawSwatches : (fallback.customSwatches ?? []),
+    headingFontId:
+      typeof input.headingFontId === 'string' && input.headingFontId.trim()
+        ? input.headingFontId.trim().slice(0, 64)
+        : (fallback.headingFontId ?? 'jakarta'),
+    bodyFontId:
+      typeof input.bodyFontId === 'string' && input.bodyFontId.trim()
+        ? input.bodyFontId.trim().slice(0, 64)
+        : (fallback.bodyFontId ?? 'jakarta'),
+    monoFontId:
+      typeof input.monoFontId === 'string' && input.monoFontId.trim()
+        ? input.monoFontId.trim().slice(0, 64)
+        : (fallback.monoFontId ?? 'mono'),
+    customFonts: rawCustomFonts,
     fontScale:
       input.fontScale === 'compact' ||
       input.fontScale === 'normal' ||

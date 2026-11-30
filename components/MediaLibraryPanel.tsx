@@ -1169,6 +1169,10 @@ export function MediaLibraryPanel({
                 const isSvg = asset.mimeType === 'image/svg+xml';
                 const isAudio =
                   asset.assetKind === 'audio' || asset.mimeType.startsWith('audio/');
+                const isFont =
+                  asset.assetKind === 'font' ||
+                  asset.mimeType.startsWith('font/') ||
+                  /\.(woff2|ttf|otf)$/i.test(asset.filename);
                 const isSharedView = libraryScope === 'shared_with_me';
                 const retryCount = imgRetryMap[asset.id] ?? 0;
                 const displayMediaSrc =
@@ -1186,6 +1190,18 @@ export function MediaLibraryPanel({
                         <div className="flex flex-col items-center gap-1.5 text-slate-600 dark:text-slate-300">
                           <FileText className="w-9 h-9 text-red-600 dark:text-red-400" />
                           <span className="font-mono text-[11px] font-bold">DOKUMEN PDF</span>
+                        </div>
+                      ) : isFont ? (
+                        <div className="w-full flex flex-col items-center justify-center gap-1.5 text-slate-800 dark:text-slate-100 text-center px-2">
+                          <div className="text-2xl font-bold tracking-tight">
+                            Aa Bb Cc 123
+                          </div>
+                          <span className="px-2 py-0.5 rounded bg-blue-600/15 text-blue-700 dark:text-blue-300 font-mono text-[10px] font-bold">
+                            CUSTOM FONT · {asset.codecLabel || asset.filename.split('.').pop()?.toUpperCase() || 'WOFF2'}
+                          </span>
+                          <span className="font-mono text-[10px] text-slate-500 truncate max-w-full">
+                            Folder: {folderPath || '/fonts'}
+                          </span>
                         </div>
                       ) : isAudio ? (
                         <div className="w-full flex flex-col items-center gap-2.5 text-slate-700 dark:text-slate-200">

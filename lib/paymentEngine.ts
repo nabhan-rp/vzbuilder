@@ -370,6 +370,29 @@ export function getDefaultSitePaymentConfig(site?: Partial<SiteProject>): SitePa
           'Siapkan uang pas saat kurir tiba di alamat tujuan atau tunjukkan kode invoice saat mengambil pesanan di toko.',
       },
     },
+    dynamicQris: {
+      enabled: false,
+      staticPayload: '',
+      feeType: 'none',
+      feeValue: 0,
+    },
+    downPayment: {
+      enabled: false,
+      mode: 'percentage',
+      percentage: 50,
+      fixedAmountIdr: 50000,
+      minOrderIdr: 100000,
+      label: 'DP 50% (Uang Muka Reservasi / Pesanan)',
+    },
+    whatsappGateway: {
+      provider: 'direct_wa_me',
+      apiEndpointUrl: 'https://api.fonnte.com/send',
+      apiTokenPreview: '',
+      senderNumber: '6281288990011',
+      autoSendReminder: true,
+      reminderTemplate:
+        'Halo {name}, ini pengingat ramah untuk Invoice *{invoice}* di *{store}* ({host}). Tagihan saat ini: *Rp {amount}*. Silakan selesaikan pembayaran atau kirim bukti bayar Anda. Terima kasih!',
+    },
   };
 }
 
@@ -623,6 +646,69 @@ export function normalizeSitePaymentConfig(
           .trim()
           .slice(0, 400),
       },
+    },
+    dynamicQris: {
+      enabled: Boolean(raw.dynamicQris?.enabled ?? defaults.dynamicQris?.enabled ?? false),
+      staticPayload: (raw.dynamicQris?.staticPayload ?? '')
+        .toString()
+        .trim()
+        .slice(0, 600),
+      feeType:
+        raw.dynamicQris?.feeType === 'fixed_idr' ||
+        raw.dynamicQris?.feeType === 'percent'
+          ? raw.dynamicQris.feeType
+          : 'none',
+      feeValue: Math.max(0, Number(raw.dynamicQris?.feeValue) || 0),
+    },
+    downPayment: {
+      enabled: Boolean(raw.downPayment?.enabled ?? defaults.downPayment?.enabled ?? false),
+      mode: raw.downPayment?.mode === 'fixed_idr' ? 'fixed_idr' : 'percentage',
+      percentage: Math.min(
+        95,
+        Math.max(5, Math.round(Number(raw.downPayment?.percentage) || 50))
+      ),
+      fixedAmountIdr: Math.max(
+        1000,
+        Math.round(Number(raw.downPayment?.fixedAmountIdr) || 50000)
+      ),
+      minOrderIdr: Math.max(0, Math.round(Number(raw.downPayment?.minOrderIdr) || 0)),
+      label: (
+        raw.downPayment?.label ||
+        defaults.downPayment?.label ||
+        'DP 50% (Uang Muka)'
+      )
+        .toString()
+        .trim()
+        .slice(0, 80),
+    },
+    whatsappGateway: {
+      provider:
+        raw.whatsappGateway?.provider === 'fonnte' ||
+        raw.whatsappGateway?.provider === 'wablas' ||
+        raw.whatsappGateway?.provider === 'wa_cloud_api'
+          ? raw.whatsappGateway.provider
+          : 'direct_wa_me',
+      apiEndpointUrl:
+        sanitizeExternalPaymentUrl(raw.whatsappGateway?.apiEndpointUrl) ||
+        defaults.whatsappGateway?.apiEndpointUrl ||
+        'https://api.fonnte.com/send',
+      apiTokenPreview: (raw.whatsappGateway?.apiTokenPreview ?? '')
+        .toString()
+        .trim()
+        .slice(0, 80),
+      senderNumber:
+        sanitizeWhatsappNumber(raw.whatsappGateway?.senderNumber) ||
+        defaults.whatsappGateway?.senderNumber ||
+        '6281288990011',
+      autoSendReminder: Boolean(raw.whatsappGateway?.autoSendReminder ?? true),
+      reminderTemplate: (
+        raw.whatsappGateway?.reminderTemplate ||
+        defaults.whatsappGateway?.reminderTemplate ||
+        ''
+      )
+        .toString()
+        .trim()
+        .slice(0, 480),
     },
   };
 }

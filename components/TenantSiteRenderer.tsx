@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   BookOpen,
@@ -32,7 +32,17 @@ import {
   resolveBusinessSettings,
   resolveSiteCreationMode,
 } from '@/lib/templates';
+import {
+  extractMarkdownAutoToc,
+  formatAcademicCitation,
+  registerCustomFontInBrowser,
+  resolveSiteFontStack,
+} from '@/lib/vzDeskAndJomokertoEngine';
 import { StorefrontCheckoutDrawer } from './StorefrontCheckoutDrawer';
+import {
+  renderOptionalInteractiveBlock,
+  SitePublicOptInWidgets,
+} from './SiteInteractiveAddonsRenderer';
 import type {
   AdSlotPlacement,
   AnalyticsEventRecord,
@@ -403,9 +413,26 @@ export function TenantSiteRenderer({
       ? advDesign.customTextHex
       : undefined;
   const customSurface =
-    advDesign.customSurfaceHex && /^#[0-9a-fA-F]{6}$/.test(advDesign.customSurfaceHex)
+    (advDesign.customCardHex && /^#[0-9a-fA-F]{6}$/.test(advDesign.customCardHex)
+      ? advDesign.customCardHex
+      : undefined) ||
+    (advDesign.customSurfaceHex && /^#[0-9a-fA-F]{6}$/.test(advDesign.customSurfaceHex)
       ? advDesign.customSurfaceHex
+      : undefined);
+  const customHeaderBg =
+    advDesign.customHeaderHex && /^#[0-9a-fA-F]{6}$/.test(advDesign.customHeaderHex)
+      ? advDesign.customHeaderHex
       : undefined;
+  const customFontsList = advDesign.customFonts ?? [];
+  const bodyFontStack = advDesign.bodyFontId
+    ? resolveSiteFontStack(advDesign.bodyFontId, customFontsList)
+    : undefined;
+
+  useEffect(() => {
+    for (const font of customFontsList) {
+      void registerCustomFontInBrowser(font);
+    }
+  }, [customFontsList]);
 
   const fontScaleClass =
     advDesign.fontScale === 'compact'
@@ -1460,6 +1487,29 @@ export function TenantSiteRenderer({
       );
     }
 
+    // 6B. OPTIONAL INTERACTIVE BLOCKS (Flipbook 3D, Interactive Quiz, Booking & Lightbox, Calendar & Multi-CDN Downloads, Member Card Studio, Hybrid Pin Map)
+    if (
+      block.type === 'flipbook' ||
+      block.type === 'quiz' ||
+      block.type === 'booking' ||
+      block.type === 'calendar_downloads' ||
+      block.type === 'member_card' ||
+      block.type === 'hybrid_map'
+    ) {
+      return renderOptionalInteractiveBlock({
+        block,
+        site,
+        accent,
+        accentTextColor,
+        isDark,
+        radiusClass,
+        cardSurfaceClass,
+        mutedTextClass,
+        customSurface,
+        sectionPrefix,
+      });
+    }
+
     // 7. RICHTEXT
     return (
       <section
@@ -1544,7 +1594,39 @@ export function TenantSiteRenderer({
           />
         </div>
       )}
+      {post.autoTocEnabled !== false &&
+        extractMarkdownAutoToc(post.content).length >= 2 && (
+          <div className="mb-6 p-4 rounded-xl border border-current/15 bg-current/[0.03] space-y-2 text-xs">
+            <div className="font-mono text-[11px] font-bold uppercase tracking-wider opacity-75">
+              Daftar Isi Otomatis (Auto-TOC)
+            </div>
+            <ul className="space-y-1 font-mono text-xs">
+              {extractMarkdownAutoToc(post.content).map((item, idx) => (
+                <li
+                  key={`${item.anchorId}-${idx}`}
+                  style={{ paddingLeft: `${Math.max(0, item.level - 1) * 12}px` }}
+                >
+                  <span style={{ color: accent }}>{idx + 1}.</span> {item.text}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       <SimpleSafeMarkdown text={post.content} dropCap={isBroadsheet} />
+      {post.citations && post.citations.length > 0 && (
+        <div className="mt-8 pt-6 border-t border-current/15 space-y-2.5 text-xs">
+          <div className="font-mono text-[11px] font-bold uppercase tracking-wider opacity-80">
+            Referensi &amp; Sitasi Akademik ({post.citationStyle || 'APA'})
+          </div>
+          <ol className="space-y-1.5 list-decimal pl-4">
+            {post.citations.map((cit, i) => (
+              <li key={cit.id} className="leading-relaxed opacity-85">
+                {formatAcademicCitation(cit, post.citationStyle || 'APA', i + 1)}
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
     </article>
   );
 
@@ -1578,6 +1660,15 @@ export function TenantSiteRenderer({
             />
           </section>
         )}
+      <SitePublicOptInWidgets
+        site={site}
+        accent={accent}
+        accentTextColor={accentTextColor}
+        radiusClass={radiusClass}
+        cardSurfaceClass={cardSurfaceClass}
+        mutedTextClass={mutedTextClass}
+        customSurface={customSurface}
+      />
       {renderAdsForPlacement('bottom_banner')}
     </>
   );
@@ -1815,6 +1906,7 @@ export function TenantSiteRenderer({
     if (!showSiteHeader) return null;
     return (
       <header
+      style={customHeaderBg ? { backgroundColor: customHeaderBg } : undefined}
       className={`${
         isNuxt
           ? 'sticky top-0 z-30 border-b border-white/10 bg-[#090D16]/80 backdrop-blur-md'
@@ -1941,6 +2033,7 @@ export function TenantSiteRenderer({
       style={{
         ...(customBg ? { backgroundColor: customBg } : {}),
         ...(customText ? { color: customText } : {}),
+        ...(bodyFontStack ? { fontFamily: bodyFontStack } : {}),
         ...(isNuxt && !customBg && !isPureCodeFullPage
           ? {
               backgroundImage: `radial-gradient(ellipse 70% 40% at 50% -10%, ${accent}24, transparent 70%)`,
@@ -2003,13 +2096,17 @@ export function TenantSiteRenderer({
           </main>
         </>
       ) : isSplitScreen ? (
-        <div className="flex-1 grid grid-cols-1 lg:grid-cols-12">
+        <div
+          className={`flex-1 grid grid-cols-1 ${
+            compactFrame ? '2xl:grid-cols-12' : 'lg:grid-cols-12'
+          }`}
+        >
           <aside
-            className={`lg:col-span-4 p-6 sm:p-8 border-b lg:border-b-0 lg:border-r flex flex-col justify-between gap-6 ${
+            className={`${
               compactFrame
-                ? 'lg:sticky lg:top-0 lg:self-start'
-                : 'lg:sticky lg:top-0 lg:h-screen lg:overflow-y-auto'
-            } ${
+                ? '2xl:col-span-4 border-b 2xl:border-b-0 2xl:border-r 2xl:sticky 2xl:top-0 2xl:self-start'
+                : 'lg:col-span-4 border-b lg:border-b-0 lg:border-r lg:sticky lg:top-0 lg:h-screen lg:overflow-y-auto'
+            } p-6 sm:p-8 flex flex-col justify-between gap-6 ${
               isDark
                 ? 'bg-[#11151E] border-[#232732]'
                 : 'bg-white border-slate-200'
@@ -2082,7 +2179,11 @@ export function TenantSiteRenderer({
             </div>
           </aside>
 
-          <main className={`lg:col-span-8 min-w-0 px-5 sm:px-8 ${spacingClass}`}>
+          <main
+            className={`${
+              compactFrame ? '2xl:col-span-8' : 'lg:col-span-8'
+            } min-w-0 px-5 sm:px-8 ${spacingClass}`}
+          >
             {renderAdsForPlacement('header_banner')}
             {activePost
               ? renderArticleView(activePost)
@@ -2193,8 +2294,16 @@ export function TenantSiteRenderer({
             </nav>
 
             {/* 2-Column or 3-Column Portal Grid */}
-            <main className="p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-              <div className="lg:col-span-3 min-w-0 space-y-4">
+            <main
+              className={`p-4 sm:p-5 grid grid-cols-1 ${
+                compactFrame ? '2xl:grid-cols-12' : 'lg:grid-cols-12'
+              } gap-5 items-start`}
+            >
+              <div
+                className={`${
+                  compactFrame ? '2xl:col-span-3' : 'lg:col-span-3'
+                } min-w-0 space-y-4`}
+              >
                 {renderCategoryOrNavSidebar(
                   site.service === 'business'
                     ? 'Kategori Toko'
@@ -2206,7 +2315,13 @@ export function TenantSiteRenderer({
 
               <div
                 className={`${
-                  isPhpPortal3Col ? 'lg:col-span-6' : 'lg:col-span-9'
+                  compactFrame
+                    ? isPhpPortal3Col
+                      ? '2xl:col-span-6'
+                      : '2xl:col-span-9'
+                    : isPhpPortal3Col
+                      ? 'lg:col-span-6'
+                      : 'lg:col-span-9'
                 } min-w-0 space-y-6`}
               >
                 {renderAdsForPlacement('header_banner')}
@@ -2217,7 +2332,11 @@ export function TenantSiteRenderer({
               </div>
 
               {isPhpPortal3Col && (
-                <div className="lg:col-span-3 min-w-0">
+                <div
+                  className={`${
+                    compactFrame ? '2xl:col-span-3' : 'lg:col-span-3'
+                  } min-w-0`}
+                >
                   {renderRightPortalWidgets()}
                 </div>
               )}
@@ -2229,14 +2348,26 @@ export function TenantSiteRenderer({
         <>
           {renderStandardHeader()}
           <main
-            className={`flex-1 ${containerWidthClass} w-full mx-auto px-5 py-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start`}
+            className={`flex-1 ${containerWidthClass} w-full mx-auto px-5 py-8 grid grid-cols-1 ${
+              compactFrame ? '2xl:grid-cols-12' : 'lg:grid-cols-12'
+            } gap-8 items-start`}
           >
-            <div className="lg:col-span-3 min-w-0 lg:sticky lg:top-6">
+            <div
+              className={`${
+                compactFrame
+                  ? '2xl:col-span-3 2xl:sticky 2xl:top-6'
+                  : 'lg:col-span-3 lg:sticky lg:top-6'
+              } min-w-0`}
+            >
               {renderCategoryOrNavSidebar(
                 site.service === 'blog' ? 'Daftar Bab & Artikel' : 'Daftar Isi Halaman'
               )}
             </div>
-            <div className="lg:col-span-9 min-w-0 space-y-8 max-w-3xl">
+            <div
+              className={`${
+                compactFrame ? '2xl:col-span-9' : 'lg:col-span-9'
+              } min-w-0 space-y-8 max-w-3xl`}
+            >
               {renderAdsForPlacement('header_banner')}
               {activePost
                 ? renderArticleView(activePost)

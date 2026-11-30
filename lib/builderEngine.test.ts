@@ -247,6 +247,55 @@ import {
   normalizeAuditLogForDisplay,
 } from './auditLog';
 import { CHANGELOG_ENTRIES } from './legalData';
+import {
+  BACKUP_MODE_META,
+  buildDynamicQrisPayload,
+  buildSiteRestApiV1Response,
+  buildStandardStaticQrisPayload,
+  buildWhatsappReminderMessage,
+  calculateCheckoutDownPayment,
+  computeCrc16Ccitt,
+  computeMerchantFinancialSummary,
+  computeSha256HexSync,
+  createSiteBackupBundle,
+  exportSiteThemeSkin,
+  generateSiteRestApiKey,
+  generateSupportTicketNumber,
+  getDefaultSiteAddonsConfig,
+  gradeInteractiveQuiz,
+  importSiteThemeSkin,
+  normalizeSiteAddonsConfig,
+  parseMultiDocumentImport,
+  parseWordPressImport,
+  verifyAndRestoreSiteBackup,
+  verifyQrisCrc16,
+  WHATSAPP_GATEWAY_PRESETS,
+} from './siteAddonsEngine';
+import {
+  buildMemberCardQrPayload,
+  BUILTIN_SITE_FONTS,
+  cmykToRgba,
+  DEFAULT_COMMUNITY_LOCATIONS,
+  detectCustomFontFormat,
+  EMOJI_AND_TECHNICAL_SYMBOLS,
+  extractCitedKeysFromContent,
+  extractMarkdownAutoToc,
+  formatAcademicCitation,
+  generateMemberCardSerial,
+  hexToRgba,
+  parseBibtexOrRisInput,
+  parseCssColorToRgba,
+  parseHunspellDictionaryUpload,
+  resolveSiteFontStack,
+  rgbaToCmyk,
+  rgbaToCss,
+  rgbaToHex,
+  runHunspellSpellCheck,
+  SPELLCHECK_LANGUAGES,
+  transformTextCase,
+  validateAndBuildCustomFontRecord,
+  validateCdnSafeCommunityImageMime,
+} from './vzDeskAndJomokertoEngine';
 import type { SiteMediaAsset, SiteProject, WorkspaceStoreData } from './types';
 
 test('subdomain rules enforce strict 3-way exclusivity: blog -> .kaca.blog only, marketplace -> .jajanan.online only, personal builder -> .orgz.top & .kopi.pw only', () => {
@@ -4181,7 +4230,7 @@ test('v0.7.9-dev Audit Log engine detects Site Published, Post Created, Template
 });
 
 test('v0.8.0-dev Merchant Payment & Checkout Engine validates 6-channel matrix, 3 checkout flow modes, Tripay Coming Soon catalog, WhatsApp formatter, Store Invoice, and Frontend Client API configurator', () => {
-  assert.equal(CHANGELOG_ENTRIES[0].version, 'v0.8.0-dev');
+  assert.ok(CHANGELOG_ENTRIES.some((e) => e.version === 'v0.8.0-dev'));
   assert.ok(TRIPAY_AUTOMATED_CHANNEL_CATALOG.length >= 10);
   assert.ok(EXTERNAL_PROVIDER_PRESETS.some((p) => p.id === 'tripay_direct'));
 
@@ -4326,5 +4375,432 @@ test('v0.8.0-dev Merchant Payment & Checkout Engine validates 6-channel matrix, 
   );
   assert.ok(auditEvents.some((e) => e.actionType === 'payment_updated'));
 });
+
+test('v0.9.0-dev Per-Site Opt-In Modular Add-ons Engine validates EMVCo Dynamic QRIS CRC-16, Down Payment DP, Multi-Gateway WA, Interactive Quiz Grading, WordPress WXR/Doc Importer, 5-Mode SHA-256 Backup/Restore, Theme Skin Export/Import, and Open REST API v1', () => {
+  assert.ok(CHANGELOG_ENTRIES.some((e) => e.version === 'v0.9.0-dev'));
+
+  // 1. EMVCo QRIS Dinamis CRC-16/CCITT-FALSE verification & Tag 54 injection
+  assert.equal(computeCrc16Ccitt('123456789'), '29B1');
+  const staticQris = buildStandardStaticQrisPayload('Warung Kopi', 'ID1026008899123', 'JAKARTA');
+  assert.equal(verifyQrisCrc16(staticQris), true);
+  assert.equal(verifyQrisCrc16(`${staticQris.slice(0, -4)}0000`), false);
+
+  const dynamicQris = buildDynamicQrisPayload({
+    staticPayload: staticQris,
+    merchantName: 'Warung Kopi',
+    nmid: 'ID1026008899123',
+    amountIdr: 175000,
+    feeType: 'fixed_idr',
+    feeValue: 2500,
+  });
+  assert.equal(dynamicQris.isValidEmv, true);
+  assert.equal(dynamicQris.amountInjected, 175000);
+  assert.equal(dynamicQris.feeInjected, 2500);
+  assert.ok(dynamicQris.payload.startsWith('000201010212'));
+  assert.ok(dynamicQris.payload.includes('5406175000'));
+  assert.equal(verifyQrisCrc16(dynamicQris.payload), true);
+
+  // 2. Down Payment (DP) & Multi-Gateway WhatsApp Reminder
+  const dpPct = calculateCheckoutDownPayment({
+    totalIdr: 200000,
+    downPaymentConfig: {
+      enabled: true,
+      mode: 'percentage',
+      percentage: 50,
+      fixedAmountIdr: 50000,
+      minOrderIdr: 50000,
+      label: 'DP 50%',
+    },
+    selectedPayScheme: 'dp',
+  });
+  assert.equal(dpPct.isDpApplied, true);
+  assert.equal(dpPct.payableNowIdr, 100000);
+  assert.equal(dpPct.remainingBalanceIdr, 100000);
+
+  const dpFull = calculateCheckoutDownPayment({
+    totalIdr: 200000,
+    downPaymentConfig: {
+      enabled: true,
+      mode: 'percentage',
+      percentage: 50,
+      fixedAmountIdr: 50000,
+      minOrderIdr: 50000,
+      label: 'DP 50%',
+    },
+    selectedPayScheme: 'full',
+  });
+  assert.equal(dpFull.isDpApplied, false);
+  assert.equal(dpFull.payableNowIdr, 200000);
+  assert.equal(dpFull.remainingBalanceIdr, 0);
+
+  assert.equal(WHATSAPP_GATEWAY_PRESETS.length, 4);
+  const waMsg = buildWhatsappReminderMessage({
+    siteName: 'Studio Lensa',
+    siteHostname: 'lensa.jajanan.online',
+    invoiceNumber: 'INV-001',
+    buyerName: 'Alya',
+    buyerPhone: '081234567890',
+    payableNowIdr: dpPct.payableNowIdr,
+    remainingBalanceIdr: dpPct.remainingBalanceIdr,
+  });
+  assert.ok(waMsg.messageText.includes('Halo Alya'));
+  assert.ok(waMsg.messageText.includes('Rp 100.000'));
+  assert.ok(waMsg.messageText.includes('Sisa pelunasan: Rp 100.000'));
+
+  // 3. Interactive Quiz Grader
+  const quizResult = gradeInteractiveQuiz(
+    [
+      {
+        id: 'q1',
+        title: 'Soal 1',
+        description: '',
+        options: ['A', 'B', 'C'],
+        correctIndex: 1,
+        explanation: 'B benar',
+      },
+      {
+        id: 'q2',
+        title: 'Soal 2',
+        description: '',
+        options: ['X', 'Y'],
+        correctIndex: 0,
+        explanation: 'X benar',
+      },
+    ],
+    { q1: 1, q2: 1 }
+  );
+  assert.equal(quizResult.totalQuestions, 2);
+  assert.equal(quizResult.correctCount, 1);
+  assert.equal(quizResult.scorePercent, 50);
+
+  // 4. WordPress WXR XML / JSON & Document Importer
+  const sampleWxr = `<?xml version="1.0" encoding="UTF-8"?>
+    <rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:wp="http://wordpress.org/export/1.2/">
+      <channel>
+        <item>
+          <title><![CDATA[Panduan Migrasi WordPress ke Go-Blog]]></title>
+          <wp:post_name>panduan-migrasi-wp</wp:post_name>
+          <wp:post_type>post</wp:post_type>
+          <wp:status>publish</wp:status>
+          <category domain="post_tag"><![CDATA[WordPress]]></category>
+          <content:encoded><![CDATA[<h2>Langkah Pertama</h2><p>Impor WXR XML berlangsung cepat.</p><script>alert(1)</script>]]></content:encoded>
+        </item>
+      </channel>
+    </rss>`;
+  const wpParsed = parseWordPressImport({
+    rawContent: sampleWxr,
+    existingPosts: [],
+    authorName: 'Editor',
+  });
+  assert.equal(wpParsed.formatDetected, 'wxr_xml');
+  assert.equal(wpParsed.importedCount, 1);
+  assert.equal(wpParsed.posts[0].slug, 'panduan-migrasi-wp');
+  assert.ok(!wpParsed.posts[0].content.includes('<script'));
+  assert.ok(wpParsed.posts[0].content.includes('## Langkah Pertama'));
+
+  const docParsedPost = parseMultiDocumentImport({
+    filename: 'katalog-edisi.md',
+    rawContent: '# Koleksi Musim Hujan\n\nDeskripsi koleksi baru yang hangat dan nyaman.',
+    targetMode: 'blog_post',
+    existingPosts: [],
+    authorName: 'Editor',
+  });
+  assert.equal(docParsedPost.post?.title, 'Koleksi Musim Hujan');
+
+  const docParsedBlock = parseMultiDocumentImport({
+    filename: 'katalog-edisi.md',
+    rawContent: '# Koleksi Musim Hujan\n\nDeskripsi koleksi baru yang hangat dan nyaman.',
+    targetMode: 'richtext_block',
+    existingPosts: [],
+  });
+  assert.equal(docParsedBlock.block?.type, 'richtext');
+
+  // 5. 5-Mode Site Backup & Restore with Deterministic SHA-256 + Theme Skin Export/Import
+  assert.equal(BACKUP_MODE_META.length, 5);
+  const sampleSite: SiteProject = {
+    id: 'site_optin_1',
+    name: 'Kopi Nusantara',
+    service: 'business',
+    accountMode: 'business',
+    slug: 'kopi-nusantara',
+    rootDomain: 'jajanan.online',
+    hostname: 'kopi-nusantara.jajanan.online',
+    status: 'published',
+    ownerEmail: 'owner@vz.gay',
+    seoTitle: 'Kopi Nusantara',
+    seoDescription: 'Biji kopi sangrai segar',
+    theme: { accentHex: '#B45309', surfaceMode: 'dark', fontStyle: 'editorial', borderRadius: 'soft' },
+    blocks: [
+      {
+        id: 'blk_1',
+        type: 'flipbook',
+        visible: true,
+        heading: 'Lookbook Kopi',
+        flipbookTransition: 'curl',
+        flipbookSoundEffect: 'paper-crisp',
+      },
+    ],
+    posts: wpParsed.posts,
+    products: [
+      {
+        id: 'p1',
+        sku: 'KOPI-01',
+        name: 'Arabika Gayo',
+        category: 'Single Origin',
+        priceIdr: 95000,
+        stock: 20,
+        summary: 'Arabika Aceh Gayo',
+        checkoutUrl: 'https://kopi-nusantara.jajanan.online/#checkout',
+        qrisNote: 'QRIS',
+        status: 'active',
+        featured: true,
+        publishedAt: '2026-11-30T00:00:00.000Z',
+      },
+    ],
+    webhookEnabled: false,
+    webhookTokenPreview: 'vzb_***1',
+    rssEnabled: true,
+    monthlyViews: 100,
+    createdAt: '2026-11-30T00:00:00.000Z',
+    updatedAt: '2026-11-30T00:00:00.000Z',
+    publishedAt: '2026-11-30T00:00:00.000Z',
+  };
+
+  const fin = computeMerchantFinancialSummary(sampleSite);
+  assert.equal(fin.activeProductsCount, 1);
+  assert.equal(fin.activeCatalogValueIdr, 95000 * 20);
+
+  const hashAbc = computeSha256HexSync('abc');
+  assert.equal(
+    hashAbc,
+    'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
+  );
+
+  const fullBundle = createSiteBackupBundle(sampleSite, 'full');
+  assert.equal(fullBundle.sha256.length, 64);
+
+  const tamperedJson = JSON.stringify({
+    ...fullBundle,
+    data: { ...fullBundle.data, seoTitle: 'Tampered Title' },
+  });
+  const tamperedRestore = verifyAndRestoreSiteBackup(sampleSite, tamperedJson);
+  assert.equal(tamperedRestore.ok, false);
+
+  const validRestore = verifyAndRestoreSiteBackup(
+    { ...sampleSite, seoTitle: 'Judul Lama', blocks: [] },
+    JSON.stringify(fullBundle)
+  );
+  assert.equal(validRestore.ok, true);
+  assert.equal(validRestore.restoredSite?.seoTitle, 'Kopi Nusantara');
+  assert.equal(validRestore.restoredSite?.blocks.length, 1);
+
+  // Theme Skin Export & Import (JSON and XML)
+  const skinXml = exportSiteThemeSkin(sampleSite, 'xml');
+  assert.ok(skinXml.includes('<vzThemeSkin'));
+  const importedFromXml = importSiteThemeSkin(
+    {
+      ...sampleSite,
+      theme: { accentHex: '#2563EB', surfaceMode: 'light', fontStyle: 'modern', borderRadius: 'sharp' },
+    },
+    skinXml
+  );
+  assert.equal(importedFromXml.ok, true);
+  assert.equal(importedFromXml.theme?.accentHex, '#B45309');
+  assert.equal(importedFromXml.theme?.surfaceMode, 'dark');
+
+  // 6. Per-Site Opt-In Public Widgets & Open REST API v1
+  const tktNo = generateSupportTicketNumber('kopi-nusantara.jajanan.online');
+  assert.ok(tktNo.includes('-KOPI-'));
+  const apiKey = generateSiteRestApiKey('site_optin_1', 'kopi-nusantara.jajanan.online');
+  assert.ok(apiKey.startsWith('vzk_live_'));
+
+  const defaultAddons = getDefaultSiteAddonsConfig(sampleSite);
+  assert.equal(defaultAddons.readerReviews.enabled, false);
+  assert.equal(defaultAddons.supportTickets.enabled, false);
+  assert.equal(defaultAddons.restApi.enabled, false);
+
+  // Disabled REST API returns 403
+  const disabledApiRes = buildSiteRestApiV1Response(sampleSite, 'site_profile', '');
+  assert.equal(disabledApiRes.status, 403);
+
+  // Enable REST API with X-API-Key requirement (allowPublicRead: false)
+  const siteWithApi: SiteProject = {
+    ...sampleSite,
+    addonsConfig: normalizeSiteAddonsConfig(
+      {
+        ...defaultAddons,
+        restApi: {
+          ...defaultAddons.restApi,
+          enabled: true,
+          allowPublicRead: false,
+          apiKey,
+        },
+      },
+      sampleSite
+    ),
+  };
+
+  const unauthRes = buildSiteRestApiV1Response(siteWithApi, 'products', 'wrong_key');
+  assert.equal(unauthRes.status, 401);
+
+  const authRes = buildSiteRestApiV1Response(siteWithApi, 'products', apiKey);
+  assert.equal(authRes.status, 200);
+  assert.equal((authRes.payload.count as number), 1);
+
+  // Audit Log detects addons_updated mutation
+  const addonAudit = detectSiteMutationAuditEvents(sampleSite, siteWithApi, 'owner@vz.gay');
+  assert.ok(addonAudit.some((e) => e.actionType === 'addons_updated'));
+});
+
+test('v0.9.5-dev VZ Desk & Republik Jomokerto Per-Site Engine validates RGBA/CMYK Color Studio, 18 Built-in Fonts + Custom Font /fonts/ Media Asset Builder, 12-Language Hunspell Spell Check + .dic/.aff Parser, 5-Mode Case Transform, Auto-TOC, Academic Citations (APA/IEEE/MLA/Chicago + BibTeX), Member Card PNG Serial/QR, and CDN-Safe Community Image Guard', () => {
+  assert.equal(CHANGELOG_ENTRIES[0].version, 'v0.9.5-dev');
+
+  // 1. VZ Desk Color Studio: HEX <-> RGBA <-> CMYK conversions
+  assert.equal(rgbaToHex(hexToRgba('2563eb')), '#2563EB');
+  assert.equal(rgbaToHex(hexToRgba('#f0a')), '#FF00AA');
+  const rgba = parseCssColorToRgba('rgba(37, 99, 235, 0.85)');
+  assert.deepEqual(rgba, { r: 37, g: 99, b: 235, a: 0.85 });
+  assert.equal(rgbaToHex({ ...rgba, a: 1 }), '#2563EB');
+  assert.equal(rgbaToCss(rgba), 'rgba(37, 99, 235, 0.85)');
+
+  const cmyk = rgbaToCmyk(rgba);
+  assert.ok(cmyk.c > 70 && cmyk.m > 50 && cmyk.y === 0 && cmyk.k < 15);
+  const roundTripRgba = cmykToRgba(cmyk, 1);
+  assert.ok(Math.abs(roundTripRgba.r - 37) <= 2);
+  assert.ok(Math.abs(roundTripRgba.g - 99) <= 2);
+  assert.ok(Math.abs(roundTripRgba.b - 235) <= 2);
+
+  // 2. 18 Built-in Fonts + Custom Font (.woff2/.ttf/.otf) Magic Bytes & Media Library /fonts/ Asset
+  assert.equal(BUILTIN_SITE_FONTS.length, 18);
+  assert.ok(resolveSiteFontStack('jakarta', []).includes('Plus Jakarta Sans'));
+  assert.ok(resolveSiteFontStack('mono', []).includes('JetBrains Mono'));
+
+  // WOFF2 magic bytes: "wOF2" (0x77 0x4F 0x46 0x32) + dummy payload
+  const woff2Bytes = new Uint8Array([0x77, 0x4f, 0x46, 0x32, 0x00, 0x01, 0x00, 0x00, 0x10, 0x20, 0x30, 0x40]);
+  const woff2Format = detectCustomFontFormat('NusantaraDisplay-Bold.woff2', woff2Bytes);
+  assert.equal(woff2Format, 'woff2');
+
+  const fontBuild = validateAndBuildCustomFontRecord({
+    siteId: 'site_font_1',
+    ownerEmail: 'merchant@vz.gay',
+    fileName: 'NusantaraDisplay-Bold.woff2',
+    sizeBytes: woff2Bytes.length,
+    bytes: woff2Bytes,
+    dataUrl: 'data:font/woff2;base64,d09GMg==',
+    existingFonts: [],
+  });
+  assert.equal(fontBuild.ok, true);
+  assert.equal(fontBuild.status, 'uploaded_new');
+  assert.ok(fontBuild.fontRecord);
+  assert.ok(fontBuild.mediaAsset);
+  assert.equal(fontBuild.mediaAsset.assetKind, 'font');
+  assert.equal(fontBuild.mediaAsset.folderPath, '/fonts');
+  assert.equal(fontBuild.mediaAsset.mimeType, 'font/woff2');
+  assert.ok(
+    resolveSiteFontStack(fontBuild.fontRecord.id, [fontBuild.fontRecord]).includes(
+      fontBuild.fontRecord.familyName
+    )
+  );
+
+  // Duplicate SHA-256 font detection reuses identical hash record cleanly
+  const dupFontBuild = validateAndBuildCustomFontRecord({
+    siteId: 'site_font_1',
+    ownerEmail: 'merchant@vz.gay',
+    fileName: 'NusantaraDisplay-Copy.woff2',
+    sizeBytes: woff2Bytes.length,
+    bytes: woff2Bytes,
+    dataUrl: 'data:font/woff2;base64,d09GMg==',
+    existingFonts: [fontBuild.fontRecord],
+  });
+  assert.equal(dupFontBuild.ok, true);
+  assert.equal(dupFontBuild.status, 'reused_identical_hash');
+
+  // 3. Hunspell 12-Language Spell Checker + PFX/SFX Affix Morphology + .dic/.aff Upload + 5-Mode Case Transform
+  assert.equal(SPELLCHECK_LANGUAGES.length, 12);
+  const idCheck = runHunspellSpellCheck({
+    text: 'Kami mempublikasikan katalog produk digital dengan teknolgi mutakhir.',
+    lang: 'id',
+    personalDictionary: [],
+  });
+  // 'mempublikasikan' is valid via me-/mem- + -kan affix stripping on 'publikasi'; 'teknolgi' is flagged with suggestion 'teknologi'
+  assert.ok(idCheck.issues.some((iss) => iss.word === 'teknolgi'));
+  const typoIssue = idCheck.issues.find((iss) => iss.word === 'teknolgi')!;
+  assert.ok(typoIssue.suggestions.includes('teknologi'));
+
+  // Adding 'teknolgi' to Personal Dictionary clears the issue
+  const idCheckWithPersonal = runHunspellSpellCheck({
+    text: 'Kami mempublikasikan katalog produk digital dengan teknolgi mutakhir.',
+    lang: 'id',
+    personalDictionary: ['teknolgi'],
+  });
+  assert.equal(idCheckWithPersonal.issues.some((iss) => iss.word === 'teknolgi'), false);
+
+  // Custom .dic upload parser
+  const parsedDic = parseHunspellDictionaryUpload(
+    'istilah_komunitas.dic',
+    '3\njomokerto/SM\nsumeru\nmabar/K\n'
+  );
+  assert.equal(parsedDic.ok, true);
+  assert.ok(parsedDic.words.includes('jomokerto'));
+  assert.ok(parsedDic.words.includes('sumeru'));
+  assert.ok(parsedDic.words.includes('mabar'));
+
+  // 5-Mode Case Transform
+  assert.equal(transformTextCase('Halo Dunia Web', 'lowercase'), 'halo dunia web');
+  assert.equal(transformTextCase('Halo Dunia Web', 'UPPERCASE'), 'HALO DUNIA WEB');
+  assert.equal(transformTextCase('panduan lengkap toko online', 'title_case'), 'Panduan Lengkap Toko Online');
+  assert.equal(transformTextCase('HALO DUNIA. APA KABAR?', 'sentence_case'), 'Halo dunia. Apa kabar?');
+  assert.equal(transformTextCase('Vz DeSk', 'toggle_case'), 'vZ dEsK');
+
+  // 4. Auto-TOC, Emoji & Technical Symbols, and Academic Citation Manager (APA, IEEE, MLA, Chicago + BibTeX)
+  assert.equal(EMOJI_AND_TECHNICAL_SYMBOLS.length, 3);
+  const mdSample = '# Pendahuluan\nParagraf pembuka.\n## Arsitektur Sistem\nDetail teknis \\cite{pratama2026edge}.\n### Evaluasi Performa';
+  const toc = extractMarkdownAutoToc(mdSample);
+  assert.equal(toc.length, 3);
+  assert.equal(toc[0].level, 1);
+  assert.equal(toc[1].text, 'Arsitektur Sistem');
+  assert.deepEqual(extractCitedKeysFromContent(mdSample), ['pratama2026edge']);
+
+  const bibParsed = parseBibtexOrRisInput(`
+    @article{pratama2026edge,
+      author = {Pratama, Nabhan Rafli},
+      title = {Multi-Tenant Edge Computing Architecture on Cloudflare Workers},
+      journal = {Journal of Web Systems},
+      year = {2026},
+      volume = {14},
+      number = {2},
+      pages = {101-118},
+      doi = {10.1000/jws.2026.01}
+    }
+  `);
+  assert.equal(bibParsed.length, 1);
+  assert.equal(bibParsed[0].citeKey, 'pratama2026edge');
+  assert.ok(formatAcademicCitation(bibParsed[0], 'apa', 1).includes('(2026)'));
+  assert.ok(formatAcademicCitation(bibParsed[0], 'ieee', 1).startsWith('[1]'));
+  assert.ok(formatAcademicCitation(bibParsed[0], 'mla', 1).includes('2026'));
+  assert.ok(formatAcademicCitation(bibParsed[0], 'chicago', 1).includes('2026'));
+
+  // 5. Republik Jomokerto: Member Card PNG Serial & QR Payload + CDN-Safe Image Guard
+  assert.ok(DEFAULT_COMMUNITY_LOCATIONS.some((loc) => loc.name.includes('Sumeru')));
+  const serial = generateMemberCardSerial('JMK-SUM', 1, 2026);
+  assert.equal(serial, 'JMK-SUM-2026-0001');
+
+  const qrPayload = buildMemberCardQrPayload({
+    siteHostname: 'komunitas.orgz.top',
+    memberHandle: '@raka',
+    serial,
+    socialLinks: {
+      website: 'https://komunitas.orgz.top/@raka',
+    },
+  });
+  assert.equal(qrPayload, 'https://komunitas.orgz.top/@raka');
+
+  assert.equal(validateCdnSafeCommunityImageMime('image/webp', 'poster.webp').ok, true);
+  assert.equal(validateCdnSafeCommunityImageMime('image/avif', 'foto.avif').ok, true);
+  assert.equal(validateCdnSafeCommunityImageMime('video/mp4', 'klip.mp4').ok, false);
+  assert.equal(validateCdnSafeCommunityImageMime('application/pdf', 'dokumen.pdf').ok, false);
+});
+
+
 
 

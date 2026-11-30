@@ -26,11 +26,126 @@ export type BlockType =
   | 'testimonials'
   | 'faq'
   | 'cta'
-  | 'richtext';
+  | 'richtext'
+  | 'flipbook'
+  | 'quiz'
+  | 'booking'
+  | 'calendar_downloads'
+  | 'member_card'
+  | 'hybrid_map';
+
+export type FlipbookTransitionStyle = 'curl' | 'fade' | 'zoom' | 'slide';
+export type FlipbookSoundEffect = 'paper-crisp' | 'wood-tap' | 'chime-soft' | 'silent';
+export type MultiCdnProviderId =
+  | 'cloudflare_r2'
+  | 's3_compatible'
+  | 'gdrive_cdn'
+  | 'cloudinary';
+export type SiteBackupMode =
+  | 'full'
+  | 'partial'
+  | 'incremental'
+  | 'text_code'
+  | 'media';
 
 export type MediaQualityPreset = 'high' | 'standard' | 'saver' | 'jxl';
-export type MediaAssetKind = 'image' | 'audio' | 'pdf' | 'svg';
+export type MediaAssetKind = 'image' | 'audio' | 'pdf' | 'svg' | 'font';
 export type MediaAssetVisibility = 'private' | 'shared' | 'public_site';
+
+export type SpellCheckLangCode =
+  | 'id'
+  | 'en'
+  | 'jv'
+  | 'su'
+  | 'ja'
+  | 'es'
+  | 'fr'
+  | 'de'
+  | 'zh'
+  | 'ko'
+  | 'ar'
+  | 'hi';
+
+export type TextCaseTransformMode =
+  | 'lowercase'
+  | 'UPPERCASE'
+  | 'title_case'
+  | 'sentence_case'
+  | 'toggle_case';
+
+export type AcademicCitationStyle =
+  | 'apa'
+  | 'ieee'
+  | 'mla'
+  | 'chicago'
+  | 'APA'
+  | 'IEEE'
+  | 'MLA'
+  | 'Chicago';
+
+export interface SiteCitationItem {
+  id: string;
+  citeKey?: string;
+  key?: string;
+  type?: string;
+  title: string;
+  authors?: string;
+  author?: string;
+  year: string;
+  sourceOrJournal?: string;
+  publisherOrJournal?: string;
+  urlOrDoi?: string;
+  doiOrUrl?: string;
+}
+
+export interface SiteCustomFontRecord {
+  id: string;
+  name: string;
+  familyName: string;
+  fileName: string;
+  filename?: string;
+  folderPath: string; // e.g. "/fonts/MyBrandFont.woff2"
+  format: 'woff2' | 'ttf' | 'otf';
+  url: string;
+  dataUrl?: string;
+  sha256: string;
+  sizeBytes: number;
+  uploadedAt: string;
+}
+
+export interface MemberCardSocialLinks {
+  instagram?: string;
+  twitter?: string;
+  discord?: string;
+  tiktok?: string;
+  youtube?: string;
+  github?: string;
+  website?: string;
+}
+
+export interface CommunityTimelinePost {
+  id: string;
+  authorName: string;
+  authorHandle?: string;
+  roleBadge?: string;
+  authorBadge?: string;
+  locationLabel?: string;
+  caption: string;
+  imageUrl: string;
+  imageMimeType: string;
+  likesCount: number;
+  createdAt: string;
+}
+
+export interface CommunityChatMessage {
+  id: string;
+  channel: string; // e.g. "#alun-alun-ngawi" | "#umum"
+  senderName: string;
+  senderRole: 'owner' | 'admin' | 'member' | 'guest' | 'Member' | string;
+  text?: string;
+  message?: string;
+  createdAt: string;
+}
 
 export interface MediaAssetShareEntry {
   email: string;
@@ -125,6 +240,26 @@ export interface SiteBlockItem {
   title: string;
   description: string;
   meta?: string;
+  imageUrl?: string;
+  options?: string[];
+  correctIndex?: number;
+  explanation?: string;
+  cdnProvider?: MultiCdnProviderId;
+  downloadUrl?: string;
+  fileSizeLabel?: string;
+  // Hybrid Map & Member Card optional item properties
+  mapLayer?: 'real' | 'fictional';
+  lat?: number;
+  lng?: number;
+  pinLat?: number;
+  pinLng?: number;
+  atlasXPercent?: number;
+  atlasYPercent?: number;
+  pinXPercent?: number;
+  pinYPercent?: number;
+  pinCategory?: string;
+  realmOrCity?: string;
+  socialLinks?: MemberCardSocialLinks;
 }
 
 export interface SiteBlock {
@@ -140,6 +275,14 @@ export interface SiteBlock {
   ctaHref?: string;
   secondaryCtaLabel?: string;
   alignment?: 'left' | 'center';
+  flipbookTransition?: FlipbookTransitionStyle;
+  flipbookSoundEffect?: FlipbookSoundEffect;
+  memberCardPrefix?: string;
+  memberCardDefaultLocation?: string;
+  memberCardFactionLabel?: string;
+  memberCardDefaultRole?: string;
+  hybridMapDefaultLayer?: 'real' | 'fictional';
+  mapMode?: 'hybrid' | 'store_locator' | 'community_atlas' | string;
   items?: SiteBlockItem[];
 }
 
@@ -227,8 +370,15 @@ export interface CustomNavLink {
 export interface AdvancedDesignConfig {
   customBgHex?: string;
   customSurfaceHex?: string;
+  customHeaderHex?: string;
+  customCardHex?: string;
   customTextHex?: string;
   secondaryAccentHex?: string;
+  customSwatches?: string[];
+  headingFontId?: string;
+  bodyFontId?: string;
+  monoFontId?: string;
+  customFonts?: SiteCustomFontRecord[];
   fontScale: 'compact' | 'normal' | 'relaxed';
   sectionSpacing: 'compact' | 'comfortable' | 'airy';
   customNavLinks: CustomNavLink[];
@@ -356,6 +506,10 @@ export interface BlogPost {
   publishedAt: string | null;
   scheduledAt: string | null;
   source: 'manual' | 'cron_autopost' | 'webhook';
+  showAutoToc?: boolean;
+  autoTocEnabled?: boolean;
+  citationStyle?: AcademicCitationStyle;
+  citations?: SiteCitationItem[];
   updatedAt: string;
 }
 
@@ -531,6 +685,37 @@ export interface MerchantPaymentChannelMatrix {
   };
 }
 
+export interface MerchantDynamicQrisConfig {
+  enabled: boolean;
+  staticPayload: string;
+  feeType: 'none' | 'fixed_idr' | 'percent';
+  feeValue: number;
+}
+
+export interface MerchantDownPaymentConfig {
+  enabled: boolean;
+  mode: 'percentage' | 'fixed_idr';
+  percentage: number;
+  fixedAmountIdr: number;
+  minOrderIdr: number;
+  label: string;
+}
+
+export type WhatsappGatewayProvider =
+  | 'direct_wa_me'
+  | 'fonnte'
+  | 'wablas'
+  | 'wa_cloud_api';
+
+export interface MerchantWhatsappGatewayConfig {
+  provider: WhatsappGatewayProvider;
+  apiEndpointUrl: string;
+  apiTokenPreview: string;
+  senderNumber: string;
+  autoSendReminder: boolean;
+  reminderTemplate: string;
+}
+
 export interface SitePaymentConfig {
   checkoutFlowMode: MerchantCheckoutFlowMode;
   directRedirectTarget: 'whatsapp' | 'external_link' | 'custom_api';
@@ -538,6 +723,100 @@ export interface SitePaymentConfig {
   invoicePrefix: string;
   requireBuyerPhone: boolean;
   channels: MerchantPaymentChannelMatrix;
+  dynamicQris?: MerchantDynamicQrisConfig;
+  downPayment?: MerchantDownPaymentConfig;
+  whatsappGateway?: MerchantWhatsappGatewayConfig;
+}
+
+export interface SiteReaderReviewReply {
+  id: string;
+  authorName: string;
+  isOwner: boolean;
+  comment: string;
+  createdAt: string;
+}
+
+export interface SiteReaderReviewEntry {
+  id: string;
+  authorName: string;
+  rating: number; // 1 to 5
+  comment: string;
+  targetSlug?: string;
+  createdAt: string;
+  replies: SiteReaderReviewReply[];
+}
+
+export interface SiteSupportTicketEntry {
+  ticketId: string; // TKT-YYYYMMDD-XXXX
+  visitorName: string;
+  visitorContact: string;
+  category: 'general' | 'order_payment' | 'booking' | 'technical';
+  subject: string;
+  message: string;
+  status: 'open' | 'answered' | 'resolved';
+  ownerReply?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type SiteRestApiEndpointKey =
+  | 'site_profile'
+  | 'posts'
+  | 'products'
+  | 'reviews'
+  | 'tickets';
+
+export interface SiteAddonsConfig {
+  readerReviews: {
+    enabled: boolean;
+    allowReplies: boolean;
+    heading: string;
+    entries: SiteReaderReviewEntry[];
+  };
+  supportTickets: {
+    enabled: boolean;
+    departmentLabel: string;
+    slaNote: string;
+    tickets: SiteSupportTicketEntry[];
+  };
+  restApi: {
+    enabled: boolean;
+    apiKey: string;
+    allowPublicRead: boolean;
+    allowedEndpoints: SiteRestApiEndpointKey[];
+  };
+  multiCdn: {
+    preferredProvider: MultiCdnProviderId;
+    r2PublicDomain: string;
+    s3EndpointUrl: string;
+    cloudinaryCloudName: string;
+    gdriveFolderId: string;
+  };
+  spellCheck?: {
+    enabled: boolean;
+    lang: SpellCheckLangCode;
+    personalDictionary: string[];
+    customDicName?: string;
+    customDicWords?: string[];
+  };
+  communityTimeline?: {
+    enabled: boolean;
+    heading: string;
+    allowVisitorUpload?: boolean;
+    allowVisitorPosts?: boolean;
+    posts: CommunityTimelinePost[];
+  };
+  communityChat?: {
+    enabled: boolean;
+    heading: string;
+    channels: string[];
+    messages: CommunityChatMessage[];
+  };
+  lastBackupMeta?: {
+    lastBackupAt: string;
+    lastBackupMode: SiteBackupMode;
+    lastBackupSha256: string;
+  };
 }
 
 export interface SiteProject {
@@ -561,6 +840,7 @@ export interface SiteProject {
   businessSettings?: BusinessTemplateSettings;
   blogSettings?: BlogTemplateSettings;
   paymentConfig?: SitePaymentConfig;
+  addonsConfig?: SiteAddonsConfig;
   advancedDesign?: AdvancedDesignConfig;
   customCode?: CustomCodeConfig;
   customDomains?: CustomDomainRecord[];
@@ -619,6 +899,9 @@ export type AuditActionType =
   | 'template_changed'
   | 'seo_updated'
   | 'payment_updated'
+  | 'addons_updated'
+  | 'content_imported'
+  | 'backup_restored'
   | 'domain_updated'
   | 'autopost_published'
   | 'webhook_triggered';

@@ -23,6 +23,7 @@ import {
   Monitor,
   Pencil,
   Plus,
+  Puzzle,
   Search,
   Settings,
   ShoppingBag,
@@ -80,6 +81,7 @@ import { MediaLibraryPanel } from './MediaLibraryPanel';
 import { MultiModeTextEditor } from './MultiModeTextEditor';
 import { SeoConfigPanel } from './SeoConfigPanel';
 import type { ShortlinkModalTarget } from './ShortlinkModal';
+import { SiteAddonsPanel } from './SiteAddonsPanel';
 import { SiteAdsPanel } from './SiteAdsPanel';
 import { SiteAnalyticsPanel } from './SiteAnalyticsPanel';
 import { SitePaymentPanel } from './SitePaymentPanel';
@@ -136,6 +138,12 @@ const BLOCK_TEMPLATES: Array<{ type: BlockType; label: string }> = [
   { type: 'faq', label: 'FAQ Accordion' },
   { type: 'cta', label: 'Call to Action' },
   { type: 'richtext', label: 'Rich Text / MD' },
+  { type: 'flipbook', label: 'Flipbook 3D & Audio' },
+  { type: 'quiz', label: 'Kuis Interaktif' },
+  { type: 'booking', label: 'Booking & Lightbox' },
+  { type: 'calendar_downloads', label: 'Kalender & Unduhan' },
+  { type: 'member_card', label: 'Kartu Member & QR Bio' },
+  { type: 'hybrid_map', label: 'Peta Pin Hybrid & Atlas' },
 ];
 
 const ACCENT_PRESETS = ['#2563EB', '#0F766E', '#4F46E5', '#B45309', '#BE123C', '#0F172A'];
@@ -148,6 +156,7 @@ type StudioTab =
   | 'media'
   | 'posts'
   | 'products'
+  | 'addons'
   | 'analytics'
   | 'ads'
   | 'settings';
@@ -155,6 +164,179 @@ type StudioTab =
 function createNewSiteBlock(type: BlockType, hostname: string): SiteBlock {
   const stamp = Date.now().toString(36);
   const rand = Math.random().toString(36).slice(2, 6);
+  if (type === 'flipbook') {
+    return {
+      id: `blk_${stamp}_${rand}`,
+      type: 'flipbook',
+      visible: true,
+      eyebrow: 'KATALOG INTERAKTIF 3D',
+      heading: 'Lookbook & Katalog Edisi Pilihan',
+      subheading: 'Balik halaman secara interaktif lengkap dengan efek suara kertas dan mode layar penuh.',
+      flipbookTransition: 'curl',
+      flipbookSoundEffect: 'paper-crisp',
+      items: [
+        {
+          id: `it_${stamp}_1`,
+          title: 'Halaman 01 — Sampul & Pengantar',
+          description: `Selamat datang di katalog digital interaktif ${hostname}.`,
+          meta: 'HALAMAN 01',
+        },
+        {
+          id: `it_${stamp}_2`,
+          title: 'Halaman 02 — Sorotan Koleksi Utama',
+          description: 'Rincian spesifikasi, cerita karya, dan daftar layanan unggulan.',
+          meta: 'HALAMAN 02',
+        },
+        {
+          id: `it_${stamp}_3`,
+          title: 'Halaman 03 — Cara Pemesanan & Kontak',
+          description: 'Hubungi tim kami atau checkout langsung melalui halaman ini.',
+          meta: 'HALAMAN 03',
+        },
+      ],
+    };
+  }
+  if (type === 'quiz') {
+    return {
+      id: `blk_${stamp}_${rand}`,
+      type: 'quiz',
+      visible: true,
+      eyebrow: 'KUIS INTERAKTIF',
+      heading: 'Uji Pemahaman & Kuis Singkat',
+      subheading: 'Jawab pertanyaan pilihan ganda di bawah ini untuk melihat skor dan pembahasan instan.',
+      items: [
+        {
+          id: `it_${stamp}_1`,
+          title: 'Apa keunggulan utama publikasi situs di ekosistem VZ Builder?',
+          description: 'Setiap situs langsung aktif di wildcard domain dengan SSL dan CDN.',
+          meta: '10 Poin',
+          options: [
+            'Subdomain wildcard instan + SSL otomatis',
+            'Harus sewa server fisik sendiri',
+            'Tidak mendukung perangkat mobile',
+          ],
+          correctIndex: 0,
+          explanation: 'Semua situs mendapatkan subdomain wildcard dengan SSL otomatis dan edge caching.',
+        },
+        {
+          id: `it_${stamp}_2`,
+          title: 'Bagaimana cara kerja pembayaran QRIS Dinamis EMVCo?',
+          description: 'Tag 54 menyimpan nominal transaksi dan diverifikasi dengan checksum CRC-16.',
+          meta: '10 Poin',
+          options: [
+            'Nominal diketik manual tanpa checksum',
+            'Menyisipkan Tag 54 nominal + kalkulasi ulang CRC-16/CCITT-FALSE',
+            'Hanya berlaku untuk pembayaran tunai',
+          ],
+          correctIndex: 1,
+          explanation: 'EMVCo QRIS Dinamis menyisipkan Tag 54 dan menghitung ulang 4 digit hex CRC-16.',
+        },
+      ],
+    };
+  }
+  if (type === 'booking') {
+    return {
+      id: `blk_${stamp}_${rand}`,
+      type: 'booking',
+      visible: true,
+      eyebrow: 'RESERVASI & PORTOFOLIO',
+      heading: 'Booking Jadwal Sesi & Galeri Lightbox',
+      subheading: 'Pilih paket layanan, tentukan tanggal & jam kedatangan, atau klik karya untuk membuka Lightbox.',
+      items: [
+        {
+          id: `it_${stamp}_1`,
+          title: 'Paket Sesi Eksklusif Studio (2 Jam)',
+          description: 'Termasuk konsultasi konsep, 25 file hasil olah resolusi tinggi, dan cetak 10R.',
+          meta: 'Rp 750.000',
+        },
+        {
+          id: `it_${stamp}_2`,
+          title: 'Paket Komersial & Katalog Produk',
+          description: 'Sesi foto/konsultasi penuh untuk kebutuhan brand dan katalog toko online.',
+          meta: 'Rp 1.450.000',
+        },
+      ],
+    };
+  }
+  if (type === 'calendar_downloads') {
+    return {
+      id: `blk_${stamp}_${rand}`,
+      type: 'calendar_downloads',
+      visible: true,
+      eyebrow: 'AGENDA & PUSAT UNDUHAN',
+      heading: 'Kalender Kegiatan & Berkas Resmi',
+      subheading: 'Jadwal kegiatan terbaru beserta dokumen panduan yang dapat diunduh langsung dari Multi-CDN.',
+      items: [
+        {
+          id: `it_${stamp}_1`,
+          title: 'Rilis Katalog & Sesi Live Q&A',
+          description: 'Paparan pembaruan layanan dan panduan teknis bersama seluruh komunitas.',
+          meta: '2026-12-15 · 19:00 WIB',
+          cdnProvider: 'cloudflare_r2',
+          fileSizeLabel: 'PDF · 2.4 MB',
+          downloadUrl: '#unduh-panduan-rilis',
+        },
+        {
+          id: `it_${stamp}_2`,
+          title: 'Bundel Silabus & Formulir Pendaftaran',
+          description: 'Dokumen persyaratan lengkap dalam format terverifikasi SHA-256.',
+          meta: '2026-12-20 · 09:00 WIB',
+          cdnProvider: 'cloudflare_r2',
+          fileSizeLabel: 'ZIP · 5.1 MB',
+          downloadUrl: '#unduh-bundel-formulir',
+        },
+      ],
+    };
+  }
+  if (type === 'member_card') {
+    return {
+      id: `blk_${stamp}_${rand}`,
+      type: 'member_card',
+      visible: true,
+      eyebrow: 'STUDIO KARTU MEMBER & QR LINK-IN-BIO',
+      heading: 'Cetak Kartu Identitas Komunitas & Member (1040×640 PNG)',
+      subheading:
+        'Isi nama, faksi/jabatan, domisili kota nyata atau dunia game, serta tautan Link-in-Bio untuk mengunduh kartu member PNG beresolusi tinggi.',
+      memberCardPrefix: 'JMK-ID',
+      memberCardDefaultRole: 'Warga Kehormatan & Kreator',
+    };
+  }
+  if (type === 'hybrid_map') {
+    return {
+      id: `blk_${stamp}_${rand}`,
+      type: 'hybrid_map',
+      visible: true,
+      eyebrow: 'PETA PIN INTERAKTIF HYBRID',
+      heading: 'Peta Lokasi Layanan & Atlas Denah Komunitas',
+      subheading:
+        'Beralih antara peta koordinat GPS lokasi cabang nyata dan denah atlas interaktif tempat anggota menandai titik kumpul.',
+      mapMode: 'store_locator',
+      items: [
+        {
+          id: `it_${stamp}_1`,
+          title: `Pos Utama ${hostname}`,
+          meta: 'Store Locator · Cabang Pusat',
+          description: 'Titik layanan utama yang siap dikunjungi beserta tautan rute peta.',
+          pinLat: -7.406,
+          pinLng: 111.446,
+          pinXPercent: 35,
+          pinYPercent: 45,
+          pinCategory: 'Pusat Layanan',
+        },
+        {
+          id: `it_${stamp}_2`,
+          title: 'Titik Kopdar & Alun-Alun Komunitas',
+          meta: 'Denah Komunitas · Zona Kreatif',
+          description: 'Lokasi berkumpul anggota komunitas dan pameran karya.',
+          pinLat: -7.7956,
+          pinLng: 110.3695,
+          pinXPercent: 68,
+          pinYPercent: 58,
+          pinCategory: 'Titik Komunitas',
+        },
+      ],
+    };
+  }
   return {
     id: `blk_${stamp}_${rand}`,
     type,
@@ -851,6 +1033,7 @@ export function VisualBuilder({
               ['media', ImageIcon, `${lang === 'id' ? 'Aset & Media' : 'Assets & Media'} (${media.length})`],
               ['posts', FileText, `${lang === 'id' ? 'Artikel Blog' : 'Blog Posts'} (${site.posts.length})`],
               ['products', ShoppingBag, `${lang === 'id' ? 'Produk' : 'Products'} (${site.products.length})`],
+              ['addons', Puzzle, lang === 'id' ? 'Modul & Add-on' : 'Modules & Add-ons'],
               ['analytics', BarChart3, 'Analytics'],
               ['ads', Megaphone, lang === 'id' ? 'Iklan' : 'Ads'],
               ['settings', Settings, lang === 'id' ? 'Domain & Pengaturan' : 'Domains & Settings'],
@@ -1411,7 +1594,54 @@ export function VisualBuilder({
                   />
                 )}
 
-                {/* Editable items list for Features / Pricing / FAQ / Testimonials */}
+                {selectedBlock.type === 'flipbook' && (
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                        Transisi Halaman
+                      </label>
+                      <select
+                        value={selectedBlock.flipbookTransition ?? 'curl'}
+                        onChange={(e) =>
+                          updateSelectedBlock({
+                            flipbookTransition: e.target.value as 'curl' | 'fade' | 'zoom' | 'slide',
+                          })
+                        }
+                        className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
+                      >
+                        <option value="curl">3D Page Curl</option>
+                        <option value="slide">Smooth Slide</option>
+                        <option value="fade">Cross Fade</option>
+                        <option value="zoom">Depth Zoom</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                        Efek Suara Flip
+                      </label>
+                      <select
+                        value={selectedBlock.flipbookSoundEffect ?? 'paper-crisp'}
+                        onChange={(e) =>
+                          updateSelectedBlock({
+                            flipbookSoundEffect: e.target.value as
+                              | 'paper-crisp'
+                              | 'wood-tap'
+                              | 'chime-soft'
+                              | 'silent',
+                          })
+                        }
+                        className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
+                      >
+                        <option value="paper-crisp">Paper Crisp</option>
+                        <option value="wood-tap">Wood Tap</option>
+                        <option value="chime-soft">Soft Chime</option>
+                        <option value="silent">Senyap (Mute)</option>
+                      </select>
+                    </div>
+                  </div>
+                )}
+
+                {/* Editable items list for Features / Pricing / FAQ / Testimonials / Flipbook / Quiz / Booking / Calendar */}
                 {Array.isArray(selectedBlock.items) && (
                   <div className="pt-2 border-t border-slate-200 dark:border-[#232732] space-y-2">
                     <div className="flex items-center justify-between">
@@ -1533,9 +1763,9 @@ export function VisualBuilder({
 
               <div>
                 <span className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1.5">
-                  Warna Aksen
+                  Warna Aksen &amp; Picker
                 </span>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
                   {ACCENT_PRESETS.map((hex) => (
                     <button
                       key={hex}
@@ -1545,7 +1775,7 @@ export function VisualBuilder({
                         onChangeSite({ ...site, theme: { ...site.theme, accentHex: hex } })
                       }
                       className={`w-6 h-6 rounded-full cursor-pointer border-2 ${
-                        site.theme.accentHex === hex
+                        site.theme.accentHex.toUpperCase() === hex.toUpperCase()
                           ? 'border-slate-900 dark:border-white scale-110'
                           : 'border-transparent'
                       }`}
@@ -1553,6 +1783,44 @@ export function VisualBuilder({
                     />
                   ))}
                 </div>
+                <div className="mt-2 flex items-center gap-1.5">
+                  <input
+                    type="color"
+                    aria-label="Pemilih warna aksen kustom"
+                    value={
+                      /^#[0-9A-Fa-f]{6}$/.test(site.theme.accentHex)
+                        ? site.theme.accentHex
+                        : '#2563EB'
+                    }
+                    onChange={(e) =>
+                      onChangeSite({
+                        ...site,
+                        theme: { ...site.theme, accentHex: e.target.value.toUpperCase() },
+                      })
+                    }
+                    className="w-8 h-8 rounded border border-slate-200 dark:border-[#2A303E] bg-transparent cursor-pointer shrink-0"
+                  />
+                  <input
+                    type="text"
+                    aria-label="Input kode HEX warna aksen"
+                    value={site.theme.accentHex}
+                    onChange={(e) =>
+                      onChangeSite({
+                        ...site,
+                        theme: { ...site.theme, accentHex: e.target.value },
+                      })
+                    }
+                    placeholder="#2563EB"
+                    className="flex-1 min-w-0 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-xs text-slate-900 dark:text-white"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setStudioTab('templates')}
+                  className="mt-1.5 w-full py-1.5 px-2.5 rounded-lg border border-blue-200 dark:border-blue-900/60 bg-blue-50/60 dark:bg-blue-950/30 text-[11px] font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-100/70 cursor-pointer text-center"
+                >
+                  Buka Studio Warna RGBA/CMYK &amp; 18 Font →
+                </button>
               </div>
 
               <div className="grid grid-cols-2 gap-2">
@@ -1601,12 +1869,16 @@ export function VisualBuilder({
           <TemplatesThemesPanel
             lang={lang}
             site={site}
+            actorEmail={actorEmail}
             getAuthHeaders={getAuthHeaders}
+            onMediaUploaded={(asset) => {
+              onMediaUploaded(asset);
+            }}
             onApplySiteUpdate={(updated, msg, targetTab) => {
               onChangeSite(updated);
               setSelectedBlockId(updated.blocks[0]?.id ?? '');
-              if (targetTab !== 'templates') {
-                setStudioTab(targetTab ?? 'canvas');
+              if (targetTab === 'canvas' || targetTab === 'code') {
+                setStudioTab(targetTab);
               }
               onNotify(msg);
             }}
@@ -1624,6 +1896,26 @@ export function VisualBuilder({
             readOnly={readOnly}
             onChangeSite={applyGuardedSiteChange}
             onSaveNow={(siteToSave) => onSaveSite(siteToSave, siteToSave.status, clientIdRef.current)}
+            onNotify={onNotify}
+          />
+        </div>
+      )}
+
+      {/* STUDIO TAB: PER-SITE OPT-IN MODULES, IMPORTER, 5-MODE SHA-256 BACKUP & REST API V1 */}
+      {studioTab === 'addons' && (
+        <div className="flex-1 overflow-y-auto p-3 sm:p-6">
+          <SiteAddonsPanel
+            lang={lang}
+            site={site}
+            onChangeSite={applyGuardedSiteChange}
+            onSaveNow={(siteToSave) => {
+              const target = siteToSave || site;
+              void onSaveSite(target, target.status, clientIdRef.current);
+            }}
+            onAddOptionalBlock={(blockType) => {
+              addBlock(blockType);
+              setStudioTab('canvas');
+            }}
             onNotify={onNotify}
           />
         </div>

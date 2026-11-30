@@ -55,6 +55,7 @@ import {
   TemplatePreviewModal,
   TemplateWireframePreview,
 } from './TemplatePreviewModal';
+import { VzDeskDesignStudioSection } from './VzDeskDesignStudioSection';
 import type {
   AdvancedDesignConfig,
   BlogLayoutStyle,
@@ -66,6 +67,7 @@ import type {
   CommunityTemplateRecord,
   Language,
   ServiceType,
+  SiteMediaAsset,
   SiteProject,
   TemplateStyleFamily,
 } from '@/lib/types';
@@ -73,12 +75,14 @@ import type {
 interface TemplatesThemesPanelProps {
   lang: Language;
   site: SiteProject;
+  actorEmail?: string;
   getAuthHeaders?: () => Promise<Record<string, string>>;
   onApplySiteUpdate: (
     updated: SiteProject,
     toastMsg: string,
     targetTab?: 'canvas' | 'code' | 'templates'
   ) => void;
+  onMediaUploaded?: (asset: SiteMediaAsset) => void;
 }
 
 const SERVICE_META: Record<
@@ -127,8 +131,10 @@ const SERVICE_META: Record<
 export function TemplatesThemesPanel({
   lang,
   site,
+  actorEmail,
   getAuthHeaders,
   onApplySiteUpdate,
+  onMediaUploaded,
 }: TemplatesThemesPanelProps) {
   const [selectedStyleFamily, setSelectedStyleFamily] = useState<'all' | TemplateStyleFamily>('all');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -1779,6 +1785,16 @@ export function TemplatesThemesPanel({
         </div>
 
         <div className="p-5 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] space-y-5">
+          {/* VZ Desk Advanced Color Studio (HEX / RGBA / CMYK / Wheel / Pipette) + 18 Fonts & Custom Font Upload */}
+          <VzDeskDesignStudioSection
+            lang={lang}
+            site={site}
+            advDesign={advDesign}
+            actorEmail={actorEmail}
+            onApplySiteUpdate={onApplySiteUpdate}
+            onMediaUploaded={onMediaUploaded}
+          />
+
           {/* Custom Color Token Overrides */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             {(

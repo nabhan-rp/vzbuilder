@@ -178,6 +178,62 @@ export const LEGAL_DOCS: Record<
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: 'v0.9.5-dev',
+    date: '2026-11-30',
+    status: 'under_development',
+    category: 'builder',
+    title: {
+      id: 'Studio Warna RGBA/CMYK & 18 Font + Upload Custom Font (/fonts/), Hunspell 12 Bahasa, Sitasi Akademik, serta Blok & Modul Komunitas Republik Jomokerto Per-Situs',
+      en: 'RGBA/CMYK Color Studio & 18 Fonts + Custom Font Upload (/fonts/), 12-Language Hunspell Spell Check, Academic Citations, and Per-Site Republik Jomokerto Community Blocks & Modules',
+    },
+    summary: {
+      id: 'Menambahkan fitur kustomisasi situs client & merchant hasil adopsi VZ Desk dan Republik Jomokerto: Studio Pemilih Warna HEX/RGBA/CMYK/Color Wheel/EyeDropper, 18 Font Bawaan terpisah (Judul, Isi, Kode) + Upload Custom Font (.woff2/.ttf/.otf) yang otomatis masuk ke Aset & Media (/fonts/), Pemeriksa Ejaan Hunspell LibreOffice 12 Bahasa, Transformasi Kapitalisasi 5 Mode, Auto-TOC, Manajer Sitasi Akademik (APA/IEEE/MLA/Chicago + BibTeX), serta Blok Studio Kartu Member PNG + Peta Pin Hybrid & Modul Komunitas Opt-In.',
+      en: 'Added client and merchant per-site customization tools adopted from VZ Desk and Republik Jomokerto: HEX/RGBA/CMYK/Color Wheel/EyeDropper Color Studio, 18 Built-in Fonts (Heading, Body, Mono) + Custom Font Upload (.woff2/.ttf/.otf) integrated into Media Library (/fonts/), 12-Language Hunspell LibreOffice Spell Checker, 5-Mode Case Transform, Auto-TOC, Academic Citation Manager (APA/IEEE/MLA/Chicago + BibTeX), plus Member ID Card PNG Studio Block, Hybrid Pin Map Block, and Opt-In Community Modules.',
+    },
+    items: {
+      id: [
+        'Studio Pemilih Warna VZ Desk (di Template & Desain + Inspektor Kanan): Input HEX langsung, Native Color Wheel, EyeDropper Pipette, Slider RGBA (termasuk Alpha 10–100%), Slider Konversi CMYK, Palet Swatch Kustom, serta 7 target warna (Aksen Utama, Aksen Sekunder, Latar Halaman, Permukaan/Kartu, Header/Navbar, Kartu Sekunder, Teks Utama).',
+        '18 Font Bawaan Terpisah (Judul, Isi Teks, Kode/Angka) + Upload Custom Font (.woff2, .ttf, .otf ≤ 1,5 MB) dengan verifikasi magic-byte & SHA-256 yang langsung dirender di kanvas via FontFace API dan otomatis tersimpan ke folder /fonts/ pada Aset & Media situs.',
+        'Bilah Editorial VZ Desk & Hunspell LibreOffice di Editor Teks: Pemeriksa Ejaan 12 Bahasa (id_ID, en_US, jv_ID Basa Jawa, su_ID Basa Sunda, ja_JP, es_ES, fr_FR, de_DE, zh_CN, ko_KR, ar_SA, hi_IN) dengan pengupasan afiks PFX/SFX, Kamus Pribadi, impor file kamus (.dic/.aff/.oxt), Transformasi Kapitalisasi 5 Mode, Pemilih Emoji & Simbol Teknis, Auto-TOC, serta Manajer Sitasi Akademik (\\cite{key} APA/IEEE/MLA/Chicago + impor BibTeX/RIS).',
+        'Blok & Modul Komunitas Opt-In Republik Jomokerto Per-Situs: Blok Studio Kartu Member / ID Card PNG (1040×640 HTML5 Canvas + QR Code + Link-in-Bio), Blok Peta Pin Interaktif Hybrid (Store Locator GPS + Denah Atlas Komunitas), Modul Dinding Timeline Komunitas Gambar-Saja Ramah CDN, dan Modul Ruang Obrolan Multi-Kanal (#channel).',
+      ],
+      en: [
+        'VZ Desk Advanced Color Studio (in Templates & Design + Right Inspector): Direct HEX input, Native Color Wheel, EyeDropper Pipette, RGBA + Alpha sliders, CMYK conversion sliders, Custom Swatch Palette, and 7 color targets (Primary Accent, Secondary Accent, Page Background, Surface/Card, Header/Navbar, Secondary Card, Primary Text).',
+        '18 Built-in Fonts (separate Heading, Body, and Monospace selectors) + Custom Font Upload (.woff2, .ttf, .otf ≤ 1.5 MB) with magic-byte & SHA-256 verification, live FontFace API canvas registration, and automatic storage in the site Media Library under /fonts/.',
+        'VZ Desk Editorial Bar & LibreOffice Hunspell in Text Editor: 12-Language Spell Checker (id_ID, en_US, jv_ID Javanese, su_ID Sundanese, ja_JP, es_ES, fr_FR, de_DE, zh_CN, ko_KR, ar_SA, hi_IN) with PFX/SFX affix stripping, Personal Dictionary, custom .dic/.aff/.oxt dictionary import, 5-Mode Text Case Transform, Emoji & Technical Symbol Picker, Auto-TOC, and Academic Citation Manager (\\cite{key} APA/IEEE/MLA/Chicago + BibTeX/RIS parser).',
+        'Per-Site Republik Jomokerto Community Blocks & Opt-In Modules: Member ID Card PNG Studio Block (1040×640 HTML5 Canvas + QR Code + Link-in-Bio), Hybrid Interactive Pin Map Block (GPS Store Locator + Community Atlas Pin Board), CDN-Safe Image-Only Community Timeline Wall Module, and Multi-Channel (#channel) Community Chat Module.',
+      ],
+    },
+  },
+  {
+    version: 'v0.9.0-dev',
+    date: '2026-11-30',
+    status: 'under_development',
+    category: 'builder',
+    title: {
+      id: 'Adopsi Modul & Blok Opsional Per-Situs untuk Client/Merchant (InkFrame Flipbook · LensaStudio · WiyataxLMS)',
+      en: 'Per-Site Opt-In Modules & Canvas Blocks for Clients/Merchants (InkFrame Flipbook · LensaStudio · WiyataxLMS)',
+    },
+    summary: {
+      id: 'Menghadirkan pilihan modul add-on (opt-in per situs) dan 4 blok kanvas interaktif baru hasil adopsi InkFrame Flipbook, LensaStudio, dan WiyataxLMS di dalam Editor Situs tanpa memenuhi portal utama, sehingga setiap client maupun merchant bebas memilih fitur yang ingin dipasang di situsnya.',
+      en: 'Introduced opt-in per-site add-on modules and 4 interactive canvas blocks adopted from InkFrame Flipbook, LensaStudio, and WiyataxLMS inside the Site Editor without cluttering the main portal.',
+    },
+    items: {
+      id: [
+        '4 Blok Kanvas Opsional Baru di Studio: Blok Flipbook 3D Katalog (4 gaya transisi + efek suara Web Audio), Blok Kuis Edukatif Interaktif, Blok Booking Jadwal Layanan & Portfolio Lightbox, serta Blok Kalender Kegiatan & Unduhan Multi-CDN.',
+        'Panel Modul & Add-on Situs (Opt-In per Situs): Sakelar aktif/nonaktif untuk Ulasan Bintang (1–5) & Komentar Pembaca Bersarang, Widget Tiket Bantuan Pelanggan (TKT-...), serta Open REST API v1 Situs (X-API-Key & Playground).',
+        'Peningkatan Kasir Opsional Merchant (LensaStudio): Generator EMVCo QRIS Dinamis (CRC-16/CCITT-FALSE) otomatis dari QRIS statis merchant, opsi pembayaran DP (Down Payment % / Nominal) vs Lunas, Multi-Gateway WhatsApp (Direct wa.me, Fonnte, Wablas, WA Cloud API) + Pengingat Invoice, Cetak Invoice PDF, serta Ringkasan Finansial Merchant.',
+        'Alat Mandiri Per-Situs (WiyataxLMS & InkFrame): Importer Artikel WordPress XML (WXR)/JSON & Dokumen (.md, .html, .txt), 5-Mode Backup & Restore Situs berverifikasi SHA-256 (.vzbk), serta Ekspor/Impor Skin Tema (JSON/XML).',
+      ],
+      en: [
+        '4 Optional Interactive Canvas Blocks in Studio: 3D Flipbook Catalog (4 transition styles + Web Audio sound FX), Interactive Educational Quiz, Service Appointment Booking & Portfolio Lightbox, and Event Calendar & Multi-CDN Downloads.',
+        'Per-Site Opt-In Add-ons Panel: Toggleable Reader Star Reviews (1–5) & Nested Replies, Customer Support Ticket Widget (TKT-...), and Per-Site Open REST API v1 (X-API-Key & Playground).',
+        'Optional Merchant Checkout Upgrades (LensaStudio): EMVCo Dynamic QRIS (CRC-16/CCITT-FALSE) payload generator, Down Payment (DP % / Fixed IDR) vs Full Payment option, Multi-Gateway WhatsApp & Invoice Reminder, Printable PDF Invoice view, and Merchant Financial Summary.',
+        'Self-Service Per-Site Tools (WiyataxLMS & InkFrame): WordPress XML (WXR)/JSON & Document (.md, .html, .txt) Importer, 5-Mode SHA-256 Verified Site Backup & Restore (.vzbk), and Theme Skin Export/Import (JSON/XML).',
+      ],
+    },
+  },
+  {
     version: 'v0.8.0-dev',
     date: '2026-11-30',
     status: 'under_development',

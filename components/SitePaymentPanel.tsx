@@ -32,6 +32,15 @@ import {
   sanitizeWhatsappNumber,
   TRIPAY_AUTOMATED_CHANNEL_CATALOG,
 } from '@/lib/paymentEngine';
+import {
+  buildDynamicQrisPayload,
+  buildStandardStaticQrisPayload,
+  buildWhatsappReminderMessage,
+  calculateCheckoutDownPayment,
+  computeMerchantFinancialSummary,
+  verifyQrisCrc16,
+  WHATSAPP_GATEWAY_PRESETS,
+} from '@/lib/siteAddonsEngine';
 import type {
   ExternalPaymentProviderPreset,
   Language,
@@ -41,6 +50,7 @@ import type {
   SiteMediaAsset,
   SitePaymentConfig,
   SiteProject,
+  WhatsappGatewayProvider,
 } from '@/lib/types';
 
 interface SitePaymentPanelProps {
@@ -1804,6 +1814,440 @@ export function SitePaymentPanel({
           </div>
         </div>
       </div>
+
+      {/* SECTION D: OPT-IN MERCHANT UPGRADES (EMVCo QRIS Dinamis CRC-16, Down Payment DP, Multi-Gateway WA & Financial Summary) */}
+      {(() => {
+        const finSummary = computeMerchantFinancialSummary(site);
+        const dynCfg = config.dynamicQris ?? {
+          enabled: false,
+          staticPayload: buildStandardStaticQrisPayload(
+            config.channels.qris_static.merchantName || site.name,
+            config.channels.qris_static.nmid || 'ID1026008899123'
+          ),
+          feeType: 'none' as const,
+          feeValue: 0,
+        };
+        const dpCfg = config.downPayment ?? {
+          enabled: false,
+          mode: 'percentage' as const,
+          percentage: 50,
+          fixedAmountIdr: 50000,
+          minOrderIdr: 50000,
+          label: 'DP 50% (Uang Muka)',
+        };
+        const waGwCfg = config.whatsappGateway ?? {
+          provider: 'direct_wa_me' as const,
+          apiEndpointUrl: '',
+          apiTokenPreview: '',
+          senderNumber: config.channels.whatsapp_checkout.whatsappNumber,
+          autoSendReminder: false,
+          reminderTemplate:
+            'Halo {name}, ini pengingat ramah untuk Invoice *{invoice}* di *{store}* ({host}). Tagihan saat ini: *Rp {amount}*. Terima kasih!',
+        };
+        const sampleAmount =
+          sampleItems.reduce((a, b) => a + b.priceIdr * b.qty, 0) || 150000;
+        const dpSim = calculateCheckoutDownPayment({
+          totalIdr: sampleAmount,
+          downPaymentConfig: dpCfg,
+          selectedPayScheme: dpCfg.enabled ? 'dp' : 'full',
+        });
+        const qrisDynSim = buildDynamicQrisPayload({
+          staticPayload: dynCfg.staticPayload,
+          merchantName: config.channels.qris_static.merchantName || site.name,
+          nmid: config.channels.qris_static.nmid,
+          amountIdr: dpSim.payableNowIdr,
+          feeType: dynCfg.feeType,
+          feeValue: dynCfg.feeValue,
+        });
+        const staticCrcOk = verifyQrisCrc16(dynCfg.staticPayload);
+        const reminderSim = buildWhatsappReminderMessage({
+          siteName: site.name,
+          siteHostname: site.hostname,
+          invoiceNumber: `${config.invoicePrefix}-SAMPLE-01`,
+          buyerName: 'Budi Santoso',
+          buyerPhone: '6281234567890',
+          payableNowIdr: dpSim.payableNowIdr,
+          remainingBalanceIdr: dpSim.remainingBalanceIdr,
+          gatewayConfig: waGwCfg,
+        });
+
+        return (
+          <div
+            data-testid="merchant-advanced-optin-section"
+            className="p-5 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] space-y-5"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-[#232732]">
+              <div>
+                <h4 className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                  {lang === 'id'
+                    ? 'Fitur Tambahan Merchant (Opt-In): QRIS Dinamis EMVCo CRC-16, Opsi DP, Multi-Gateway WA & Ringkasan Finansial'
+                    : 'Optional Merchant Add-ons: Dynamic EMVCo QRIS CRC-16, Down Payment (DP), Multi-Gateway WA & Financial Summary'}
+                </h4>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {lang === 'id'
+                    ? 'Aktifkan modul ini hanya jika toko Anda membutuhkan nominal QRIS otomatis per transaksi, pembayaran bertahap (DP), atau pengingat WhatsApp API.'
+                    : 'Enable these optional modules only if your store needs transaction-amount QRIS payloads, down payments (DP), or WhatsApp API reminders.'}
+                </p>
+              </div>
+              <span className="font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                MODUL OPSIONAL MERCHANT
+              </span>
+            </div>
+
+            {/* 1. Financial Summary KPI Strip */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="p-3 rounded-xl border border-slate-200 dark:border-[#232732] bg-[#FAFAFA] dark:bg-[#0B0D11]">
+                <span className="block text-[10px] font-mono uppercase text-slate-500">
+                  Produk Aktif
+                </span>
+                <span className="mt-1 block font-mono text-sm font-bold text-slate-900 dark:text-white tabular-nums">
+                  {finSummary.activeProductsCount} SKU
+                </span>
+              </div>
+              <div className="p-3 rounded-xl border border-slate-200 dark:border-[#232732] bg-[#FAFAFA] dark:bg-[#0B0D11]">
+                <span className="block text-[10px] font-mono uppercase text-slate-500">
+                  Nilai Inventori Katalog
+                </span>
+                <span className="mt-1 block font-mono text-sm font-bold text-slate-900 dark:text-white tabular-nums">
+                  Rp {finSummary.activeCatalogValueIdr.toLocaleString('id-ID')}
+                </span>
+              </div>
+              <div className="p-3 rounded-xl border border-slate-200 dark:border-[#232732] bg-[#FAFAFA] dark:bg-[#0B0D11]">
+                <span className="block text-[10px] font-mono uppercase text-slate-500">
+                  Proyeksi GMV Bulanan
+                </span>
+                <span className="mt-1 block font-mono text-sm font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                  Rp {finSummary.estimatedMonthlyGmvIdr.toLocaleString('id-ID')}
+                </span>
+              </div>
+              <div className="p-3 rounded-xl border border-slate-200 dark:border-[#232732] bg-[#FAFAFA] dark:bg-[#0B0D11]">
+                <span className="block text-[10px] font-mono uppercase text-slate-500">
+                  Estimasi Porsi DP / Lunas
+                </span>
+                <span className="mt-1 block font-mono text-xs font-bold text-blue-600 dark:text-blue-400 tabular-nums">
+                  DP Rp {finSummary.estimatedDpPortionIdr.toLocaleString('id-ID')}
+                </span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              {/* 2. EMVCo Dynamic QRIS Generator (CRC-16/CCITT-FALSE) */}
+              <div className="p-4 rounded-xl border border-slate-200 dark:border-[#232732] bg-[#FAFAFA] dark:bg-[#0B0D11] space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold text-slate-900 dark:text-white">
+                      Generator EMVCo QRIS Dinamis (CRC-16)
+                    </div>
+                    <p className="text-[11px] text-slate-500">
+                      Sisipkan Tag 54 nominal otomatis &amp; hitung ulang checksum CRC-16/CCITT-FALSE.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={dynCfg.enabled}
+                    data-testid="toggle-dynamic-qris-btn"
+                    onClick={() =>
+                      updateConfig({
+                        ...config,
+                        dynamicQris: {
+                          ...dynCfg,
+                          enabled: !dynCfg.enabled,
+                        },
+                      })
+                    }
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
+                      dynCfg.enabled
+                        ? 'bg-emerald-600 text-white'
+                        : 'border border-slate-300 dark:border-[#2A303E] text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {dynCfg.enabled ? 'Aktif' : 'Nonaktif'}
+                  </button>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                    Payload String QRIS Statis EMVCo (000201...)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={dynCfg.staticPayload}
+                    onChange={(e) =>
+                      updateConfig({
+                        ...config,
+                        dynamicQris: {
+                          ...dynCfg,
+                          staticPayload: e.target.value,
+                        },
+                      })
+                    }
+                    className="w-full p-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#13161C] font-mono text-[11px] text-slate-900 dark:text-white"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                      Skema Biaya Layanan
+                    </label>
+                    <select
+                      value={dynCfg.feeType}
+                      onChange={(e) =>
+                        updateConfig({
+                          ...config,
+                          dynamicQris: {
+                            ...dynCfg,
+                            feeType: e.target.value as 'none' | 'fixed_idr' | 'percent',
+                          },
+                        })
+                      }
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#13161C] text-xs text-slate-900 dark:text-white"
+                    >
+                      <option value="none">Tanpa Biaya (Rp 0)</option>
+                      <option value="fixed_idr">Nominal Tetap (Rp)</option>
+                      <option value="percent">Persentase (%)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                      Nilai Biaya Layanan
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={dynCfg.feeValue}
+                      onChange={(e) =>
+                        updateConfig({
+                          ...config,
+                          dynamicQris: {
+                            ...dynCfg,
+                            feeValue: Math.max(0, Number(e.target.value) || 0),
+                          },
+                        })
+                      }
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#13161C] font-mono text-xs text-slate-900 dark:text-white tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                <div className="p-2.5 rounded-lg bg-slate-900 text-slate-100 font-mono text-[10px] space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-emerald-400 font-bold">
+                      CRC-16: 0x{qrisDynSim.crc16} ({staticCrcOk ? 'VALID' : 'AUTO-RECALC'})
+                    </span>
+                    <span className="tabular-nums">
+                      Tag 54: Rp {qrisDynSim.amountInjected.toLocaleString('id-ID')}
+                    </span>
+                  </div>
+                  <div className="truncate opacity-80">{qrisDynSim.payload}</div>
+                </div>
+              </div>
+
+              {/* 3. Down Payment (DP) Option */}
+              <div className="p-4 rounded-xl border border-slate-200 dark:border-[#232732] bg-[#FAFAFA] dark:bg-[#0B0D11] space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold text-slate-900 dark:text-white">
+                      Opsi Pembayaran DP (Uang Muka)
+                    </div>
+                    <p className="text-[11px] text-slate-500">
+                      Izinkan pembeli membayar DP (% atau nominal tetap) maupun Lunas 100%.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={dpCfg.enabled}
+                    data-testid="toggle-down-payment-btn"
+                    onClick={() =>
+                      updateConfig({
+                        ...config,
+                        downPayment: {
+                          ...dpCfg,
+                          enabled: !dpCfg.enabled,
+                        },
+                      })
+                    }
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
+                      dpCfg.enabled
+                        ? 'bg-emerald-600 text-white'
+                        : 'border border-slate-300 dark:border-[#2A303E] text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {dpCfg.enabled ? 'Aktif' : 'Nonaktif'}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                      Skema Hitung DP
+                    </label>
+                    <select
+                      value={dpCfg.mode}
+                      onChange={(e) =>
+                        updateConfig({
+                          ...config,
+                          downPayment: {
+                            ...dpCfg,
+                            mode: e.target.value as 'percentage' | 'fixed_idr',
+                          },
+                        })
+                      }
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#13161C] text-xs text-slate-900 dark:text-white"
+                    >
+                      <option value="percentage">Persentase (%)</option>
+                      <option value="fixed_idr">Nominal Tetap (Rp)</option>
+                    </select>
+                  </div>
+                  {dpCfg.mode === 'percentage' ? (
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                        Besaran DP (%)
+                      </label>
+                      <input
+                        type="number"
+                        min={5}
+                        max={95}
+                        value={dpCfg.percentage}
+                        onChange={(e) =>
+                          updateConfig({
+                            ...config,
+                            downPayment: {
+                              ...dpCfg,
+                              percentage: Math.min(
+                                95,
+                                Math.max(5, Number(e.target.value) || 50)
+                              ),
+                            },
+                          })
+                        }
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#13161C] font-mono text-xs text-slate-900 dark:text-white tabular-nums"
+                      />
+                    </div>
+                  ) : (
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                        Nominal DP (Rp)
+                      </label>
+                      <input
+                        type="number"
+                        min={1000}
+                        step={5000}
+                        value={dpCfg.fixedAmountIdr}
+                        onChange={(e) =>
+                          updateConfig({
+                            ...config,
+                            downPayment: {
+                              ...dpCfg,
+                              fixedAmountIdr: Math.max(
+                                1000,
+                                Number(e.target.value) || 50000
+                              ),
+                            },
+                          })
+                        }
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#13161C] font-mono text-xs text-slate-900 dark:text-white tabular-nums"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <div className="p-2.5 rounded-lg border border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] text-xs space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-500">Simulasi Tagihan:</span>
+                    <span className="font-mono font-bold tabular-nums">
+                      Rp {sampleAmount.toLocaleString('id-ID')}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-emerald-600 dark:text-emerald-400 font-semibold">
+                    <span>Dibayar Saat Checkout ({dpSim.dpLabel}):</span>
+                    <span className="font-mono tabular-nums">
+                      Rp {dpSim.payableNowIdr.toLocaleString('id-ID')}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-slate-500 text-[11px]">
+                    <span>Sisa Pelunasan:</span>
+                    <span className="font-mono tabular-nums">
+                      Rp {dpSim.remainingBalanceIdr.toLocaleString('id-ID')}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* 4. Multi-Gateway WhatsApp & Invoice Reminder */}
+              <div className="p-4 rounded-xl border border-slate-200 dark:border-[#232732] bg-[#FAFAFA] dark:bg-[#0B0D11] space-y-3">
+                <div>
+                  <div className="text-xs font-bold text-slate-900 dark:text-white">
+                    Multi-Gateway WhatsApp &amp; Pengingat Invoice
+                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    Pilih Direct wa.me atau gateway API (Fonnte, Wablas, Meta Cloud API).
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                    Provider Gateway WhatsApp
+                  </label>
+                  <select
+                    value={waGwCfg.provider}
+                    onChange={(e) => {
+                      const nextProv = e.target.value as WhatsappGatewayProvider;
+                      const preset = WHATSAPP_GATEWAY_PRESETS.find((p) => p.id === nextProv);
+                      updateConfig({
+                        ...config,
+                        whatsappGateway: {
+                          ...waGwCfg,
+                          provider: nextProv,
+                          apiEndpointUrl: preset?.defaultEndpoint || waGwCfg.apiEndpointUrl,
+                        },
+                      });
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#13161C] text-xs text-slate-900 dark:text-white"
+                  >
+                    {WHATSAPP_GATEWAY_PRESETS.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {waGwCfg.provider !== 'direct_wa_me' && (
+                  <div className="grid grid-cols-1 gap-2">
+                    <input
+                      type="url"
+                      value={waGwCfg.apiEndpointUrl}
+                      onChange={(e) =>
+                        updateConfig({
+                          ...config,
+                          whatsappGateway: {
+                            ...waGwCfg,
+                            apiEndpointUrl: e.target.value,
+                          },
+                        })
+                      }
+                      placeholder="https://api.fonnte.com/send"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#13161C] font-mono text-xs text-slate-900 dark:text-white"
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                    Pratinjau Pesan Pengingat Invoice:
+                  </label>
+                  <div className="p-2 rounded-lg border border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] text-[11px] text-slate-700 dark:text-slate-300 leading-relaxed">
+                    {reminderSim.messageText}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
