@@ -5,6 +5,7 @@ import {
   buildScopedCookieName,
   COOKIE_BASE_MEDIA_SESSION,
 } from './scopedStorage';
+import { getActiveCloudflareEnv } from './cloudflareContext';
 import { getCloudflareBindings } from './serverStore';
 
 export const DEFAULT_ABUSE_OWNER_EMAIL = 'nabhanraflipratama.id@gmail.com';
@@ -156,16 +157,7 @@ async function resolveOrCreateClusterSessionKey(): Promise<string | null> {
 }
 
 async function resolveSessionSigningKey(): Promise<string> {
-  let cfEnv: Record<string, unknown> | undefined;
-  try {
-    const cf = await import('@opennextjs/cloudflare');
-    if (typeof cf.getCloudflareContext === 'function') {
-      const ctx = await cf.getCloudflareContext({ async: true });
-      cfEnv = ctx?.env as Record<string, unknown> | undefined;
-    }
-  } catch {
-    // Running outside Cloudflare Workers runtime
-  }
+  const cfEnv = await getActiveCloudflareEnv();
 
   const pick = (key: string): string => {
     const cfVal = cfEnv?.[key];
@@ -476,16 +468,7 @@ async function resolveServerAuth0Settings(): Promise<{
   auth0Domain: string;
   ownerEmail: string;
 }> {
-  let cfEnv: Record<string, unknown> | undefined;
-  try {
-    const cf = await import('@opennextjs/cloudflare');
-    if (typeof cf.getCloudflareContext === 'function') {
-      const ctx = await cf.getCloudflareContext({ async: true });
-      cfEnv = ctx?.env as Record<string, unknown> | undefined;
-    }
-  } catch {
-    // Running outside Cloudflare Workers runtime
-  }
+  const cfEnv = await getActiveCloudflareEnv();
 
   const pick = (key: string): string => {
     const cfVal = cfEnv?.[key];

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { getActiveCloudflareEnv } from './cloudflareContext';
 import {
   DEFAULT_BLOG_DAILY_FAIR_USE_LIMIT,
   DEFAULT_BLOG_FIXED_CAP_FALLBACK,
@@ -472,13 +473,11 @@ export async function getCloudflareBindings(): Promise<CloudflareBindings> {
     );
   }
   try {
-    const cf = await import('@opennextjs/cloudflare');
-    if (typeof cf.getCloudflareContext === 'function') {
-      const ctx = await cf.getCloudflareContext({ async: true });
-      const env = ctx?.env as Record<string, unknown> | undefined;
-      const r2 = env?.BUILDER_MEDIA_R2 as CloudflareR2BucketLike | undefined;
-      const kv = env?.TENANT_ROUTING_KV as CloudflareKVLike | undefined;
-      const db = env?.BUILDER_DB as CloudflareD1Like | undefined;
+    const env = await getActiveCloudflareEnv();
+    if (env) {
+      const r2 = env.BUILDER_MEDIA_R2 as CloudflareR2BucketLike | undefined;
+      const kv = env.TENANT_ROUTING_KV as CloudflareKVLike | undefined;
+      const db = env.BUILDER_DB as CloudflareD1Like | undefined;
       return {
         r2: r2 && typeof r2.put === 'function' && typeof r2.get === 'function' ? r2 : null,
         kv: kv && typeof kv.get === 'function' && typeof kv.put === 'function' ? kv : null,

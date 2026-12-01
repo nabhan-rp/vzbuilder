@@ -1,3 +1,4 @@
+import { getActiveCloudflareEnv } from './cloudflareContext';
 import { readWorkspaceStore, writeWorkspaceStore } from './serverStore';
 import type { AbuseReportRecord } from './types';
 
@@ -32,29 +33,23 @@ async function getCloudflareAbuseBindings(): Promise<{
   db: CloudflareD1Like | null;
   kv: CloudflareKvLike | null;
 }> {
-  try {
-    const cf = await import('@opennextjs/cloudflare');
-    if (typeof cf.getCloudflareContext === 'function') {
-      const ctx = await cf.getCloudflareContext({ async: true });
-      const env = ctx?.env as Record<string, unknown> | undefined;
-      const dbCandidate = env?.BUILDER_DB as CloudflareD1Like | undefined;
-      const kvCandidate = env?.TENANT_ROUTING_KV as CloudflareKvLike | undefined;
-      const db =
-        dbCandidate && typeof dbCandidate.prepare === 'function' ? dbCandidate : null;
-      const kv =
-        kvCandidate &&
-        typeof kvCandidate.put === 'function' &&
-        typeof kvCandidate.get === 'function' &&
-        typeof kvCandidate.list === 'function' &&
-        typeof kvCandidate.delete === 'function'
-          ? kvCandidate
-          : null;
-      return { db, kv };
-    }
-  } catch {
-    // Running outside Cloudflare Workers runtime
+  const env = await getActiveCloudflareEnv();
+  if (!env) {
+    return { db: null, kv: null };
   }
-  return { db: null, kv: null };
+  const dbCandidate = env.BUILDER_DB as CloudflareD1Like | undefined;
+  const kvCandidate = env.TENANT_ROUTING_KV as CloudflareKvLike | undefined;
+  const db =
+    dbCandidate && typeof dbCandidate.prepare === 'function' ? dbCandidate : null;
+  const kv =
+    kvCandidate &&
+    typeof kvCandidate.put === 'function' &&
+    typeof kvCandidate.get === 'function' &&
+    typeof kvCandidate.list === 'function' &&
+    typeof kvCandidate.delete === 'function'
+      ? kvCandidate
+      : null;
+  return { db, kv };
 }
 
 function normalizeReportRow(row: Record<string, unknown>): AbuseReportRecord | null {

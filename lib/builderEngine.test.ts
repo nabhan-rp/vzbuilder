@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { getActiveCloudflareEnv } from './cloudflareContext';
 import {
   buildTenantJsonLd,
   buildTenantRssXml,
@@ -5797,6 +5799,40 @@ test('Custom Domains support cname.vz.gay (default) and cname.jajanserver.web.id
     assert.equal(result.cnameVerified, true, `CNAME should verify for ${gateway}`);
     assert.equal(result.verified, true, `Full DoH verification should pass for ${gateway}`);
   }
+});
+
+test('getActiveCloudflareEnv safely avoids Miniflare proxy in Node.js while reading OpenNext context, and worker exports SiteCollabRoom extending DurableObject', async () => {
+  const cfCtxSymbol = Symbol.for('__cloudflare-context__');
+  const globalScope = globalThis as unknown as Record<symbol, unknown>;
+  const previousValue = globalScope[cfCtxSymbol];
+
+  try {
+    delete globalScope[cfCtxSymbol];
+    const nodeEnv = await getActiveCloudflareEnv();
+    assert.equal(nodeEnv, undefined);
+
+    const mockEnv = {
+      APP_BUILDER_DOMAIN: 'builder.vz.gay',
+      TEST_CF_FLAG: 'active',
+    };
+    globalScope[cfCtxSymbol] = { env: mockEnv };
+    const activeEnv = await getActiveCloudflareEnv();
+    assert.deepEqual(activeEnv, mockEnv);
+  } finally {
+    if (previousValue === undefined) {
+      delete globalScope[cfCtxSymbol];
+    } else {
+      globalScope[cfCtxSymbol] = previousValue;
+    }
+  }
+
+  const [workerSource, wranglerSource] = await Promise.all([
+    readFile('cloudflare/worker-builder.ts', 'utf8'),
+    readFile('wrangler.toml', 'utf8'),
+  ]);
+  assert.match(wranglerSource, /class_name\s*=\s*"SiteCollabRoom"/);
+  assert.match(workerSource, /import\s*\{\s*DurableObject\s*\}\s*from\s*['"]cloudflare:workers['"]/);
+  assert.match(workerSource, /export\s+class\s+SiteCollabRoom\s+extends\s+DurableObject\b/);
 });
 
 

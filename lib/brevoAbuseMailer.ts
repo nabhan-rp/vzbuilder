@@ -1,3 +1,4 @@
+import { getActiveCloudflareEnv } from './cloudflareContext';
 import type { AbuseEmailDeliverySummary, AbuseReportRecord } from './types';
 
 export const BREVO_API_ENDPOINT = 'https://api.brevo.com/v3/smtp/email';
@@ -238,16 +239,7 @@ export function buildReporterReceiptEmailPayload(
 async function resolveBrevoConfig(
   overrides?: Partial<Record<string, string | undefined>>
 ): Promise<BrevoMailerConfig> {
-  let cfEnv: Record<string, unknown> | undefined;
-  try {
-    const cf = await import('@opennextjs/cloudflare');
-    if (typeof cf.getCloudflareContext === 'function') {
-      const ctx = await cf.getCloudflareContext({ async: true });
-      cfEnv = ctx?.env as Record<string, unknown> | undefined;
-    }
-  } catch {
-    // Running outside Cloudflare Workers runtime
-  }
+  const cfEnv = await getActiveCloudflareEnv();
 
   const pick = (key: string): string => {
     const overrideVal = overrides?.[key];

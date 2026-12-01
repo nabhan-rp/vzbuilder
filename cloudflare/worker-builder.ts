@@ -7,6 +7,7 @@
  * - Scheduled Cron Triggers (every 5 min) for automated blog/site/marketplace auto-posting.
  */
 
+import { DurableObject } from 'cloudflare:workers';
 import openNextWorker from '../.open-next/worker.js';
 import {
   buildTenantRssXml,
@@ -864,11 +865,12 @@ interface WebSocketPairLike {
  * Implements the WebSocket Hibernation API pattern (matching `desk.vz.gay`) so multiple
  * collaborators editing the same site receive instant presence & block mutation deltas.
  */
-export class SiteCollabRoom {
-  private state: DurableObjectStateLike;
+export class SiteCollabRoom extends DurableObject {
+  private roomState: DurableObjectStateLike;
 
-  constructor(state: DurableObjectStateLike) {
-    this.state = state;
+  constructor(state: DurableObjectStateLike, env: WorkerEnv) {
+    super(state as never, env as never);
+    this.roomState = state;
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -893,7 +895,7 @@ export class SiteCollabRoom {
 
     const url = new URL(request.url);
     const clientId = url.searchParams.get('clientId') || `ws_${Date.now()}`;
-    this.state.acceptWebSocket(server, [clientId]);
+    this.roomState.acceptWebSocket(server, [clientId]);
 
     return new Response(null, {
       status: 101,
@@ -905,7 +907,7 @@ export class SiteCollabRoom {
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
     const text =
       typeof message === 'string' ? message : new TextDecoder().decode(message);
-    for (const peer of this.state.getWebSockets()) {
+    for (const peer of this.roomState.getWebSockets()) {
       if (peer !== ws) {
         try {
           peer.send(text);
