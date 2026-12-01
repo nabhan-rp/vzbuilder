@@ -1,27 +1,55 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Code2,
+  Crosshair,
+  FileCode2,
+  FilePlus2,
+  FileText,
+  Folder,
+  FolderOpen,
   Info,
+  Layers,
+  Lock,
   Play,
   RefreshCw,
+  Replace,
+  Search,
   ShieldCheck,
   Sparkles,
+  Trash2,
+  X,
 } from 'lucide-react';
 import {
   buildSandboxedCodeSrcDoc,
   validateAllCustomCode,
   type CodeDiagnostic,
 } from '@/lib/codeValidator';
+import { formatBytesShort } from '@/lib/cowVersionEngine';
+import {
+  applyVirtualFileEditToSite,
+  buildSiteVirtualFileTree,
+  deleteVirtualCustomFile,
+  findMatchesAcrossVirtualFiles,
+  findMatchesInText,
+  replaceInText,
+  switchSiteCodeEditMode,
+  type SiteVirtualFileNode,
+} from '@/lib/siteVirtualFs';
 import { DEFAULT_ADVANCED_DESIGN, DEFAULT_CUSTOM_CODE } from '@/lib/templates';
 import type {
   AdvancedDesignConfig,
   CustomCodeConfig,
   Language,
+  SandboxInspectedElement,
+  SiteCodeEditMode,
+  SiteMediaAsset,
   SiteProject,
 } from '@/lib/types';
 
@@ -36,46 +64,56 @@ export interface SandboxConsoleEntry {
 interface CodeStudioPanelProps {
   lang: Language;
   site: SiteProject;
-  initialTab?: 'html' | 'css' | 'js' | 'headMeta';
+  media?: SiteMediaAsset[];
+  initialFilePath?: string;
   onUpdateCustomCode: (nextCode: CustomCodeConfig) => void;
+  onUpdateSite?: (nextSite: SiteProject, toastMsg?: string) => void;
   onUpdateAdvancedDesign?: (nextDesign: AdvancedDesignConfig) => void;
   onSaveNow: () => void;
   onSandboxLog?: (entry: SandboxConsoleEntry) => void;
+  onInspectElement?: (element: SandboxInspectedElement) => void;
 }
 
 const STARTER_SNIPPETS: Array<{
   id: string;
   labelId: string;
   labelEn: string;
+  mode: SiteCodeEditMode;
   patch: Partial<CustomCodeConfig>;
 }> = [
   {
     id: 'pure_diy_page',
     labelId: 'Kerangka Halaman Penuh DIY',
     labelEn: 'Full-Page DIY Skeleton',
+    mode: 'pure_code',
     patch: {
       enabled: true,
       fullPageMode: true,
+      editMode: 'pure_code',
       html: `<main class="page">\n  <header class="top">\n    <strong>Situs DIY Saya</strong>\n    <nav><a href="#tentang">Tentang</a> <a href="#kontak">Kontak</a></nav>\n  </header>\n  <section class="hero">\n    <h1>Dibangun 100% dari Nol</h1>\n    <p>Tanpa template bawaan — bebas atur struktur HTML, gaya CSS, dan interaksi JavaScript sendiri.</p>\n    <button id="diy-cta" type="button">Tes Interaksi JS</button>\n  </section>\n</main>`,
-      css: `body {\n  margin: 0;\n  background: #fafafa;\n  color: #0f172a;\n  font-family: system-ui, -apple-system, sans-serif;\n}\n.page {\n  max-width: 960px;\n  margin: 0 auto;\n  padding: 32px 20px;\n}\n.top {\n  display: flex;\n  justify-content: space-between;\n  align-items: center;\n  padding-bottom: 16px;\n  border-bottom: 1px solid #e2e8f0;\n}\n.top a {\n  color: #475569;\n  text-decoration: none;\n  margin-left: 16px;\n  font-size: 14px;\n}\n.hero {\n  padding: 64px 0;\n}\n.hero h1 {\n  font-size: clamp(2rem, 5vw, 3rem);\n  margin: 0 0 12px;\n}\n#diy-cta {\n  margin-top: 16px;\n  padding: 10px 18px;\n  border: 0;\n  border-radius: 8px;\n  background: #0f172a;\n  color: #fff;\n  font-weight: 600;\n  cursor: pointer;\n}`,
-      js: `const btn = document.getElementById('diy-cta');\nif (btn) {\n  let clicks = 0;\n  btn.addEventListener('click', () => {\n    clicks += 1;\n    btn.textContent = 'Aktif · Diklik ' + clicks + 'x';\n  });\n}`,
+      css: `body {\n  margin: 0;\n  background: #fafafa;\n  color: #0f172a;\n  font-family: system-ui, -apple-system, sans-serif;\n}\n.page {\n  max-width: 960px;\n  margin: 0 auto;\n  padding: 32px 20px;\n}\n.top {\n  display: flex;\n  justify-content: space-between;\n  align-items: center;\n  padding-bottom: 16px;\n  border-bottom: 1px solid #e2e8f0;\n}\n.top a {\n  color: #475569;\n  text-decoration: none;\n  margin-left: 16px;\n  font-size: 14px;\n}\n.hero {\n  padding: 56px 0;\n}\n.hero h1 {\n  font-size: clamp(1.8rem, 4vw, 2.8rem);\n  margin: 0 0 12px;\n}\n#diy-cta {\n  margin-top: 16px;\n  padding: 10px 18px;\n  border: 0;\n  border-radius: 8px;\n  background: #0f172a;\n  color: #fff;\n  font-weight: 600;\n  cursor: pointer;\n}`,
+      js: `const btn = document.getElementById('diy-cta');\nif (btn) {\n  let clicks = 0;\n  btn.addEventListener('click', () => {\n    clicks += 1;\n    console.log('Tombol DIY diklik ' + clicks + 'x');\n    btn.textContent = 'Aktif · Diklik ' + clicks + 'x';\n  });\n}`,
     },
   },
   {
     id: 'announcement',
-    labelId: 'Widget Hitung Mundur Promo',
-    labelEn: 'Promo Countdown Widget',
+    labelId: 'Widget Promo Hybrid',
+    labelEn: 'Hybrid Promo Widget',
+    mode: 'hybrid_tree',
     patch: {
       enabled: true,
+      fullPageMode: false,
+      editMode: 'hybrid_tree',
       html: `<section class="vz-widget">\n  <span class="vz-kicker">Rilis Khusus</span>\n  <h3 id="vz-title">Penawaran Akhir Pekan Aktif</h3>\n  <p id="vz-timer">Memuat penghitung waktu...</p>\n  <button id="vz-btn" type="button">Cek Kode Promo</button>\n</section>`,
-      css: `.vz-widget {\n  padding: 20px;\n  border: 1px solid #cbd5e1;\n  border-radius: 12px;\n  background: #ffffff;\n  font-family: system-ui, sans-serif;\n}\n.vz-kicker {\n  font-size: 11px;\n  font-family: monospace;\n  color: #2563eb;\n  text-transform: uppercase;\n}\n#vz-btn {\n  margin-top: 10px;\n  padding: 8px 14px;\n  border: 0;\n  border-radius: 8px;\n  background: #2563eb;\n  color: #fff;\n  cursor: pointer;\n}`,
+      css: `.vz-widget {\n  padding: 20px;\n  border: 1px solid #cbd5e1;\n  border-radius: 12px;\n  background: #ffffff;\n  color: #0f172a;\n}\n.vz-kicker {\n  font-size: 11px;\n  font-family: monospace;\n  color: #2563eb;\n  text-transform: uppercase;\n}\n#vz-btn {\n  margin-top: 10px;\n  padding: 8px 14px;\n  border: 0;\n  border-radius: 8px;\n  background: #2563eb;\n  color: #fff;\n  cursor: pointer;\n}`,
       js: `const timerEl = document.getElementById('vz-timer');\nconst btnEl = document.getElementById('vz-btn');\nlet seconds = 3600;\nfunction renderTime() {\n  const m = Math.floor(seconds / 60);\n  const s = seconds % 60;\n  if (timerEl) timerEl.textContent = 'Sisa waktu sesi: ' + m + 'm ' + s + 'd';\n}\nrenderTime();\nconsole.info('VZ Sandbox widget aktif');\nif (btnEl) {\n  btnEl.addEventListener('click', () => {\n    console.log('Tombol promo diklik di sandbox terisolasi');\n    btnEl.textContent = 'Kode: VZHEMAT20';\n  });\n}`,
     },
   },
   {
     id: 'jsonld',
-    labelId: 'Schema.org JSON-LD + Meta',
-    labelEn: 'Schema.org JSON-LD + Meta',
+    labelId: 'Schema.org JSON-LD',
+    labelEn: 'Schema.org JSON-LD',
+    mode: 'hybrid_tree',
     patch: {
       headMeta: `<meta name="robots" content="index,follow" />\n<script type="application/ld+json">\n{\n  "@context": "https://schema.org",\n  "@type": "Organization",\n  "name": "VZ Studio Tenant",\n  "url": "https://vz.gay"\n}\n</script>`,
     },
@@ -85,14 +123,60 @@ const STARTER_SNIPPETS: Array<{
 export function CodeStudioPanel({
   lang,
   site,
-  initialTab = 'html',
+  media = [],
+  initialFilePath,
   onUpdateCustomCode,
+  onUpdateSite,
   onUpdateAdvancedDesign,
   onSaveNow,
   onSandboxLog,
+  onInspectElement,
 }: CodeStudioPanelProps) {
-  const [activeTab, setActiveTab] = useState<'html' | 'css' | 'js' | 'headMeta'>(initialTab);
+  const virtualFs = useMemo(
+    () => buildSiteVirtualFileTree(site, media),
+    [site, media]
+  );
+
+  const [selectionState, setSelectionState] = useState<{
+    path: string;
+    forInitial?: string;
+  }>({
+    path: initialFilePath || 'src/pages/index.html',
+    forInitial: initialFilePath,
+  });
+  const selectedPath =
+    initialFilePath &&
+    initialFilePath !== selectionState.forInitial &&
+    virtualFs.files.some((f) => f.path === initialFilePath)
+      ? initialFilePath
+      : selectionState.path;
+  const setSelectedPath = (nextPath: string) =>
+    setSelectionState({ path: nextPath, forInitial: initialFilePath });
+
+  const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
   const [runVersion, setRunVersion] = useState(1);
+  const [inspectMode, setInspectMode] = useState(false);
+
+  // Find & Replace state
+  const [showFindBar, setShowFindBar] = useState(false);
+  const [findQuery, setFindQuery] = useState('');
+  const [replaceQuery, setReplaceQuery] = useState('');
+  const [caseSensitive, setCaseSensitive] = useState(false);
+  const [wholeWord, setWholeWord] = useState(false);
+  const [useRegex, setUseRegex] = useState(false);
+  const [activeMatchIdx, setActiveMatchIdx] = useState(0);
+  const [searchScope, setSearchScope] = useState<'file' | 'tree'>('file');
+
+  // New sparse file creator
+  const [showNewFileInput, setShowNewFileInput] = useState(false);
+  const [newFilePath, setNewFilePath] = useState('src/components/banner.html');
+
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const activeFile: SiteVirtualFileNode =
+    virtualFs.files.find((f) => f.path === selectedPath) ??
+    virtualFs.files[0];
 
   const code: CustomCodeConfig = useMemo(
     () => ({
@@ -110,30 +194,78 @@ export function CodeStudioPanel({
     [site.advancedDesign]
   );
 
-  const channelId = useMemo(() => `vz_sb_${site.id}_${runVersion}`, [site.id, runVersion]);
+  const channelId = useMemo(
+    () => `vz_sb_${site.id}_${runVersion}`,
+    [site.id, runVersion]
+  );
 
   const { diagnostics, errorCount, warningCount } = useMemo(
     () => validateAllCustomCode(code),
     [code]
   );
 
-  const activeValue = code[activeTab];
-  const lineCount = Math.max(12, activeValue.split('\n').length + 1);
-  const sandboxHeightPx = code.sandboxHeightPx ?? 320;
+  const fileMatches = useMemo(
+    () =>
+      findQuery
+        ? findMatchesInText(activeFile.content, findQuery, {
+            caseSensitive,
+            wholeWord,
+            useRegex,
+          })
+        : [],
+    [activeFile.content, findQuery, caseSensitive, wholeWord, useRegex]
+  );
+
+  const treeMatches = useMemo(
+    () =>
+      findQuery && searchScope === 'tree'
+        ? findMatchesAcrossVirtualFiles(virtualFs.files, findQuery, {
+            caseSensitive,
+            wholeWord,
+            useRegex,
+          })
+        : [],
+    [virtualFs.files, findQuery, searchScope, caseSensitive, wholeWord, useRegex]
+  );
+
+  const lineCount = Math.max(14, activeFile.content.split('\n').length + 1);
+  const sandboxHeightPx = code.sandboxHeightPx ?? 420;
 
   const srcDoc = useMemo(
     () =>
       buildSandboxedCodeSrcDoc({
-        html: code.html,
-        css: code.css,
-        js: code.js,
+        html: virtualFs.renderedHtml,
+        css: virtualFs.renderedCss,
+        js: virtualFs.renderedJs,
         channelId,
         surfaceMode: site.theme.surfaceMode,
         accentHex: site.theme.accentHex,
+        inspectMode,
       }),
-    [code.html, code.css, code.js, channelId, site.theme.surfaceMode, site.theme.accentHex]
+    [
+      virtualFs.renderedHtml,
+      virtualFs.renderedCss,
+      virtualFs.renderedJs,
+      channelId,
+      site.theme.surfaceMode,
+      site.theme.accentHex,
+      inspectMode,
+    ]
   );
 
+  // Sync live inspect toggle into already-mounted sandbox iframe
+  useEffect(() => {
+    try {
+      iframeRef.current?.contentWindow?.postMessage(
+        { type: 'vz_toggle_inspect', channelId, enabled: inspectMode },
+        '*'
+      );
+    } catch {
+      // ignore cross-origin frame init timing
+    }
+  }, [inspectMode, channelId]);
+
+  // Listen to sandbox console + inspect element postMessages
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
       const payload = event.data as {
@@ -141,29 +273,199 @@ export function CodeStudioPanel({
         channelId?: string;
         level?: 'log' | 'info' | 'warn' | 'error';
         message?: string;
+        element?: SandboxInspectedElement;
       } | null;
-      if (
-        !payload ||
-        payload.type !== 'vz_sandbox_console' ||
-        payload.channelId !== channelId
-      ) {
-        return;
+      if (!payload || payload.channelId !== channelId) return;
+
+      if (payload.type === 'vz_sandbox_console') {
+        onSandboxLog?.({
+          id: `sblog_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          level: payload.level ?? 'log',
+          message: String(payload.message ?? '').slice(0, 500),
+          timestamp: new Date().toISOString(),
+          source: 'sandbox',
+        });
+      } else if (payload.type === 'vz_sandbox_inspect' && payload.element) {
+        onInspectElement?.(payload.element);
+        if (payload.element.blockId) {
+          const matchingBlockFile = virtualFs.files.find(
+            (f) => f.blockId === payload.element?.blockId
+          );
+          if (matchingBlockFile) {
+            setSelectedPath(matchingBlockFile.path);
+          }
+        }
       }
-      onSandboxLog?.({
-        id: `sblog_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        level: payload.level ?? 'log',
-        message: String(payload.message ?? '').slice(0, 500),
-        timestamp: new Date().toISOString(),
-        source: 'sandbox',
-      });
     };
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
-  }, [channelId, onSandboxLog]);
+  }, [channelId, onSandboxLog, onInspectElement, virtualFs.files]);
 
-  const updateField = (patch: Partial<CustomCodeConfig>) => {
-    onUpdateCustomCode({ ...code, ...patch });
+  // Keyboard shortcuts Ctrl+F / Ctrl+H inside Code Studio
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'f' || e.key.toLowerCase() === 'h')) {
+        const activeTag = document.activeElement?.tagName.toLowerCase();
+        if (activeTag === 'textarea' || activeTag === 'body') {
+          e.preventDefault();
+          setShowFindBar(true);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const commitSiteChange = (nextSite: SiteProject, toastMsg?: string) => {
+    if (onUpdateSite) {
+      onUpdateSite(nextSite, toastMsg);
+    } else if (nextSite.customCode) {
+      onUpdateCustomCode(nextSite.customCode);
+    }
   };
+
+  const handleFileContentChange = (nextContent: string) => {
+    if (activeFile.readOnly) return;
+    const nextSite = applyVirtualFileEditToSite(site, activeFile.path, nextContent);
+    commitSiteChange(nextSite);
+  };
+
+  const handleModeSwitch = (targetMode: SiteCodeEditMode) => {
+    const nextSite = switchSiteCodeEditMode(site, targetMode);
+    const labelMap: Record<SiteCodeEditMode, string> = {
+      visual_blocks:
+        lang === 'id'
+          ? 'Beralih ke Mode Visual & Template (Blok aktif sinkron 2 arah di File Tree).'
+          : 'Switched to Visual & Template Mode (2-way synced in File Tree).',
+      hybrid_tree:
+        lang === 'id'
+          ? 'Beralih ke Mode Hybrid Blok + Kode (Blok visual & kode kustom tampil berdampingan).'
+          : 'Switched to Hybrid Blocks + Code Mode.',
+      pure_code:
+        lang === 'id'
+          ? 'Beralih ke Mode Pure Code DIY (Blok template dibersihkan — 100% kendali kode).'
+          : 'Switched to Pure Code DIY Mode (template blocks cleared).',
+    };
+    commitSiteChange(nextSite, labelMap[targetMode]);
+    setSelectedPath('src/pages/index.html');
+    setRunVersion((v) => v + 1);
+  };
+
+  const handleCreateCustomFile = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = newFilePath
+      .trim()
+      .replace(/^\/+/, '')
+      .replace(/\.\.+/g, '')
+      .replace(/[^a-zA-Z0-9_./-]/g, '');
+    if (!cleaned || cleaned.startsWith('config/')) return;
+    const starter = cleaned.endsWith('.css')
+      ? `/* ${cleaned} */\n`
+      : cleaned.endsWith('.js')
+        ? `// ${cleaned}\nconsole.log('${cleaned} dimuat');\n`
+        : `<!-- ${cleaned} -->\n<div class="vz-custom-part"></div>\n`;
+    const nextSite = applyVirtualFileEditToSite(site, cleaned, starter);
+    commitSiteChange(
+      nextSite,
+      lang === 'id'
+        ? `Berkas delta ${cleaned} dibuat (+${starter.length} B).`
+        : `Sparse delta file ${cleaned} created.`
+    );
+    setSelectedPath(cleaned);
+    setShowNewFileInput(false);
+  };
+
+  const handleDeleteCustomFile = (filePath: string) => {
+    const nextSite = deleteVirtualCustomFile(site, filePath);
+    commitSiteChange(
+      nextSite,
+      lang === 'id' ? `Berkas ${filePath} dihapus.` : `File ${filePath} deleted.`
+    );
+    if (selectedPath === filePath) {
+      setSelectedPath('src/pages/index.html');
+    }
+  };
+
+  const jumpToMatch = (idx: number) => {
+    if (fileMatches.length === 0) return;
+    const safeIdx = ((idx % fileMatches.length) + fileMatches.length) % fileMatches.length;
+    setActiveMatchIdx(safeIdx);
+    const match = fileMatches[safeIdx];
+    const ta = textareaRef.current;
+    if (ta && match) {
+      ta.focus();
+      ta.setSelectionRange(match.start, match.end);
+    }
+  };
+
+  const handleReplaceOne = () => {
+    if (activeFile.readOnly || !findQuery) return;
+    const { nextContent, replacedCount } = replaceInText(
+      activeFile.content,
+      findQuery,
+      replaceQuery,
+      {
+        caseSensitive,
+        wholeWord,
+        useRegex,
+        replaceAll: false,
+        matchIndex: activeMatchIdx,
+      }
+    );
+    if (replacedCount > 0) {
+      handleFileContentChange(nextContent);
+    }
+  };
+
+  const handleReplaceAllInFile = () => {
+    if (activeFile.readOnly || !findQuery) return;
+    const { nextContent, replacedCount } = replaceInText(
+      activeFile.content,
+      findQuery,
+      replaceQuery,
+      { caseSensitive, wholeWord, useRegex, replaceAll: true }
+    );
+    if (replacedCount > 0) {
+      handleFileContentChange(nextContent);
+    }
+  };
+
+  const handleReplaceAllInTree = () => {
+    if (!findQuery) return;
+    let workingSite = site;
+    let totalReplaced = 0;
+    for (const node of virtualFs.files) {
+      if (node.readOnly) continue;
+      const res = replaceInText(node.content, findQuery, replaceQuery, {
+        caseSensitive,
+        wholeWord,
+        useRegex,
+        replaceAll: true,
+      });
+      if (res.replacedCount > 0) {
+        workingSite = applyVirtualFileEditToSite(workingSite, node.path, res.nextContent);
+        totalReplaced += res.replacedCount;
+      }
+    }
+    if (totalReplaced > 0) {
+      commitSiteChange(
+        workingSite,
+        lang === 'id'
+          ? `${totalReplaced} kecocokan diganti di seluruh File Tree.`
+          : `Replaced ${totalReplaced} matches across the File Tree.`
+      );
+    }
+  };
+
+  const filesByFolder = useMemo(() => {
+    const grouped = new Map<string, SiteVirtualFileNode[]>();
+    for (const file of virtualFs.files) {
+      const list = grouped.get(file.folder) ?? [];
+      list.push(file);
+      grouped.set(file.folder, list);
+    }
+    return Array.from(grouped.entries());
+  }, [virtualFs.files]);
 
   const renderSeverityIcon = (sev: CodeDiagnostic['severity']) => {
     if (sev === 'error') return <AlertCircle className="w-3.5 h-3.5 text-red-500 shrink-0" />;
@@ -172,135 +474,182 @@ export function CodeStudioPanel({
   };
 
   return (
-    <div className="max-w-6xl mx-auto space-y-5">
-      {/* Header & Security Notice */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div>
-          <h3 className="font-display text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-            <Code2 className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-            <span>
-              {lang === 'id'
-                ? `Editor Kode Lanjutan & Sandbox Terisolasi (${site.hostname})`
-                : `Advanced Code Studio & Isolated Sandbox (${site.hostname})`}
-            </span>
-          </h3>
-          <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-            {lang === 'id'
-              ? 'Tulis HTML, CSS, JavaScript, dan Head/Meta JSON-LD secara langsung dengan verifikasi sintaks real-time. Eksekusi selalu berjalan di iframe sandbox terisolasi tanpa akses cookie/sesi.'
-              : 'Write HTML, CSS, JavaScript, and Head/Meta JSON-LD with live syntax verification. Execution runs strictly inside an isolated sandbox iframe without session/cookie access.'}
-          </p>
+    <div className="max-w-7xl mx-auto space-y-4">
+      {/* Top IDE Control Header + Explicit Mode Switcher */}
+      <div className="p-3.5 rounded-xl border border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] space-y-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h3 className="font-display text-sm sm:text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Code2 className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+              <span className="truncate">
+                {lang === 'id'
+                  ? `Code Studio IDE & Virtual File Tree (${site.hostname})`
+                  : `Code Studio IDE & Virtual File Tree (${site.hostname})`}
+              </span>
+            </h3>
+            <p className="mt-0.5 text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+              Master Data: {formatBytesShort(virtualFs.masterBytes)} · Incremental Delta Override:{' '}
+              +{formatBytesShort(virtualFs.incrementalOverrideBytes)} · {virtualFs.files.length}{' '}
+              berkas aktif
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowFindBar((prev) => !prev)}
+              className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                showFindBar
+                  ? 'border-blue-600 bg-blue-600 text-white'
+                  : 'border-slate-200 dark:border-[#2A303E] text-slate-700 dark:text-slate-200 hover:border-blue-500'
+              }`}
+              title="Find & Replace (Ctrl+F / Ctrl+H)"
+            >
+              <Search className="w-3.5 h-3.5" />
+              <span>Find &amp; Replace</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setInspectMode((prev) => !prev)}
+              aria-pressed={inspectMode}
+              className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                inspectMode
+                  ? 'border-emerald-600 bg-emerald-600 text-white'
+                  : 'border-slate-200 dark:border-[#2A303E] text-slate-700 dark:text-slate-200 hover:border-emerald-500'
+              }`}
+            >
+              <Crosshair className="w-3.5 h-3.5" />
+              <span>{inspectMode ? 'Inspect: ON' : 'Inspect Element'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onSaveNow}
+              className="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
+            >
+              {lang === 'id' ? 'Simpan Kode' : 'Save Code'}
+            </button>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            role="switch"
-            aria-checked={code.enabled}
-            onClick={() => updateField({ enabled: !code.enabled })}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer border whitespace-nowrap shrink-0 ${
-              code.enabled
-                ? 'border-emerald-600 bg-emerald-600 text-white'
-                : 'border-slate-300 dark:border-[#2A303E] text-slate-700 dark:text-slate-300'
-            }`}
-          >
-            {code.enabled
-              ? lang === 'id'
-                ? 'Kode Aktif di Situs'
-                : 'Custom Code Active'
-              : lang === 'id'
-                ? 'Aktifkan di Halaman Situs'
-                : 'Enable on Live Site'}
-          </button>
+        {/* Explicit 3-Way Mode Switcher (Fixes Block <-> Code Conflict) */}
+        <div className="pt-2.5 border-t border-slate-100 dark:border-[#1E2330] flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mr-1">
+              {lang === 'id' ? 'Mode Sinkronisasi:' : 'Sync Mode:'}
+            </span>
+            {(
+              [
+                {
+                  id: 'visual_blocks',
+                  labelId: 'Visual & Template',
+                  labelEn: 'Visual & Template',
+                },
+                {
+                  id: 'hybrid_tree',
+                  labelId: 'Hybrid Blok + Kode',
+                  labelEn: 'Hybrid Blocks + Code',
+                },
+                {
+                  id: 'pure_code',
+                  labelId: 'Pure Code DIY',
+                  labelEn: 'Pure Code DIY',
+                },
+              ] as const
+            ).map((m) => {
+              const active = virtualFs.editMode === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => handleModeSwitch(m.id)}
+                  className={`px-2.5 py-1 rounded-md border text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                    active
+                      ? 'border-blue-600 bg-blue-600 text-white'
+                      : 'border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-slate-700 dark:text-slate-300 hover:border-blue-500'
+                  }`}
+                >
+                  {lang === 'id' ? m.labelId : m.labelEn}
+                </button>
+              );
+            })}
+          </div>
 
-          <button
-            type="button"
-            role="switch"
-            aria-checked={Boolean(code.fullPageMode)}
-            onClick={() =>
-              updateField({
-                enabled: !code.fullPageMode ? true : code.enabled,
-                fullPageMode: !code.fullPageMode,
-              })
-            }
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer border whitespace-nowrap shrink-0 ${
-              code.fullPageMode
-                ? 'border-blue-600 bg-blue-600/10 text-blue-700 dark:text-blue-300'
-                : 'border-slate-300 dark:border-[#2A303E] text-slate-700 dark:text-slate-300'
-            }`}
-          >
-            {code.fullPageMode
-              ? lang === 'id'
-                ? 'Mode Halaman Penuh DIY: Aktif'
-                : 'Full-Page DIY: On'
-              : lang === 'id'
-                ? 'Jadikan Halaman Penuh (Pure DIY)'
-                : 'Use Full-Page DIY Mode'}
-          </button>
-
-          <button
-            type="button"
-            onClick={onSaveNow}
-            className="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
-          >
-            {lang === 'id' ? 'Simpan Kode' : 'Save Code'}
-          </button>
+          <div className="flex flex-wrap items-center gap-2 text-[11px]">
+            {virtualFs.editMode === 'hybrid_tree' && (
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateCustomCode({
+                    ...code,
+                    customHtmlPlacement:
+                      code.customHtmlPlacement === 'before_blocks'
+                        ? 'after_blocks'
+                        : 'before_blocks',
+                  })
+                }
+                className="px-2 py-1 rounded border border-slate-200 dark:border-[#2A303E] font-mono text-slate-600 dark:text-slate-300 hover:border-blue-500 cursor-pointer"
+              >
+                Posisi HTML Kustom:{' '}
+                {code.customHtmlPlacement === 'before_blocks' ? 'Atas Blok' : 'Bawah Blok'}
+              </button>
+            )}
+            {virtualFs.editMode === 'pure_code' && onUpdateAdvancedDesign && (
+              <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-600 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={advDesign.showSiteHeader !== false}
+                  onChange={(e) =>
+                    onUpdateAdvancedDesign({
+                      ...advDesign,
+                      showSiteHeader: e.target.checked,
+                      showSiteFooter: e.target.checked,
+                    })
+                  }
+                  className="rounded border-slate-300"
+                />
+                <span>Header/Footer Bawaan</span>
+              </label>
+            )}
+            <span className="inline-flex items-center gap-1 font-mono text-emerald-700 dark:text-emerald-400">
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>sandbox=&quot;allow-scripts&quot;</span>
+            </span>
+          </div>
         </div>
       </div>
 
-      {/* Pure DIY Chrome Quick Toggles when Full-Page DIY is active */}
-      {code.fullPageMode && onUpdateAdvancedDesign && (
-        <div className="p-3 rounded-xl bg-blue-50/60 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-900/50 flex flex-wrap items-center justify-between gap-3 text-xs">
-          <p className="text-slate-700 dark:text-slate-200">
-            {lang === 'id'
-              ? 'Mode Pure HTML/CSS/JS DIY aktif — kode Anda mengisi seluruh halaman publik tanpa bergantung pada blok template.'
-              : 'Pure HTML/CSS/JS DIY mode active — your code fills the entire live page independently of template blocks.'}
-          </p>
-          <div className="flex flex-wrap items-center gap-3 shrink-0">
-            <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-700 dark:text-slate-200">
-              <input
-                type="checkbox"
-                checked={advDesign.showSiteHeader !== false}
-                onChange={(e) =>
-                  onUpdateAdvancedDesign({
-                    ...advDesign,
-                    showSiteHeader: e.target.checked,
-                  })
-                }
-                className="rounded border-slate-300"
-              />
-              <span>{lang === 'id' ? 'Header Bawaan' : 'Default Header'}</span>
-            </label>
-            <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-700 dark:text-slate-200">
-              <input
-                type="checkbox"
-                checked={advDesign.showSiteFooter !== false}
-                onChange={(e) =>
-                  onUpdateAdvancedDesign({
-                    ...advDesign,
-                    showSiteFooter: e.target.checked,
-                  })
-                }
-                className="rounded border-slate-300"
-              />
-              <span>{lang === 'id' ? 'Footer Bawaan' : 'Default Footer'}</span>
-            </label>
-          </div>
-        </div>
-      )}
-
-      {/* Quick Starter Snippets */}
-      <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732]">
+      {/* Starter Snippets Row */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732]">
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300">
             <Sparkles className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-            <span>{lang === 'id' ? 'Snippet Siap Pakai:' : 'Starter Snippets:'}</span>
+            <span>{lang === 'id' ? 'Snippet Cepat:' : 'Quick Snippets:'}</span>
           </span>
           {STARTER_SNIPPETS.map((sn) => (
             <button
               key={sn.id}
               type="button"
               onClick={() => {
-                updateField(sn.patch);
+                const switched =
+                  sn.mode === 'pure_code'
+                    ? switchSiteCodeEditMode(site, 'pure_code')
+                    : switchSiteCodeEditMode(site, 'hybrid_tree');
+                commitSiteChange(
+                  {
+                    ...switched,
+                    customCode: {
+                      ...DEFAULT_CUSTOM_CODE,
+                      ...(switched.customCode ?? {}),
+                      ...sn.patch,
+                    },
+                  },
+                  `Snippet "${sn.labelId}" diterapkan.`
+                );
+                setSelectedPath(
+                  sn.id === 'jsonld' ? 'src/head/meta-jsonld.html' : 'src/pages/index.html'
+                );
                 setRunVersion((v) => v + 1);
               }}
               className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-[#2A303E] text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-blue-500 cursor-pointer"
@@ -310,130 +659,426 @@ export function CodeStudioPanel({
           ))}
         </div>
 
-        <div className="inline-flex items-center gap-1.5 text-[11px] font-mono text-emerald-700 dark:text-emerald-400">
-          <ShieldCheck className="w-3.5 h-3.5" />
-          <span>sandbox=&quot;allow-scripts&quot; (no same-origin)</span>
+        <div className="font-mono text-[11px] tabular-nums">
+          {errorCount === 0 ? (
+            <span className="text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-1">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>{lang === 'id' ? '0 error sintaks' : '0 syntax errors'}</span>
+            </span>
+          ) : (
+            <span className="text-red-600 dark:text-red-400 inline-flex items-center gap-1 font-semibold">
+              <AlertCircle className="w-3.5 h-3.5" />
+              <span>
+                {errorCount} error · {warningCount} warn
+              </span>
+            </span>
+          )}
         </div>
       </div>
 
-      {/* Main Split: Code Editor + Diagnostics & Sandboxed Preview */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Left 7 cols: Multi-tab line-numbered editor */}
-        <div className="lg:col-span-7 rounded-xl border border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] overflow-hidden flex flex-col">
-          <div className="px-3 py-2 border-b border-slate-200 dark:border-[#232732] flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex items-center gap-1">
-              {(
-                [
-                  ['html', 'HTML'],
-                  ['css', 'CSS'],
-                  ['js', 'JavaScript'],
-                  ['headMeta', 'Head / Meta & JSON-LD'],
-                ] as const
-              ).map(([tabId, tabLabel]) => {
-                const tabErrors = diagnostics.filter(
-                  (d) => d.language === tabId && d.severity === 'error'
-                ).length;
-                return (
-                  <button
-                    key={tabId}
-                    type="button"
-                    onClick={() => setActiveTab(tabId)}
-                    className={`px-2.5 py-1.5 rounded-md text-xs font-mono font-medium cursor-pointer transition-colors ${
-                      activeTab === tabId
-                        ? 'bg-slate-900 dark:bg-blue-600 text-white'
-                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1E2330]'
-                    }`}
-                  >
-                    {tabLabel}
-                    {tabErrors > 0 ? ` (${tabErrors})` : ''}
-                  </button>
-                );
-              })}
+      {/* Find & Replace Bar */}
+      {showFindBar && (
+        <div className="p-3 rounded-xl border border-blue-200 dark:border-blue-900/50 bg-blue-50/50 dark:bg-[#131823] space-y-2.5 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative flex-1 min-w-[180px]">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={findQuery}
+                onChange={(e) => {
+                  setFindQuery(e.target.value);
+                  setActiveMatchIdx(0);
+                }}
+                placeholder={lang === 'id' ? 'Cari teks atau regex...' : 'Find text or regex...'}
+                aria-label="Cari teks di kode"
+                className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#0B0D11] font-mono text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-600"
+              />
             </div>
 
-            <div className="font-mono text-[11px] tabular-nums">
-              {errorCount === 0 ? (
-                <span className="text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-1">
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  {lang === 'id' ? '0 error sintaks' : '0 syntax errors'}
-                </span>
-              ) : (
-                <span className="text-red-600 dark:text-red-400 inline-flex items-center gap-1 font-semibold">
-                  <AlertCircle className="w-3.5 h-3.5" />
-                  {errorCount} error · {warningCount} warn
-                </span>
+            <div className="relative flex-1 min-w-[180px]">
+              <Replace className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={replaceQuery}
+                onChange={(e) => setReplaceQuery(e.target.value)}
+                placeholder={lang === 'id' ? 'Ganti dengan...' : 'Replace with...'}
+                aria-label="Ganti teks di kode"
+                className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#0B0D11] font-mono text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-600"
+              />
+            </div>
+
+            <div className="inline-flex items-center gap-1 font-mono">
+              <button
+                type="button"
+                onClick={() => setCaseSensitive((v) => !v)}
+                aria-pressed={caseSensitive}
+                title="Match Case"
+                className={`px-2 py-1 rounded border cursor-pointer ${
+                  caseSensitive
+                    ? 'border-blue-600 bg-blue-600 text-white'
+                    : 'border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#0B0D11] text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                Aa
+              </button>
+              <button
+                type="button"
+                onClick={() => setWholeWord((v) => !v)}
+                aria-pressed={wholeWord}
+                title="Whole Word"
+                className={`px-2 py-1 rounded border cursor-pointer ${
+                  wholeWord
+                    ? 'border-blue-600 bg-blue-600 text-white'
+                    : 'border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#0B0D11] text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                ab
+              </button>
+              <button
+                type="button"
+                onClick={() => setUseRegex((v) => !v)}
+                aria-pressed={useRegex}
+                title="Regular Expression"
+                className={`px-2 py-1 rounded border cursor-pointer ${
+                  useRegex
+                    ? 'border-blue-600 bg-blue-600 text-white'
+                    : 'border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#0B0D11] text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                .*
+              </button>
+            </div>
+
+            <div className="inline-flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setSearchScope(searchScope === 'file' ? 'tree' : 'file')}
+                className="px-2 py-1 rounded border border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#0B0D11] font-mono text-[11px] text-slate-700 dark:text-slate-200 cursor-pointer"
+              >
+                {searchScope === 'file' ? 'File Aktif' : 'Semua File'}
+              </button>
+              <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400 px-1">
+                {fileMatches.length > 0
+                  ? `${Math.min(activeMatchIdx + 1, fileMatches.length)}/${fileMatches.length}`
+                  : '0 hasil'}
+              </span>
+              <button
+                type="button"
+                disabled={fileMatches.length === 0}
+                onClick={() => jumpToMatch(activeMatchIdx - 1)}
+                className="px-2 py-1 rounded border border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#0B0D11] disabled:opacity-40 cursor-pointer"
+              >
+                ↑
+              </button>
+              <button
+                type="button"
+                disabled={fileMatches.length === 0}
+                onClick={() => jumpToMatch(activeMatchIdx + 1)}
+                className="px-2 py-1 rounded border border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#0B0D11] disabled:opacity-40 cursor-pointer"
+              >
+                ↓
+              </button>
+              <button
+                type="button"
+                disabled={activeFile.readOnly || fileMatches.length === 0}
+                onClick={handleReplaceOne}
+                className="px-2.5 py-1 rounded bg-slate-900 dark:bg-[#232938] text-white font-semibold disabled:opacity-40 cursor-pointer whitespace-nowrap"
+              >
+                Ganti
+              </button>
+              <button
+                type="button"
+                disabled={activeFile.readOnly || fileMatches.length === 0}
+                onClick={handleReplaceAllInFile}
+                className="px-2.5 py-1 rounded bg-blue-600 text-white font-semibold disabled:opacity-40 cursor-pointer whitespace-nowrap"
+              >
+                Ganti Semua
+              </button>
+              {searchScope === 'tree' && treeMatches.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleReplaceAllInTree}
+                  className="px-2.5 py-1 rounded bg-emerald-600 text-white font-semibold cursor-pointer whitespace-nowrap"
+                >
+                  Ganti Lintas Tree
+                </button>
               )}
+              <button
+                type="button"
+                onClick={() => setShowFindBar(false)}
+                aria-label="Tutup Find & Replace"
+                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
             </div>
           </div>
 
-          {/* Line-Numbered Monospace Editor */}
-          <div className="flex bg-[#0F1218] text-slate-100 font-mono text-xs min-h-[340px]">
+          {searchScope === 'tree' && findQuery && (
+            <div className="pt-2 border-t border-blue-200/70 dark:border-blue-900/40 max-h-28 overflow-y-auto space-y-1 font-mono text-[11px]">
+              {treeMatches.length === 0 ? (
+                <div className="text-slate-500">Tidak ada kecocokan di seluruh File Tree.</div>
+              ) : (
+                treeMatches.map((tm) => (
+                  <button
+                    key={tm.path}
+                    type="button"
+                    onClick={() => setSelectedPath(tm.path)}
+                    className="w-full text-left px-2 py-1 rounded hover:bg-blue-100/70 dark:hover:bg-blue-950/40 flex items-center justify-between gap-2 cursor-pointer"
+                  >
+                    <span className="text-blue-700 dark:text-blue-300 truncate">{tm.path}</span>
+                    <span className="text-slate-500 shrink-0 tabular-nums">
+                      {tm.matches.length} cocok · L{tm.matches[0]?.line}
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 3-Pane IDE Layout: Explorer Tree (3 cols) + Editor (5 cols) + Sandbox Preview (4 cols) */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+        {/* Pane 1: Virtual File Tree Explorer */}
+        <aside className="xl:col-span-3 rounded-xl border border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] overflow-hidden flex flex-col max-h-[600px]">
+          <div className="px-3 py-2 border-b border-slate-200 dark:border-[#232732] flex items-center justify-between gap-2 bg-[#FAFAFA] dark:bg-[#0F1218]">
+            <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+              Explorer · File Tree
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowNewFileInput((v) => !v)}
+              title="Tambah berkas delta kustom"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-200 dark:border-[#2A303E] text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:border-blue-500 cursor-pointer"
+            >
+              <FilePlus2 className="w-3 h-3" />
+              <span>File</span>
+            </button>
+          </div>
+
+          {showNewFileInput && (
+            <form
+              onSubmit={handleCreateCustomFile}
+              className="p-2.5 border-b border-slate-200 dark:border-[#232732] bg-blue-50/40 dark:bg-[#131823] space-y-2"
+            >
+              <input
+                type="text"
+                value={newFilePath}
+                onChange={(e) => setNewFilePath(e.target.value)}
+                placeholder="src/components/widget.html"
+                aria-label="Path berkas baru"
+                className="w-full px-2 py-1 rounded border border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#0B0D11] font-mono text-[11px] text-slate-900 dark:text-white"
+              />
+              <div className="flex items-center justify-end gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShowNewFileInput(false)}
+                  className="px-2 py-0.5 rounded text-[11px] text-slate-500 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="px-2.5 py-0.5 rounded bg-blue-600 text-white text-[11px] font-semibold cursor-pointer"
+                >
+                  Buat
+                </button>
+              </div>
+            </form>
+          )}
+
+          <div className="flex-1 overflow-y-auto p-2 space-y-1.5 font-mono text-xs">
+            {filesByFolder.map(([folder, folderFiles]) => {
+              const isCollapsed = Boolean(collapsedFolders[folder]);
+              return (
+                <div key={folder} className="space-y-0.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCollapsedFolders((prev) => ({
+                        ...prev,
+                        [folder]: !prev[folder],
+                      }))
+                    }
+                    className="w-full flex items-center gap-1.5 px-1.5 py-1 rounded hover:bg-slate-100 dark:hover:bg-[#1A1F2B] text-slate-600 dark:text-slate-300 font-semibold text-[11px] cursor-pointer"
+                  >
+                    {isCollapsed ? (
+                      <ChevronRight className="w-3 h-3 shrink-0" />
+                    ) : (
+                      <ChevronDown className="w-3 h-3 shrink-0" />
+                    )}
+                    {isCollapsed ? (
+                      <Folder className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                    ) : (
+                      <FolderOpen className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                    )}
+                    <span className="truncate">{folder}</span>
+                    <span className="ml-auto text-[10px] opacity-60 tabular-nums">
+                      {folderFiles.length}
+                    </span>
+                  </button>
+
+                  {!isCollapsed && (
+                    <div className="pl-3 space-y-0.5">
+                      {folderFiles.map((file) => {
+                        const isSelected = file.path === activeFile.path;
+                        return (
+                          <div
+                            key={file.path}
+                            className={`group flex items-center justify-between gap-1 px-2 py-1.5 rounded-md cursor-pointer transition-colors ${
+                              isSelected
+                                ? 'bg-blue-600 text-white'
+                                : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1A1F2B]'
+                            }`}
+                            onClick={() => setSelectedPath(file.path)}
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              {file.origin === 'block_section' ? (
+                                <Layers className="w-3.5 h-3.5 shrink-0 opacity-85" />
+                              ) : file.readOnly ? (
+                                <Lock className="w-3 h-3 shrink-0 opacity-75" />
+                              ) : file.language === 'markdown' ? (
+                                <FileText className="w-3.5 h-3.5 shrink-0 opacity-85" />
+                              ) : (
+                                <FileCode2 className="w-3.5 h-3.5 shrink-0 opacity-85" />
+                              )}
+                              <span className="truncate text-[11px]">{file.name}</span>
+                            </div>
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              {file.isModified && (
+                                <span
+                                  className={`text-[10px] font-bold ${
+                                    isSelected ? 'text-white' : 'text-amber-500'
+                                  }`}
+                                  title="Delta termodifikasi"
+                                >
+                                  M
+                                </span>
+                              )}
+                              <span
+                                className={`text-[10px] tabular-nums ${
+                                  isSelected ? 'text-blue-100' : 'text-slate-400'
+                                }`}
+                              >
+                                {formatBytesShort(file.byteSize)}
+                              </span>
+                              {file.origin === 'sparse_override' && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleDeleteCustomFile(file.path);
+                                  }}
+                                  aria-label={`Hapus ${file.name}`}
+                                  className="p-0.5 rounded hover:bg-red-500/20 text-red-400 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </aside>
+
+        {/* Pane 2: Active File Code Editor + Diagnostics */}
+        <div className="xl:col-span-5 rounded-xl border border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] overflow-hidden flex flex-col">
+          <div className="px-3 py-2 border-b border-slate-200 dark:border-[#232732] flex flex-wrap items-center justify-between gap-2 bg-[#FAFAFA] dark:bg-[#0F1218]">
+            <div className="flex items-center gap-2 min-w-0 font-mono text-xs">
+              <span className="font-semibold text-slate-900 dark:text-white truncate">
+                {activeFile.path}
+              </span>
+              {activeFile.origin === 'block_section' && (
+                <span className="text-[10px] text-emerald-600 dark:text-emerald-400 shrink-0">
+                  · Sinkron 2 Arah Blok
+                </span>
+              )}
+              {activeFile.readOnly && (
+                <span className="text-[10px] text-slate-500 shrink-0">· Read-Only</span>
+              )}
+            </div>
+            <span className="font-mono text-[10px] text-slate-500 tabular-nums shrink-0">
+              {activeFile.language.toUpperCase()} · {formatBytesShort(activeFile.byteSize)}
+            </span>
+          </div>
+
+          <div className="flex bg-[#0F1218] text-slate-100 font-mono text-xs min-h-[380px] flex-1">
             <div
               aria-hidden="true"
               className="select-none py-3 px-2.5 text-right text-slate-500 border-r border-slate-800 bg-[#0B0D11] leading-6 tabular-nums min-w-[40px]"
             >
-              {Array.from({ length: lineCount }).map((_, idx) => (
+              {Array.from({ length: Math.min(lineCount, 220) }).map((_, idx) => (
                 <div key={idx}>{idx + 1}</div>
               ))}
             </div>
             <textarea
-              aria-label={`Editor ${activeTab}`}
+              ref={textareaRef}
+              aria-label={`Editor berkas ${activeFile.path}`}
               spellCheck={false}
-              value={activeValue}
-              onChange={(e) => updateField({ [activeTab]: e.target.value })}
-              placeholder={
-                activeTab === 'html'
-                  ? '<section class="card">\n  <h2>Komponen HTML Kustom</h2>\n</section>'
-                  : activeTab === 'css'
-                    ? '.card {\n  padding: 16px;\n  border-radius: 12px;\n}'
-                    : activeTab === 'js'
-                      ? "console.log('Halo dari VZ Sandbox');"
-                      : '<meta name="author" content="Tim Anda" />'
-              }
-              className="flex-1 p-3 bg-transparent text-slate-100 focus:outline-none leading-6 resize-y min-h-[340px] whitespace-pre overflow-x-auto"
+              readOnly={activeFile.readOnly}
+              value={activeFile.content}
+              onChange={(e) => handleFileContentChange(e.target.value)}
+              className="flex-1 p-3 bg-transparent text-slate-100 focus:outline-none leading-6 resize-y min-h-[380px] whitespace-pre overflow-x-auto read-only:opacity-80"
             />
           </div>
 
-          {/* Live Syntax Diagnostics Panel */}
+          {/* Live Syntax Diagnostics */}
           <div className="border-t border-slate-200 dark:border-[#232732] p-3 bg-[#FAFAFA] dark:bg-[#0B0D11] space-y-2">
             <div className="flex items-center justify-between text-xs font-semibold text-slate-800 dark:text-slate-200">
               <span>
                 {lang === 'id'
-                  ? `Verifikasi Sintaks Lanjutan (${diagnostics.length} temuan)`
-                  : `Live Syntax Verification (${diagnostics.length} findings)`}
+                  ? `Diagnostik Sintaks (${diagnostics.length})`
+                  : `Syntax Diagnostics (${diagnostics.length})`}
               </span>
-              <span className="font-mono text-[11px] text-slate-500">
+              <span className="font-mono text-[10px] text-slate-500">
                 HTML · CSS · JS · JSON-LD
               </span>
             </div>
 
             {diagnostics.length === 0 ? (
-              <p className="text-xs text-emerald-700 dark:text-emerald-400">
+              <p className="text-[11px] text-emerald-700 dark:text-emerald-400">
                 {lang === 'id'
-                  ? 'Semua struktur tag HTML, kurung CSS, sintaks JavaScript, dan tag Meta/JSON-LD lolos verifikasi.'
-                  : 'All HTML tags, CSS braces, JavaScript syntax, and Meta/JSON-LD blocks passed verification.'}
+                  ? 'Semua struktur kode & blok lolos verifikasi sintaks real-time.'
+                  : 'All code files passed real-time syntax verification.'}
               </p>
             ) : (
-              <div className="space-y-1.5 max-h-40 overflow-y-auto">
+              <div className="space-y-1 max-h-32 overflow-y-auto">
                 {diagnostics.map((d, idx) => (
                   <button
                     key={`${d.language}-${d.line}-${idx}`}
                     type="button"
-                    onClick={() => setActiveTab(d.language)}
+                    onClick={() => {
+                      const targetPath =
+                        d.language === 'css'
+                          ? 'src/styles/theme.css'
+                          : d.language === 'js'
+                            ? 'src/scripts/main.js'
+                            : d.language === 'headMeta'
+                              ? 'src/head/meta-jsonld.html'
+                              : 'src/pages/index.html';
+                      setSelectedPath(targetPath);
+                    }}
                     className="w-full text-left p-2 rounded-lg border border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] hover:border-blue-500 flex items-start gap-2 cursor-pointer"
                   >
                     {renderSeverityIcon(d.severity)}
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2 font-mono text-[11px]">
+                      <div className="flex items-center gap-2 font-mono text-[10px]">
                         <span className="uppercase font-semibold text-slate-700 dark:text-slate-200">
                           {d.language}
                         </span>
                         <span className="text-slate-500 tabular-nums">
                           L{d.line}:C{d.column}
                         </span>
-                        <span className="text-slate-400">{d.code}</span>
                       </div>
-                      <p className="text-xs text-slate-700 dark:text-slate-300 mt-0.5">
+                      <p className="text-[11px] text-slate-700 dark:text-slate-300 mt-0.5">
                         {d.message}
                       </p>
                     </div>
@@ -444,73 +1089,78 @@ export function CodeStudioPanel({
           </div>
         </div>
 
-        {/* Right 5 cols: Sandboxed Live Runner */}
-        <div className="lg:col-span-5 rounded-xl border border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] overflow-hidden flex flex-col">
-          <div className="px-3.5 py-2.5 border-b border-slate-200 dark:border-[#232732] flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Play className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-              <span className="text-xs font-semibold text-slate-900 dark:text-white">
-                {lang === 'id' ? 'Pratinjau Sandbox Terisolasi' : 'Isolated Sandbox Preview'}
+        {/* Pane 3: Live Sandboxed Preview + Inspect Element */}
+        <div className="xl:col-span-4 rounded-xl border border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] overflow-hidden flex flex-col">
+          <div className="px-3 py-2 border-b border-slate-200 dark:border-[#232732] flex items-center justify-between gap-2 bg-[#FAFAFA] dark:bg-[#0F1218]">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Play className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                {lang === 'id' ? 'Pratinjau Sandbox' : 'Sandbox Preview'}
               </span>
             </div>
-            <div className="flex items-center gap-2">
-              <label className="text-[11px] font-mono text-slate-500 flex items-center gap-1">
+            <div className="flex items-center gap-1.5 shrink-0">
+              <label className="text-[10px] font-mono text-slate-500 flex items-center gap-1">
                 <span>H:</span>
                 <input
                   type="number"
-                  min={140}
+                  min={220}
                   max={800}
                   step={20}
                   value={sandboxHeightPx}
                   onChange={(e) =>
-                    updateField({
+                    onUpdateCustomCode({
+                      ...code,
                       sandboxHeightPx: Math.max(
-                        140,
-                        Math.min(800, Number(e.target.value) || 320)
+                        220,
+                        Math.min(800, Number(e.target.value) || 420)
                       ),
                     })
                   }
-                  className="w-16 px-1.5 py-0.5 rounded border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-800 dark:text-slate-200 tabular-nums"
+                  className="w-14 px-1.5 py-0.5 rounded border border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#0B0D11] text-[11px] text-slate-800 dark:text-slate-200 tabular-nums"
                 />
-                <span>px</span>
               </label>
               <button
                 type="button"
                 onClick={() => setRunVersion((v) => v + 1)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 dark:border-[#2A303E] text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1E2330] cursor-pointer"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-[#2A303E] text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1E2330] cursor-pointer"
               >
                 <RefreshCw className="w-3 h-3" />
-                <span>{lang === 'id' ? 'Jalankan' : 'Run'}</span>
+                <span>Run</span>
               </button>
             </div>
           </div>
 
-          <div className="p-3 bg-[#FAFAFA] dark:bg-[#0B0D11] flex-1">
-            {code.html.trim() || code.js.trim() || code.css.trim() ? (
-              <iframe
-                key={runVersion}
-                title={`VZ Sandbox ${site.hostname}`}
-                sandbox="allow-scripts"
-                srcDoc={srcDoc}
-                style={{ height: `${sandboxHeightPx}px` }}
-                className="w-full rounded-lg border border-slate-200 dark:border-[#232732] bg-white"
-              />
-            ) : (
-              <div className="h-[260px] rounded-lg border border-dashed border-slate-300 dark:border-[#2A303E] flex flex-col items-center justify-center p-6 text-center text-xs text-slate-500 dark:text-slate-400">
-                <Code2 className="w-6 h-6 mb-2 opacity-60" />
-                <p>
-                  {lang === 'id'
-                    ? 'Tulis kode HTML/CSS/JS di sebelah kiri atau klik salah satu Snippet Siap Pakai untuk melihat hasil eksekusi di iframe sandbox terisolasi.'
-                    : 'Write HTML/CSS/JS on the left or pick a starter snippet to run inside the isolated sandbox iframe.'}
-                </p>
-              </div>
-            )}
+          {inspectMode && (
+            <div className="px-3 py-1.5 bg-emerald-50 dark:bg-emerald-950/30 border-b border-emerald-200 dark:border-emerald-900/50 text-[11px] text-emerald-800 dark:text-emerald-300 flex items-center justify-between gap-2">
+              <span>
+                Mode Inspect aktif — arahkan &amp; klik elemen di pratinjau untuk melihat DOM &amp; CSS di DevTools.
+              </span>
+              <button
+                type="button"
+                onClick={() => setInspectMode(false)}
+                className="font-semibold underline cursor-pointer shrink-0"
+              >
+                Matikan
+              </button>
+            </div>
+          )}
+
+          <div className="p-2.5 bg-[#FAFAFA] dark:bg-[#0B0D11] flex-1">
+            <iframe
+              ref={iframeRef}
+              key={runVersion}
+              title={`VZ Sandbox ${site.hostname}`}
+              sandbox="allow-scripts"
+              srcDoc={srcDoc}
+              style={{ height: `${sandboxHeightPx}px` }}
+              className="w-full rounded-lg border border-slate-200 dark:border-[#232732] bg-white"
+            />
           </div>
 
-          <div className="px-3.5 py-2.5 border-t border-slate-200 dark:border-[#232732] text-[11px] text-slate-500 dark:text-slate-400">
+          <div className="px-3 py-2 border-t border-slate-200 dark:border-[#232732] text-[11px] text-slate-500 dark:text-slate-400">
             {lang === 'id'
-              ? 'Semua output console.log, console.warn, console.error, dan uncaught error otomatis masuk ke panel DevTools Box di bawah.'
-              : 'All console.log, console.warn, console.error, and runtime errors stream directly to the bottom DevTools Box.'}
+              ? 'Pratinjau sinkron langsung dengan File Tree & blok aktif. Log runtime dan elemen ter-inspect mengalir ke DevTools di bawah.'
+              : 'Preview mirrors your active File Tree & blocks. Console logs and inspected elements stream to the bottom DevTools.'}
           </div>
         </div>
       </div>

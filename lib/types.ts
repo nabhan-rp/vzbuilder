@@ -405,6 +405,8 @@ export interface SiteSeoConfig {
   twitterHandle?: string;
 }
 
+export type SiteCodeEditMode = 'visual_blocks' | 'hybrid_tree' | 'pure_code';
+
 export interface CustomCodeConfig {
   enabled: boolean;
   html: string;
@@ -413,6 +415,103 @@ export interface CustomCodeConfig {
   headMeta: string;
   sandboxHeightPx?: number;
   fullPageMode?: boolean;
+  editMode?: SiteCodeEditMode;
+  /**
+   * Sparse incremental user file overrides (only modified/custom virtual files
+   * beyond the deterministic master site tree are stored here, keeping D1/KV tiny).
+   */
+  fileOverrides?: Record<string, string>;
+  /**
+   * Chronological placement of custom HTML snippet relative to visual blocks when
+   * in hybrid mode ('after_blocks' | 'before_blocks').
+   */
+  customHtmlPlacement?: 'after_blocks' | 'before_blocks';
+}
+
+export interface SandboxInspectedElement {
+  tagName: string;
+  id: string;
+  classes: string[];
+  selector: string;
+  textPreview: string;
+  outerHtmlPreview: string;
+  width: number;
+  height: number;
+  blockId?: string | null;
+  attributes?: Record<string, string>;
+  computedStyles: {
+    display: string;
+    position?: string;
+    color: string;
+    backgroundColor: string;
+    fontSize: string;
+    fontFamily: string;
+    padding: string;
+    margin: string;
+    borderRadius?: string;
+  };
+  timestamp: string;
+}
+
+export type CowRevisionActionType =
+  | 'site_created'
+  | 'blocks_updated'
+  | 'code_updated'
+  | 'design_updated'
+  | 'template_applied'
+  | 'content_updated'
+  | 'settings_updated'
+  | 'mode_switched'
+  | 'version_restored'
+  | 'manual_checkpoint';
+
+export interface CowDeltaOperation {
+  path: string;
+  op: 'set' | 'delete';
+  value?: unknown;
+}
+
+export interface CowRevisionRecord {
+  versionNumber: number;
+  id: string;
+  siteId: string;
+  createdAt: string;
+  actorEmail: string;
+  actionType: CowRevisionActionType;
+  summary: string;
+  snapshotHash: string;
+  changedPaths: string[];
+  addedBytes: number;
+  removedBytes: number;
+  deltaBytes: number;
+  storageTier: 'master_base' | 'hot_delta' | 'r2_gzip';
+  archiveKey?: string;
+  coalescedCount?: number;
+  operations?: CowDeltaOperation[];
+}
+
+export interface CowArchiveChunkRecord {
+  archiveKey: string;
+  fromVersion: number;
+  toVersion: number;
+  revisionCount: number;
+  rawBytes: number;
+  gzipBytes: number;
+  createdAt: string;
+  inlineGzipBase64?: string;
+}
+
+export interface SiteCowVersionHistory {
+  siteId: string;
+  masterBaseVersion: number;
+  masterBaseHash: string;
+  masterBaseSnapshotJson: string;
+  latestVersion: number;
+  totalRawBytes: number;
+  totalStoredBytes: number;
+  revisions: CowRevisionRecord[];
+  archiveChunks: CowArchiveChunkRecord[];
+  updatedAt: string;
 }
 
 export type SiteCreationMode = 'scratch_blocks' | 'scratch_code' | 'template';
@@ -964,6 +1063,7 @@ export type AuditActionType =
   | 'addons_updated'
   | 'content_imported'
   | 'backup_restored'
+  | 'version_restored'
   | 'domain_updated'
   | 'ownership_transfer_initiated'
   | 'ownership_transferred'
@@ -1021,6 +1121,7 @@ export interface WorkspaceStoreData {
   analyticsEvents?: AnalyticsEventRecord[];
   communityTemplates?: CommunityTemplateRecord[];
   legalConsents?: LegalConsentRecord[];
+  cowVersionHistories?: Record<string, SiteCowVersionHistory>;
 }
 
 export interface AuthSessionUser {

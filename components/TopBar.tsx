@@ -8,16 +8,19 @@ import {
   ExternalLink,
   Eye,
   Globe,
+  History,
   Menu,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
   PenLine,
+  Redo2,
   Save,
   Send,
   ShieldCheck,
   Store,
   Sun,
+  Undo2,
 } from 'lucide-react';
 import { UI_COPY } from '@/lib/i18n';
 import { PORTAL_BRANDS } from '@/lib/serviceBrand';
@@ -40,6 +43,12 @@ interface TopBarProps {
   savingDraft?: boolean;
   user: AuthSessionUser;
   editorSidebarCollapsed?: boolean;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  currentVersionNumber?: number;
+  onUndo?: () => void;
+  onRedo?: () => void;
+  onOpenVersionHistory?: () => void;
   onToggleEditorSidebar?: () => void;
   onOpenMobileMenu: () => void;
   onChangeHost: (host: PortalHost) => void;
@@ -92,6 +101,12 @@ export function TopBar({
   savingDraft = false,
   user,
   editorSidebarCollapsed = false,
+  canUndo = false,
+  canRedo = false,
+  currentVersionNumber = 1,
+  onUndo,
+  onRedo,
+  onOpenVersionHistory,
   onToggleEditorSidebar,
   onOpenMobileMenu,
   onChangeHost,
@@ -320,6 +335,51 @@ export function TopBar({
       <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
         {isEditorView ? (
           <>
+            {onUndo && onRedo && (
+              <div
+                className="inline-flex items-center rounded-lg border border-slate-200 dark:border-[#2A303E] overflow-hidden shrink-0"
+                role="group"
+                aria-label={lang === 'id' ? 'Urungkan & Ulangi' : 'Undo & Redo'}
+              >
+                <button
+                  type="button"
+                  disabled={!canUndo}
+                  onClick={onUndo}
+                  aria-label={lang === 'id' ? 'Urungkan (Ctrl+Z)' : 'Undo (Ctrl+Z)'}
+                  title={lang === 'id' ? 'Urungkan (Ctrl+Z)' : 'Undo (Ctrl+Z)'}
+                  className="inline-flex items-center justify-center min-w-[34px] min-h-[34px] sm:min-w-0 sm:min-h-0 px-2 py-1.5 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1A1F2B] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                >
+                  <Undo2 className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={!canRedo}
+                  onClick={onRedo}
+                  aria-label={lang === 'id' ? 'Ulangi (Ctrl+Y)' : 'Redo (Ctrl+Y)'}
+                  title={lang === 'id' ? 'Ulangi (Ctrl+Y)' : 'Redo (Ctrl+Y)'}
+                  className="inline-flex items-center justify-center min-w-[34px] min-h-[34px] sm:min-w-0 sm:min-h-0 px-2 py-1.5 border-l border-slate-200 dark:border-[#2A303E] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1A1F2B] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                >
+                  <Redo2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+            {onOpenVersionHistory && (
+              <button
+                type="button"
+                onClick={onOpenVersionHistory}
+                aria-label={lang === 'id' ? 'Riwayat Versi CoW' : 'CoW Version History'}
+                title={lang === 'id' ? 'Buka Riwayat Versi CoW & Pemulihan' : 'Open CoW Version History & Restore'}
+                className="inline-flex items-center justify-center gap-1.5 min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 px-2 sm:px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1A1F2B] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <History className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                <span className="hidden xl:inline">
+                  {lang === 'id' ? 'Riwayat' : 'History'}
+                </span>
+                <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                  v{currentVersionNumber}
+                </span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onPreviewActiveSite}

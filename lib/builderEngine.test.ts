@@ -129,8 +129,10 @@ import {
   filterTemplatesCatalog,
   findTemplateForService,
   getTemplateCategoriesForService,
+  getTemplateCategoryCounts,
   getTemplatesForService,
   getThemePresetsForService,
+  paginateTemplatesCatalog,
   reorderBlocks,
   resolveSiteCreationMode,
   sanitizeAdvancedDesign,
@@ -140,6 +142,24 @@ import {
   sanitizeCustomCode,
   SITE_TEMPLATES,
 } from './templates';
+import {
+  applyVirtualFileEditToSite,
+  buildSiteVirtualFileTree,
+  deleteVirtualCustomFile,
+  findMatchesAcrossVirtualFiles,
+  findMatchesInText,
+  replaceInText,
+  switchSiteCodeEditMode,
+} from './siteVirtualFs';
+import {
+  archiveColdCowRevisions,
+  commitSiteCowRevision,
+  describeSiteDiff,
+  gunzipBytesToString,
+  gzipStringToBytes,
+  initializeSiteCowHistory,
+  reconstructSiteAtVersion,
+} from './cowVersionEngine';
 import {
   BLOG_LAYOUT_STYLES,
   BUILDER_LAYOUT_STYLES,
@@ -946,29 +966,33 @@ test('Brevo abuse mailer sanitizes HTML/headers, builds escalation + reporter re
   assert.equal(unconfigured.reporterReceiptSent, false);
 });
 
-test('expanded template catalogs provide 20 templates + 5 theme presets per service (60 total) with strict cross-service isolation', () => {
+test('expanded template catalogs provide 40 templates + 5 theme presets + 8 canonical categories per service (120 total) with strict cross-service isolation', () => {
   const builderTemplates = getTemplatesForService('builder');
   const businessTemplates = getTemplatesForService('business');
   const blogTemplates = getTemplatesForService('blog');
 
-  assert.equal(builderTemplates.length, 20);
-  assert.equal(businessTemplates.length, 20);
-  assert.equal(blogTemplates.length, 20);
-  assert.equal(SITE_TEMPLATES.length, 60);
+  assert.equal(builderTemplates.length, 40);
+  assert.equal(businessTemplates.length, 40);
+  assert.equal(blogTemplates.length, 40);
+  assert.equal(SITE_TEMPLATES.length, 120);
 
   // Unique IDs across entire catalog and strict service ownership
   const allIds = new Set(SITE_TEMPLATES.map((t) => t.id));
-  assert.equal(allIds.size, 60);
+  assert.equal(allIds.size, 120);
   assert.ok(builderTemplates.every((t) => t.service === 'builder'));
   assert.ok(businessTemplates.every((t) => t.service === 'business'));
   assert.ok(blogTemplates.every((t) => t.service === 'blog'));
 
-  // Per-service theme presets are isolated (5 each, no cross-service leakage)
+  // Per-service theme presets are isolated (5 each) and canonical categories are consolidated to 8
   for (const svc of ['builder', 'business', 'blog'] as const) {
     const presets = getThemePresetsForService(svc);
     assert.equal(presets.length, 5);
     assert.ok(presets.every((p) => p.service === svc));
-    assert.ok(getTemplateCategoriesForService(svc).length >= 6);
+    const cats = getTemplateCategoriesForService(svc);
+    assert.equal(cats.length, 8);
+    const counts = getTemplateCategoryCounts(getTemplatesForService(svc));
+    const totalCounted = Object.values(counts).reduce((acc, c) => acc + c, 0);
+    assert.equal(totalCounted, 40);
   }
 
   // Cross-service template lookups must return null
@@ -3919,14 +3943,14 @@ test('v0.7.6-dev: Draft preview access control prevents anonymous/non-owner leak
   assert.ok(CHANGELOG_ENTRIES.some((e) => e.version === 'v0.7.6-dev'));
 });
 
-test('v0.7.7-dev template gallery filterTemplatesCatalog & buildTemplatePreviewSite cover all 60 templates across 3 services', () => {
+test('v0.7.7-dev template gallery filterTemplatesCatalog & buildTemplatePreviewSite cover all 120 templates across 3 services', () => {
   for (const service of ['builder', 'business', 'blog'] as const) {
     const allForService = getTemplatesForService(service);
-    assert.equal(allForService.length, 20, `Expected 20 templates for ${service}`);
+    assert.equal(allForService.length, 40, `Expected 40 templates for ${service}`);
 
-    // Default filter returns all 20 templates without clipping
+    // Default filter returns all 40 templates without clipping
     const unfiltered = filterTemplatesCatalog(allForService);
-    assert.equal(unfiltered.length, 20);
+    assert.equal(unfiltered.length, 40);
 
     // Filter by each styleFamily matches exact count
     for (const family of [
@@ -5325,6 +5349,332 @@ test('Rule-aware subdomain suggestion suppression hides suggestions for abuse/im
     'kopi-nusantara-hub',
   ]);
 });
+
+test('Anti-Impersonation Guard blocks Indonesian ministries, state institutions (DPR/KPU/Bawaslu), and national public figures with ZERO suggestions', () => {
+  const blockedGovCases = [
+    'dpr',
+    'dpr-ri',
+    'mpr',
+    'kpu',
+    'bawaslu',
+    'kpk',
+    'kemnaker',
+    'kemkes',
+    'kemenkeu',
+    'kemendikbud',
+    'bmkg',
+    'bpom',
+  ];
+  for (const slug of blockedGovCases) {
+    const guard = checkReservedSubdomainGuard(slug, 'kaca.blog');
+    assert.equal(guard.reserved, true, `${slug} must be blocked`);
+    assert.equal(
+      shouldSuppressSubdomainSuggestions(guard.ruleId),
+      true,
+      `${slug} (${guard.ruleId}) must suppress alternative suggestions`
+    );
+    const fastPath = evaluateSubdomainFastPathGuard({ slug, rootDomain: 'kaca.blog' });
+    assert.ok(fastPath);
+    assert.equal(fastPath?.status, 'reserved');
+    assert.deepEqual(fastPath?.suggestions, [], `${slug} must return ZERO suggestions`);
+  }
+
+  const blockedFigureCases = [
+    'prabowo',
+    'prabowo-official',
+    'jokowi',
+    'megawati',
+    'soekarno',
+    'habibie',
+    'gibran',
+    'anies',
+    'ganjar',
+  ];
+  for (const slug of blockedFigureCases) {
+    const guard = checkReservedSubdomainGuard(slug, 'kaca.blog');
+    assert.equal(guard.reserved, true, `${slug} must be blocked`);
+    assert.equal(guard.ruleId, 'public_figure_impersonation');
+    assert.equal(shouldSuppressSubdomainSuggestions(guard.ruleId), true);
+    const fastPath = evaluateSubdomainFastPathGuard({ slug, rootDomain: 'kaca.blog' });
+    assert.ok(fastPath);
+    assert.deepEqual(fastPath?.suggestions, [], `${slug} must return ZERO suggestions`);
+  }
+});
+
+test('Template Catalog 5-step pagination and See All handle 40 templates per service cleanly', () => {
+  const bizAll = getTemplatesForService('business');
+  assert.equal(bizAll.length, 40);
+
+  const page1 = paginateTemplatesCatalog(bizAll, { page: 1, pageSize: 5, showAll: false });
+  assert.equal(page1.items.length, 5);
+  assert.equal(page1.totalItems, 40);
+  assert.equal(page1.totalPages, 8);
+  assert.equal(page1.hasPrevPage, false);
+  assert.equal(page1.hasNextPage, true);
+
+  const page2 = paginateTemplatesCatalog(bizAll, { page: 2, pageSize: 5, showAll: false });
+  assert.equal(page2.items.length, 5);
+  assert.notEqual(page2.items[0].id, page1.items[0].id);
+  assert.equal(page2.hasPrevPage, true);
+
+  const page15 = paginateTemplatesCatalog(bizAll, { page: 1, pageSize: 15, showAll: false });
+  assert.equal(page15.items.length, 15);
+  assert.equal(page15.totalPages, 3);
+
+  const seeAll = paginateTemplatesCatalog(bizAll, { page: 1, pageSize: 5, showAll: true });
+  assert.equal(seeAll.items.length, 40);
+  assert.equal(seeAll.totalPages, 1);
+  assert.equal(seeAll.hasNextPage, false);
+});
+
+test('Code Studio Virtual File Tree: 2-way Block<->Code sync, 3-way explicit mode switch, sparse overrides, and Find & Replace', () => {
+  const site: SiteProject = {
+    id: 'site_vfs_test',
+    name: 'Studio Kreatif Nusantara',
+    service: 'builder',
+    accountMode: 'personal',
+    slug: 'studio-kreatif',
+    rootDomain: 'orgz.top',
+    hostname: 'studio-kreatif.orgz.top',
+    status: 'draft',
+    ownerEmail: 'dev@vz.gay',
+    seoTitle: 'Studio Kreatif',
+    seoDescription: 'Portofolio kreatif.',
+    theme: {
+      accentHex: '#2563EB',
+      surfaceMode: 'light',
+      fontStyle: 'modern',
+      borderRadius: 'medium',
+    },
+    blocks: [
+      {
+        id: 'blk_hero_1',
+        type: 'hero',
+        visible: true,
+        eyebrow: 'STUDIO',
+        heading: 'Bangun Situs Modern',
+        subheading: 'Cepat, ringan, dan terstruktur.',
+        ctaLabel: 'Mulai',
+        ctaHref: '#start',
+      },
+      {
+        id: 'blk_cta_2',
+        type: 'cta',
+        visible: true,
+        heading: 'Siap Kolaborasi?',
+        subheading: 'Hubungi tim kami sekarang.',
+      },
+    ],
+    posts: [],
+    products: [],
+    webhookEnabled: false,
+    webhookTokenPreview: 'vzb_***vfs',
+    rssEnabled: false,
+    monthlyViews: 0,
+    createdAt: '2026-11-29T00:00:00.000Z',
+    updatedAt: '2026-11-29T00:00:00.000Z',
+    publishedAt: null,
+  };
+
+  // 1. Virtual File Tree generates deterministic explorer files including .jsonl.txt manifest & per-block files
+  const vfs = buildSiteVirtualFileTree(site);
+  assert.ok(vfs.files.some((f) => f.path === 'src/pages/index.html'));
+  assert.ok(vfs.files.some((f) => f.path === 'src/styles/theme.css'));
+  assert.ok(vfs.files.some((f) => f.path === 'src/scripts/main.js'));
+  assert.ok(vfs.files.some((f) => f.path === 'config/site.manifest.jsonl.txt'));
+  const heroFile = vfs.files.find((f) => f.blockId === 'blk_hero_1');
+  assert.ok(heroFile, 'Block file should appear in Explorer tree');
+
+  // 2. Editing a block file syncs bidirectionally back into site.blocks without wiping other blocks!
+  const editedHeroHtml = heroFile!.content.replace('Bangun Situs Modern', 'Bangun Produk Hebat');
+  const afterBlockEdit = applyVirtualFileEditToSite(site, heroFile!.path, editedHeroHtml);
+  assert.equal(afterBlockEdit.blocks.length, 2);
+  assert.equal(afterBlockEdit.blocks[0].heading, 'Bangun Produk Hebat');
+  assert.equal(afterBlockEdit.blocks[1].heading, 'Siap Kolaborasi?');
+
+  // 3. Switching to Hybrid mode & adding custom HTML preserves existing visual blocks (fixes Block -> Code -> Block overwrite!)
+  const hybridSite = switchSiteCodeEditMode(afterBlockEdit, 'hybrid_tree');
+  assert.equal(hybridSite.customCode?.editMode, 'hybrid_tree');
+  assert.equal(hybridSite.customCode?.fullPageMode, false);
+  assert.equal(hybridSite.blocks.length, 2);
+
+  // 4. Adding a custom override file stores only sparse delta bytes
+  const withCustomFile = applyVirtualFileEditToSite(
+    hybridSite,
+    'src/components/promo-banner.html',
+    '<div class="promo">Diskon 25%</div>'
+  );
+  assert.equal(
+    withCustomFile.customCode?.fileOverrides?.['src/components/promo-banner.html'],
+    '<div class="promo">Diskon 25%</div>'
+  );
+  const vfsWithCustom = buildSiteVirtualFileTree(withCustomFile);
+  assert.ok(vfsWithCustom.incrementalOverrideBytes < vfsWithCustom.masterBytes);
+
+  // 5. Deleting custom override cleans up sparse override cleanly
+  const afterDelete = deleteVirtualCustomFile(withCustomFile, 'src/components/promo-banner.html');
+  assert.equal(afterDelete.customCode?.fileOverrides?.['src/components/promo-banner.html'], undefined);
+
+  // 6. Explicit switch to Pure Code DIY clears template attachment and activates fullPageMode
+  const pureCodeSite = switchSiteCodeEditMode(afterBlockEdit, 'pure_code');
+  assert.equal(pureCodeSite.customCode?.editMode, 'pure_code');
+  assert.equal(pureCodeSite.customCode?.fullPageMode, true);
+  assert.equal(pureCodeSite.creationMode, 'scratch_code');
+
+  // 7. Find & Replace across single file and entire Virtual File Tree
+  const matches = findMatchesInText('Halo Dunia, halo dunia!', 'dunia', {
+    caseSensitive: false,
+    wholeWord: true,
+    useRegex: false,
+  });
+  assert.equal(matches.length, 2);
+
+  const replaced = replaceInText('Halo Dunia, halo dunia!', 'dunia', 'Nusantara', {
+    caseSensitive: false,
+    wholeWord: true,
+    useRegex: false,
+    replaceAll: true,
+  });
+  assert.equal(replaced.replacedCount, 2);
+  assert.equal(replaced.nextContent, 'Halo Nusantara, halo Nusantara!');
+
+  const treeHits = findMatchesAcrossVirtualFiles(vfsWithCustom.files, 'Diskon 25%', {
+    caseSensitive: true,
+    wholeWord: false,
+    useRegex: false,
+  });
+  assert.equal(treeHits.length, 1);
+  assert.equal(treeHits[0].path, 'src/components/promo-banner.html');
+});
+
+test('Btrfs-style CoW Version Engine: incremental delta storage, rapid autosave coalescing, Gzip archival, and multi-version reconstruction', async () => {
+  const baseSite: SiteProject = {
+    id: 'site_cow_test',
+    name: 'Toko Kopi CoW',
+    service: 'business',
+    accountMode: 'business',
+    slug: 'toko-kopi-cow',
+    rootDomain: 'jajanan.online',
+    hostname: 'toko-kopi-cow.jajanan.online',
+    status: 'draft',
+    ownerEmail: 'owner@vz.gay',
+    seoTitle: 'Toko Kopi CoW',
+    seoDescription: 'Kopi pilihan Nusantara.',
+    theme: {
+      accentHex: '#0F766E',
+      surfaceMode: 'light',
+      fontStyle: 'modern',
+      borderRadius: 'medium',
+    },
+    blocks: [
+      {
+        id: 'blk_1',
+        type: 'hero',
+        visible: true,
+        heading: 'Versi Pertama',
+        subheading: 'Baseline v1',
+      },
+    ],
+    posts: [],
+    products: [],
+    webhookEnabled: false,
+    webhookTokenPreview: 'vzb_***cow',
+    rssEnabled: false,
+    monthlyViews: 0,
+    createdAt: '2026-11-29T01:00:00.000Z',
+    updatedAt: '2026-11-29T01:00:00.000Z',
+    publishedAt: null,
+  };
+
+  let history = initializeSiteCowHistory(baseSite, 'owner@vz.gay', '2026-11-29T01:00:00.000Z');
+  assert.equal(history.latestVersion, 1);
+  assert.equal(history.revisions.length, 1);
+
+  // Commit v2 (block heading changed)
+  const v2Site: SiteProject = {
+    ...baseSite,
+    blocks: [{ ...baseSite.blocks[0], heading: 'Versi Kedua' }],
+  };
+  const c2 = await commitSiteCowRevision(history, v2Site, {
+    actorEmail: 'owner@vz.gay',
+    actionType: 'blocks_updated',
+    summary: 'Ubah judul hero ke Versi Kedua',
+    nowIso: '2026-11-29T01:01:00.000Z',
+  });
+  assert.equal(c2.committed, true);
+  assert.equal(c2.coalesced, false);
+  history = c2.history;
+  assert.equal(history.latestVersion, 2);
+
+  // Rapid autosave within 5 seconds of v2 -> coalesces into v2 instead of bloating revisions!
+  const v2CoalescedSite: SiteProject = {
+    ...v2Site,
+    blocks: [{ ...v2Site.blocks[0], heading: 'Versi Kedua (Revisi Cepat)' }],
+  };
+  const c2Fast = await commitSiteCowRevision(history, v2CoalescedSite, {
+    actorEmail: 'owner@vz.gay',
+    actionType: 'blocks_updated',
+    summary: 'Autosave cepat judul hero',
+    nowIso: '2026-11-29T01:01:05.000Z',
+  });
+  assert.equal(c2Fast.committed, true);
+  assert.equal(c2Fast.coalesced, true);
+  history = c2Fast.history;
+  assert.equal(history.latestVersion, 2);
+  assert.equal(history.revisions[1].coalescedCount, 2);
+
+  // Commit v3..v8 spaced apart by 2 minutes each so we can test Gzip cold archiving
+  let rollingSite = v2CoalescedSite;
+  for (let v = 3; v <= 8; v++) {
+    rollingSite = {
+      ...rollingSite,
+      seoTitle: `Toko Kopi CoW — Edisi ${v}`,
+      blocks: [{ ...rollingSite.blocks[0], heading: `Heading Edisi ${v}` }],
+    };
+    const commitRes = await commitSiteCowRevision(history, rollingSite, {
+      actorEmail: 'owner@vz.gay',
+      actionType: 'blocks_updated',
+      summary: `Pembaruan edisi ${v}`,
+      nowIso: new Date(Date.parse('2026-11-29T01:00:00.000Z') + v * 120_000).toISOString(),
+    });
+    history = commitRes.history;
+  }
+  assert.equal(history.latestVersion, 8);
+  assert.ok(history.totalStoredBytes < history.totalRawBytes, 'CoW deltas must save space vs raw snapshots');
+
+  // Archive cold revisions keeping only latest 3 hot -> v2..v5 move into Gzip R2 chunk
+  const archived = await archiveColdCowRevisions(history, {
+    keepHotCount: 3,
+    embedInlineFallback: true,
+    nowIso: '2026-11-29T02:00:00.000Z',
+  });
+  assert.ok(archived.createdChunk, 'Should create a Gzip archive chunk for cold revisions');
+  assert.ok(archived.gzipBytes && archived.gzipBytes.byteLength > 0);
+  history = archived.history;
+
+  // Verify Gzip roundtrip helper directly
+  const sampleText = 'VZ Builder CoW Gzip Test '.repeat(40);
+  const gz = await gzipStringToBytes(sampleText);
+  assert.ok(gz.byteLength < sampleText.length);
+  assert.equal(await gunzipBytesToString(gz), sampleText);
+
+  // Reconstruct v1, archived v4 (inside Gzip chunk), and latest v8 accurately
+  const reconV1 = await reconstructSiteAtVersion(history, 1, rollingSite);
+  assert.equal(reconV1.blocks[0].heading, 'Versi Pertama');
+
+  const reconV4 = await reconstructSiteAtVersion(history, 4, rollingSite);
+  assert.equal(reconV4.blocks[0].heading, 'Heading Edisi 4');
+  assert.equal(reconV4.seoTitle, 'Toko Kopi CoW — Edisi 4');
+
+  const reconV8 = await reconstructSiteAtVersion(history, 8, rollingSite);
+  assert.equal(reconV8.blocks[0].heading, 'Heading Edisi 8');
+
+  // Diff helper describes exact field changes between v1 and v4
+  const diff = describeSiteDiff(reconV1, reconV4);
+  assert.ok(diff.some((d) => d.field === 'seoTitle'));
+  assert.ok(diff.some((d) => d.field === 'blocks'));
+});
+
 
 
 

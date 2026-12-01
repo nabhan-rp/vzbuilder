@@ -6,6 +6,13 @@ import {
   EXTRA_BUILDER_TEMPLATES,
   EXTRA_BUSINESS_TEMPLATES,
 } from './creativeTemplates';
+import {
+  CANONICAL_TEMPLATE_CATEGORIES,
+  EXPANDED_BLOG_TEMPLATES,
+  EXPANDED_BUILDER_TEMPLATES,
+  EXPANDED_BUSINESS_TEMPLATES,
+  normalizeTemplateCategory,
+} from './expandedTemplates';
 import type {
   AdvancedDesignConfig,
   BlogLayoutStyle,
@@ -393,6 +400,9 @@ export const DEFAULT_CUSTOM_CODE: CustomCodeConfig = {
   headMeta: '',
   sandboxHeightPx: 320,
   fullPageMode: false,
+  editMode: 'visual_blocks',
+  fileOverrides: {},
+  customHtmlPlacement: 'after_blocks',
 };
 
 export function sanitizeCustomCode(
@@ -400,6 +410,34 @@ export function sanitizeCustomCode(
   fallback: CustomCodeConfig = DEFAULT_CUSTOM_CODE
 ): CustomCodeConfig {
   if (!input) return { ...fallback };
+  const rawOverrides =
+    input.fileOverrides && typeof input.fileOverrides === 'object'
+      ? input.fileOverrides
+      : fallback.fileOverrides ?? {};
+  const cleanOverrides: Record<string, string> = {};
+  for (const [rawKey, rawVal] of Object.entries(rawOverrides).slice(0, 32)) {
+    const cleanKey = rawKey
+      .trim()
+      .replace(/^\/+/, '')
+      .replace(/\.\.+/g, '')
+      .replace(/[^a-zA-Z0-9_./-]/g, '')
+      .slice(0, 96);
+    if (!cleanKey || typeof rawVal !== 'string') continue;
+    cleanOverrides[cleanKey] = rawVal.slice(0, 20_000);
+  }
+  const fullPageMode =
+    typeof input.fullPageMode === 'boolean'
+      ? input.fullPageMode
+      : (fallback.fullPageMode ?? false);
+  const editMode =
+    input.editMode === 'visual_blocks' ||
+    input.editMode === 'hybrid_tree' ||
+    input.editMode === 'pure_code'
+      ? input.editMode
+      : fullPageMode
+        ? 'pure_code'
+        : fallback.editMode ?? (input.enabled ? 'hybrid_tree' : 'visual_blocks');
+
   return {
     enabled: typeof input.enabled === 'boolean' ? input.enabled : fallback.enabled,
     html: typeof input.html === 'string' ? input.html.slice(0, 30_000) : fallback.html,
@@ -413,10 +451,14 @@ export function sanitizeCustomCode(
       typeof input.sandboxHeightPx === 'number' && Number.isFinite(input.sandboxHeightPx)
         ? Math.max(120, Math.min(1600, Math.floor(input.sandboxHeightPx)))
         : fallback.sandboxHeightPx,
-    fullPageMode:
-      typeof input.fullPageMode === 'boolean'
-        ? input.fullPageMode
-        : (fallback.fullPageMode ?? false),
+    fullPageMode,
+    editMode,
+    fileOverrides: cleanOverrides,
+    customHtmlPlacement:
+      input.customHtmlPlacement === 'before_blocks' ||
+      input.customHtmlPlacement === 'after_blocks'
+        ? input.customHtmlPlacement
+        : (fallback.customHtmlPlacement ?? 'after_blocks'),
   };
 }
 
@@ -703,7 +745,8 @@ function makeBlockId(prefix: string, idx: number): string {
 // VZ WEB BUILDER TEMPLATES (8 Curated Templates — builder.vz.gay)
 // =============================================================================
 
-export const BUILDER_TEMPLATES: readonly BuilderSiteTemplate[] = [
+export const BUILDER_TEMPLATES: readonly BuilderSiteTemplate[] = (
+  [
   {
     id: 'builder-agency-launch',
     service: 'builder',
@@ -1701,13 +1744,19 @@ export const BUILDER_TEMPLATES: readonly BuilderSiteTemplate[] = [
     ],
   },
   ...EXTRA_BUILDER_TEMPLATES,
-];
+  ...EXPANDED_BUILDER_TEMPLATES,
+] as readonly BuilderSiteTemplate[]
+).map((tpl) => ({
+  ...tpl,
+  category: normalizeTemplateCategory('builder', tpl.category),
+}));
 
 // =============================================================================
 // VZ BUSINESS MARKETPLACE TEMPLATES (8 Curated Templates — business.vz.gay)
 // =============================================================================
 
-export const BUSINESS_TEMPLATES: readonly BusinessSiteTemplate[] = [
+export const BUSINESS_TEMPLATES: readonly BusinessSiteTemplate[] = (
+  [
   {
     id: 'biz-kuliner-store',
     service: 'business',
@@ -2406,13 +2455,19 @@ export const BUSINESS_TEMPLATES: readonly BusinessSiteTemplate[] = [
     ],
   },
   ...EXTRA_BUSINESS_TEMPLATES,
-];
+  ...EXPANDED_BUSINESS_TEMPLATES,
+] as readonly BusinessSiteTemplate[]
+).map((tpl) => ({
+  ...tpl,
+  category: normalizeTemplateCategory('business', tpl.category),
+}));
 
 // =============================================================================
 // GO-BLOG TEMPLATES (8 Curated Templates — go-blog.vz.gay)
 // =============================================================================
 
-export const BLOG_TEMPLATES: readonly BlogSiteTemplate[] = [
+export const BLOG_TEMPLATES: readonly BlogSiteTemplate[] = (
+  [
   {
     id: 'blog-editorial-magazine',
     service: 'blog',
@@ -2952,10 +3007,15 @@ export const BLOG_TEMPLATES: readonly BlogSiteTemplate[] = [
     ],
   },
   ...EXTRA_BLOG_TEMPLATES,
-];
+  ...EXPANDED_BLOG_TEMPLATES,
+] as readonly BlogSiteTemplate[]
+).map((tpl) => ({
+  ...tpl,
+  category: normalizeTemplateCategory('blog', tpl.category),
+}));
 
 // =============================================================================
-// ISOLATED SERVICE REGISTRY & HELPERS
+// ISOLATED SERVICE REGISTRY & HELPERS (120 Total: 40 per service)
 // =============================================================================
 
 export const SERVICE_TEMPLATES: {
@@ -2981,15 +3041,89 @@ export function getTemplatesForService(
 }
 
 export function getTemplateCategoriesForService(service: ServiceType): string[] {
-  const seen = new Set<string>();
-  const categories: string[] = [];
-  for (const tpl of SERVICE_TEMPLATES[service]) {
-    if (!seen.has(tpl.category)) {
-      seen.add(tpl.category);
-      categories.push(tpl.category);
+  const counts = getTemplateCategoryCounts(SERVICE_TEMPLATES[service]);
+  const ordered: string[] = [];
+  for (const canonical of CANONICAL_TEMPLATE_CATEGORIES[service]) {
+    if ((counts[canonical] ?? 0) > 0) {
+      ordered.push(canonical);
     }
   }
-  return categories;
+  for (const key of Object.keys(counts)) {
+    if (!ordered.includes(key)) {
+      ordered.push(key);
+    }
+  }
+  return ordered;
+}
+
+export function getTemplateCategoryCounts(
+  templates: readonly SiteTemplateDefinition[]
+): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const tpl of templates) {
+    counts[tpl.category] = (counts[tpl.category] ?? 0) + 1;
+  }
+  return counts;
+}
+
+export const TEMPLATE_PAGE_SIZE_OPTIONS = [5, 10, 15, 20] as const;
+
+export interface TemplatePaginationOptions {
+  page?: number;
+  pageSize?: number;
+  showAll?: boolean;
+}
+
+export interface TemplatePaginationResult<T> {
+  items: T[];
+  totalItems: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  showAll: boolean;
+  startIndex: number;
+  endIndex: number;
+  hasNextPage: boolean;
+  hasPrevPage: boolean;
+}
+
+export function paginateTemplatesCatalog<T>(
+  templates: readonly T[],
+  options: TemplatePaginationOptions = {}
+): TemplatePaginationResult<T> {
+  const totalItems = templates.length;
+  const showAll = Boolean(options.showAll);
+  const safePageSize = Math.max(5, Math.floor(options.pageSize ?? 5));
+  if (showAll) {
+    return {
+      items: [...templates],
+      totalItems,
+      page: 1,
+      pageSize: totalItems || safePageSize,
+      totalPages: 1,
+      showAll: true,
+      startIndex: totalItems > 0 ? 1 : 0,
+      endIndex: totalItems,
+      hasNextPage: false,
+      hasPrevPage: false,
+    };
+  }
+  const totalPages = Math.max(1, Math.ceil(totalItems / safePageSize));
+  const safePage = Math.max(1, Math.min(totalPages, Math.floor(options.page ?? 1)));
+  const offset = (safePage - 1) * safePageSize;
+  const items = templates.slice(offset, offset + safePageSize);
+  return {
+    items,
+    totalItems,
+    page: safePage,
+    pageSize: safePageSize,
+    totalPages,
+    showAll: false,
+    startIndex: totalItems > 0 ? offset + 1 : 0,
+    endIndex: Math.min(totalItems, offset + items.length),
+    hasNextPage: safePage < totalPages,
+    hasPrevPage: safePage > 1,
+  };
 }
 
 export function findTemplateForService(
@@ -3050,9 +3184,15 @@ export function applyTemplateToSite(
       showSiteHeader: true,
       showSiteFooter: true,
     },
-    customCode: prevCode.fullPageMode
-      ? { ...prevCode, fullPageMode: false }
-      : site.customCode,
+    customCode:
+      prevCode.fullPageMode || prevCode.editMode === 'pure_code'
+        ? { ...prevCode, fullPageMode: false, editMode: 'visual_blocks' }
+        : site.customCode
+          ? {
+              ...prevCode,
+              editMode: prevCode.enabled ? 'hybrid_tree' : 'visual_blocks',
+            }
+          : undefined,
     blocks:
       mode === 'style_only' && site.blocks.length > 0
         ? site.blocks
@@ -3122,10 +3262,12 @@ export function detachTemplateToScratch(
             ...prevCode,
             enabled: true,
             fullPageMode: true,
+            editMode: 'pure_code',
           }
         : {
             ...prevCode,
             fullPageMode: false,
+            editMode: 'visual_blocks',
           },
     blocks: clearBlocks ? [] : site.blocks,
     updatedAt: new Date().toISOString(),

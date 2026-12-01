@@ -52,6 +52,7 @@ export function getAuditActionLabel(actionType: AuditActionType, lang: Language 
     addons_updated: { id: 'Modul Situs Diperbarui', en: 'Site Add-ons Updated' },
     content_imported: { id: 'Konten Diimpor', en: 'Content Imported' },
     backup_restored: { id: 'Cadangan Dipulihkan', en: 'Backup Restored' },
+    version_restored: { id: 'Versi Situs Dipulihkan', en: 'Version Restored' },
     domain_updated: { id: 'Subdomain Diperbarui', en: 'Domain Updated' },
     ownership_transfer_initiated: {
       id: 'Transfer Kepemilikan Diajukan',
@@ -85,6 +86,7 @@ export function getAuditActionCategory(
     case 'addons_updated':
     case 'content_imported':
     case 'backup_restored':
+    case 'version_restored':
       return 'content';
     case 'template_changed':
       return 'design';

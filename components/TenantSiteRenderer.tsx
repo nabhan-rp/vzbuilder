@@ -1637,10 +1637,27 @@ export function TenantSiteRenderer({
     <>
       {renderAdsForPlacement('in_content')}
       {renderAdsForPlacement('post_footer')}
-      {site.customCode?.enabled &&
-        (site.customCode.html.trim() ||
-          site.customCode.css.trim() ||
-          site.customCode.js.trim()) && (
+      {(() => {
+        const overrides = site.customCode?.fileOverrides ?? {};
+        const extraHtml = Object.entries(overrides)
+          .filter(([k]) => k.endsWith('.html'))
+          .map(([, v]) => v)
+          .join('\n');
+        const extraCss = Object.entries(overrides)
+          .filter(([k]) => k.endsWith('.css'))
+          .map(([, v]) => v)
+          .join('\n');
+        const extraJs = Object.entries(overrides)
+          .filter(([k]) => k.endsWith('.js'))
+          .map(([, v]) => v)
+          .join('\n');
+        const mergedHtml = [site.customCode?.html ?? '', extraHtml].filter(Boolean).join('\n');
+        const mergedCss = [site.customCode?.css ?? '', extraCss].filter(Boolean).join('\n');
+        const mergedJs = [site.customCode?.js ?? '', extraJs].filter(Boolean).join('\n');
+        if (!site.customCode?.enabled || (!mergedHtml.trim() && !mergedCss.trim() && !mergedJs.trim())) {
+          return null;
+        }
+        return (
           <section
             aria-label="Komponen Kode Kustom Terisolasi"
             className={`overflow-hidden ${radiusClass} ${cardSurfaceClass}`}
@@ -1650,16 +1667,19 @@ export function TenantSiteRenderer({
               title={`Kode Kustom ${site.name}`}
               sandbox="allow-scripts"
               srcDoc={buildSandboxedCodeSrcDoc({
-                html: site.customCode.html,
-                css: site.customCode.css,
-                js: site.customCode.js,
+                html: mergedHtml,
+                css: mergedCss,
+                js: mergedJs,
                 channelId: `tenant_${site.id}`,
+                surfaceMode: site.theme.surfaceMode,
+                accentHex: accent,
               })}
               style={{ height: `${site.customCode.sandboxHeightPx || 320}px` }}
               className="w-full block bg-transparent"
             />
           </section>
-        )}
+        );
+      })()}
       <SitePublicOptInWidgets
         site={site}
         accent={accent}
@@ -2068,9 +2088,30 @@ export function TenantSiteRenderer({
                 title={`Kanvas DIY ${site.name}`}
                 sandbox="allow-scripts"
                 srcDoc={buildSandboxedCodeSrcDoc({
-                  html: site.customCode?.html ?? '',
-                  css: site.customCode?.css ?? '',
-                  js: site.customCode?.js ?? '',
+                  html: [
+                    site.customCode?.html ?? '',
+                    ...Object.entries(site.customCode?.fileOverrides ?? {})
+                      .filter(([k]) => k.endsWith('.html'))
+                      .map(([, v]) => v),
+                  ]
+                    .filter(Boolean)
+                    .join('\n'),
+                  css: [
+                    site.customCode?.css ?? '',
+                    ...Object.entries(site.customCode?.fileOverrides ?? {})
+                      .filter(([k]) => k.endsWith('.css'))
+                      .map(([, v]) => v),
+                  ]
+                    .filter(Boolean)
+                    .join('\n'),
+                  js: [
+                    site.customCode?.js ?? '',
+                    ...Object.entries(site.customCode?.fileOverrides ?? {})
+                      .filter(([k]) => k.endsWith('.js'))
+                      .map(([, v]) => v),
+                  ]
+                    .filter(Boolean)
+                    .join('\n'),
                   channelId: `tenant_diy_${site.id}`,
                   surfaceMode: site.theme.surfaceMode,
                   accentHex: accent,

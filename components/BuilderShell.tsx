@@ -44,6 +44,7 @@ import type {
   PortalHost,
   ServiceType,
   ShortlinkEntry,
+  SiteCowVersionHistory,
   SiteMediaAsset,
   SiteProject,
   SiteStatus,
@@ -66,6 +67,7 @@ import { RecycleBinView } from './RecycleBinView';
 import { ServiceHealthView } from './ServiceHealthView';
 import { ShortlinkModal, type ShortlinkModalTarget } from './ShortlinkModal';
 import { Sidebar } from './Sidebar';
+import { SiteVersionHistoryModal } from './SiteVersionHistoryModal';
 import { TenantSiteRenderer } from './TenantSiteRenderer';
 import { TopBar } from './TopBar';
 import { VisualBuilder } from './VisualBuilder';
@@ -202,6 +204,18 @@ export function BuilderShell({
   const [authOpen, setAuthOpen] = useState(false);
   const [firstLoginConsentEmail, setFirstLoginConsentEmail] = useState<string | null>(null);
   const [shortlinkTarget, setShortlinkTarget] = useState<ShortlinkModalTarget | null>(null);
+
+  // Per-site Undo/Redo history stacks (bounded to 40 steps) + Btrfs CoW Version History state
+  const [undoStacks, setUndoStacks] = useState<
+    Record<string, { past: SiteProject[]; future: SiteProject[] }>
+  >({});
+  const [cowHistories, setCowHistories] = useState<Record<string, SiteCowVersionHistory>>(
+    () => initialData.cowVersionHistories ?? {}
+  );
+  const [versionHistoryOpen, setVersionHistoryOpen] = useState(false);
+  const [loadingVersionHistory, setLoadingVersionHistory] = useState(false);
+  const [restoringVersion, setRestoringVersion] = useState(false);
+  const [creatingCheckpoint, setCreatingCheckpoint] = useState(false);
 
   const [user, setUser] = useState<AuthSessionUser>({
     isAuthenticated: false,
@@ -672,6 +686,279 @@ export function BuilderShell({
   };
 
   const activeSite = sites.find((s) => s.id === activeSiteId) ?? null;
+  const activeSiteStack = activeSite ? undoStacks[activeSite.id] : undefined;
+  const canUndoActiveSite = Boolean(activeSiteStack && activeSiteStack.past.length > 0);
+  const canRedoActiveSite = Boolean(activeSiteStack && activeSiteStack.future.length > 0);
+  const activeSiteCowHistory = activeSite ? (cowHistories[activeSite.id] ?? null) : null;
+
+  const handleSiteDraftChange = useCallback((updated: SiteProject) => {
+    setSites((prevSites) => {
+      const current = prevSites.find((s) => s.id === updated.id);
+      if (current) {
+        setUndoStacks((prevStacks) => {
+          const existing = prevStacks[updated.id] ?? { past: [], future: [] };
+          const nextPast = [...existing.past, current].slice(-40);
+          return {
+            ...prevStacks,
+            [updated.id]: { past: nextPast, future: [] },
+          };
+        });
+      }
+      return prevSites.map((s) => (s.id === updated.id ? updated : s));
+    });
+  }, []);
+
+  const handleUndoActiveSite = useCallback(() => {
+    if (!activeSite) return;
+    const siteId = activeSite.id;
+    const stack = undoStacks[siteId];
+    if (!stack || stack.past.length === 0) return;
+    const previous = stack.past[stack.past.length - 1];
+    const nextPast = stack.past.slice(0, -1);
+    const nextFuture = [activeSite, ...stack.future].slice(0, 40);
+    setUndoStacks((prev) => ({
+      ...prev,
+      [siteId]: { past: nextPast, future: nextFuture },
+    }));
+    setSites((prev) => prev.map((s) => (s.id === siteId ? previous : s)));
+  }, [activeSite, undoStacks]);
+
+  const handleRedoActiveSite = useCallback(() => {
+    if (!activeSite) return;
+    const siteId = activeSite.id;
+    const stack = undoStacks[siteId];
+    if (!stack || stack.future.length === 0) return;
+    const nextSnapshot = stack.future[0];
+    const nextFuture = stack.future.slice(1);
+    const nextPast = [...stack.past, activeSite].slice(-40);
+    setUndoStacks((prev) => ({
+      ...prev,
+      [siteId]: { past: nextPast, future: nextFuture },
+    }));
+    setSites((prev) => prev.map((s) => (s.id === siteId ? nextSnapshot : s)));
+  }, [activeSite, undoStacks]);
+
+  // Global keyboard shortcuts Ctrl+Z / Ctrl+Y / Cmd+Shift+Z for editor canvas Undo/Redo
+  useEffect(() => {
+    if (activeView !== 'editor' || !activeSite) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || target?.isContentEditable) {
+        return;
+      }
+      if (!(event.ctrlKey || event.metaKey)) return;
+      const key = event.key.toLowerCase();
+      if (key === 'z' && !event.shiftKey) {
+        if (canUndoActiveSite) {
+          event.preventDefault();
+          handleUndoActiveSite();
+        }
+      } else if (key === 'y' || (key === 'z' && event.shiftKey)) {
+        if (canRedoActiveSite) {
+          event.preventDefault();
+          handleRedoActiveSite();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    activeView,
+    activeSite,
+    canUndoActiveSite,
+    canRedoActiveSite,
+    handleUndoActiveSite,
+    handleRedoActiveSite,
+  ]);
+
+  const fetchSiteCowHistory = useCallback(
+    async (siteId: string) => {
+      setLoadingVersionHistory(true);
+      try {
+        const headers = await getAuthHeaders();
+        const res = await fetch(`/api/sites/${encodeURIComponent(siteId)}/versions`, {
+          headers,
+          credentials: 'same-origin',
+          cache: 'no-store',
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as { history?: SiteCowVersionHistory };
+        if (data.history) {
+          setCowHistories((prev) => ({ ...prev, [siteId]: data.history! }));
+        }
+      } catch {
+        // ignore transient offline error
+      } finally {
+        setLoadingVersionHistory(false);
+      }
+    },
+    [getAuthHeaders]
+  );
+
+  // Hydrate CoW version history whenever opening a site in the editor
+  useEffect(() => {
+    if (activeView !== 'editor' || !activeSiteId) return;
+    const timer = window.setTimeout(() => {
+      void fetchSiteCowHistory(activeSiteId);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [activeView, activeSiteId, fetchSiteCowHistory]);
+
+  const commitSiteCowSnapshot = useCallback(
+    async (
+      targetSite: SiteProject,
+      actionType:
+        | 'blocks_updated'
+        | 'code_updated'
+        | 'design_updated'
+        | 'template_applied'
+        | 'content_updated'
+        | 'settings_updated'
+        | 'manual_checkpoint',
+      summary: string,
+      allowCoalesce = true
+    ) => {
+      try {
+        const headers = await getAuthHeaders();
+        const res = await fetch(`/api/sites/${encodeURIComponent(targetSite.id)}/versions`, {
+          method: 'POST',
+          headers: { ...headers, 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({
+            action: 'commit',
+            actionType,
+            summary,
+            siteSnapshot: targetSite,
+            allowCoalesce,
+          }),
+        });
+        if (!res.ok) return null;
+        const data = (await res.json()) as {
+          history?: SiteCowVersionHistory;
+          committed?: boolean;
+        };
+        if (data.history) {
+          setCowHistories((prev) => ({ ...prev, [targetSite.id]: data.history! }));
+        }
+        return data;
+      } catch {
+        return null;
+      }
+    },
+    [getAuthHeaders]
+  );
+
+  const fetchSiteVersionPreview = useCallback(
+    async (versionNumber: number): Promise<SiteProject | null> => {
+      if (!activeSite) return null;
+      try {
+        const headers = await getAuthHeaders();
+        const res = await fetch(
+          `/api/sites/${encodeURIComponent(activeSite.id)}/versions?version=${encodeURIComponent(
+            String(versionNumber)
+          )}`,
+          {
+            headers,
+            credentials: 'same-origin',
+            cache: 'no-store',
+          }
+        );
+        if (!res.ok) return null;
+        const data = (await res.json()) as { reconstructedSite?: SiteProject };
+        return data.reconstructedSite ?? null;
+      } catch {
+        return null;
+      }
+    },
+    [activeSite, getAuthHeaders]
+  );
+
+  const handleRestoreSiteVersion = useCallback(
+    async (versionNumber: number) => {
+      if (!activeSite) return;
+      setRestoringVersion(true);
+      try {
+        const headers = await getAuthHeaders();
+        const res = await fetch(`/api/sites/${encodeURIComponent(activeSite.id)}/versions`, {
+          method: 'POST',
+          headers: { ...headers, 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({
+            action: 'restore',
+            targetVersion: versionNumber,
+          }),
+        });
+        const data = (await res.json()) as {
+          site?: SiteProject;
+          history?: SiteCowVersionHistory;
+          auditLog?: AutoPostLog;
+          error?: string;
+        };
+        if (!res.ok || !data.site) {
+          showToast(data.error ?? 'Gagal memulihkan versi situs.');
+          return;
+        }
+        const restoredSite = data.site;
+        setSites((prev) => prev.map((s) => (s.id === restoredSite.id ? restoredSite : s)));
+        if (data.history) {
+          setCowHistories((prev) => ({ ...prev, [restoredSite.id]: data.history! }));
+        }
+        if (data.auditLog) {
+          setLogs((prev) => appendAuditLogs(prev, [data.auditLog!]));
+        }
+        setUndoStacks((prev) => ({
+          ...prev,
+          [restoredSite.id]: {
+            past: [...(prev[restoredSite.id]?.past ?? []), activeSite].slice(-40),
+            future: [],
+          },
+        }));
+        setVersionHistoryOpen(false);
+        showToast(
+          lang === 'id'
+            ? `Situs "${restoredSite.name}" berhasil dipulihkan ke versi v${versionNumber}.`
+            : `Site "${restoredSite.name}" restored to version v${versionNumber}.`
+        );
+      } catch {
+        showToast('Kesalahan jaringan saat memulihkan versi situs.');
+      } finally {
+        setRestoringVersion(false);
+      }
+    },
+    [activeSite, getAuthHeaders, lang]
+  );
+
+  const handleCreateManualCheckpoint = useCallback(
+    async (label: string) => {
+      if (!activeSite) return;
+      setCreatingCheckpoint(true);
+      try {
+        const result = await commitSiteCowSnapshot(
+          activeSite,
+          'manual_checkpoint',
+          label,
+          false
+        );
+        if (result?.committed) {
+          showToast(
+            lang === 'id'
+              ? `Checkpoint versi v${result.history?.latestVersion ?? ''} tersimpan.`
+              : `Checkpoint v${result.history?.latestVersion ?? ''} saved.`
+          );
+        } else {
+          showToast(
+            lang === 'id'
+              ? 'Tidak ada perubahan baru dibandingkan versi terakhir.'
+              : 'No new changes since the latest version.'
+          );
+        }
+      } finally {
+        setCreatingCheckpoint(false);
+      }
+    },
+    [activeSite, commitSiteCowSnapshot, lang]
+  );
 
   const handleChangeHost = (nextHost: PortalHost) => {
     if (typeof window !== 'undefined') {
@@ -733,6 +1020,15 @@ export function BuilderShell({
       if (Array.isArray(data.auditLogs) && data.auditLogs.length > 0) {
         setLogs((prev) => appendAuditLogs(prev, data.auditLogs!));
       }
+      // Record incremental Btrfs-style CoW revision on every successful Draft Save or Publish
+      void commitSiteCowSnapshot(
+        data.site,
+        isDraft ? 'blocks_updated' : 'manual_checkpoint',
+        isDraft
+          ? `Simpan Draf (${data.site.blocks.length} blok · ${data.site.posts.length} artikel)`
+          : `Publikasi Situs (${data.site.hostname})`,
+        isDraft
+      );
       if (isDraft) {
         showToast(
           lang === 'id'
@@ -889,6 +1185,17 @@ export function BuilderShell({
           savingDraft={savingDraft}
           user={user}
           editorSidebarCollapsed={editorSidebarCollapsed}
+          canUndo={canUndoActiveSite}
+          canRedo={canRedoActiveSite}
+          currentVersionNumber={activeSiteCowHistory?.latestVersion ?? 1}
+          onUndo={handleUndoActiveSite}
+          onRedo={handleRedoActiveSite}
+          onOpenVersionHistory={() => {
+            if (activeSite) {
+              setVersionHistoryOpen(true);
+              void fetchSiteCowHistory(activeSite.id);
+            }
+          }}
           onToggleEditorSidebar={toggleEditorSidebar}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
           onChangeHost={handleChangeHost}
@@ -1118,9 +1425,7 @@ export function BuilderShell({
                 mediaSyncEpochRef.current += 1;
                 setMediaFolders(nextFolders);
               }}
-              onChangeSite={(updated) =>
-                setSites((prev) => prev.map((s) => (s.id === updated.id ? updated : s)))
-              }
+              onChangeSite={handleSiteDraftChange}
               onSaveSite={handleSaveSite}
               onSchedulePost={handleScheduleFromEditor}
               onOpenShortlink={(target) => setShortlinkTarget(target)}
@@ -1458,6 +1763,22 @@ export function BuilderShell({
         }}
         onClose={() => setShortlinkTarget(null)}
       />
+
+      {activeSite && (
+        <SiteVersionHistoryModal
+          isOpen={versionHistoryOpen}
+          lang={lang}
+          site={activeSite}
+          history={activeSiteCowHistory}
+          loading={loadingVersionHistory}
+          restoring={restoringVersion}
+          creatingCheckpoint={creatingCheckpoint}
+          onClose={() => setVersionHistoryOpen(false)}
+          onFetchVersionPreview={fetchSiteVersionPreview}
+          onRestoreVersion={handleRestoreSiteVersion}
+          onCreateCheckpoint={handleCreateManualCheckpoint}
+        />
+      )}
     </div>
   );
 }

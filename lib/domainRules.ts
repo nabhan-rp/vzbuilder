@@ -105,15 +105,34 @@ export const RESERVED_SLUGS: Readonly<Record<string, readonly string[]>> = {
     'studio', 'studios', 'porn', 'porns', 'crime', 'crimes', 'drug', 'drugs',
     'phising', 'phishing',
 
-    // Instansi Pemerintah, Militer & Layanan Publik (RI & Global)
+    // Instansi Pemerintah, Kementerian, Lembaga Negara, Militer & Layanan Publik (RI & Global)
     'gov', 'govt', 'govs', 'police', 'polices', 'polisi', 'polri',
-    'militer', 'military', 'militaries', 'tni',
-    'kominfo', 'komdigi', 'kemkominfo', 'bpjs', 'pajak', 'djp', 'coretax',
+    'militer', 'military', 'militaries', 'tni', 'tni-ad', 'tni-al', 'tni-au',
+    'presiden', 'wapres', 'istana', 'istananegara', 'setneg', 'setkab', 'kabinet', 'ri1',
+    'dpr', 'dpr-ri', 'dprri', 'mpr', 'mpr-ri', 'mprri', 'dpd', 'dpd-ri', 'dpdri',
+    'bpk', 'bpkp', 'mahkamahagung', 'mahkamah-agung', 'mahkamahkonstitusi', 'mahkamah-konstitusi',
+    'kejaksaan', 'kejagung', 'kpu', 'bawaslu', 'dkpp', 'kpk', 'ombudsman', 'komnasham', 'komnas-ham',
+    'kominfo', 'komdigi', 'kemkominfo', 'kemenkomdigi', 'kemnaker', 'kemkes', 'kemenkes',
+    'kemenkeu', 'kemendikbud', 'kemendikbudristek', 'kemdikbud', 'kemendagri', 'kemlu', 'kemenlu',
+    'kemhan', 'kemenhan', 'kemenag', 'kemenhub', 'kemensos', 'kemenkop', 'kemenkopukm',
+    'kemenpora', 'kemenparekraf', 'kemenperin', 'kemendag', 'kementan', 'kemenlhk',
+    'kemenkumham', 'kemenkum', 'kemenpan', 'kemenpanrb', 'kemendesa', 'kemenbumn',
+    'kemenpppa', 'kemenesdm', 'kemenpupr', 'kemenatr', 'kemenko', 'bappenas', 'bkpm',
+    'bnn', 'bnpt', 'bnpb', 'basarnas', 'bmkg', 'bpom', 'bps', 'brin', 'bulog', 'bssn', 'bin',
+    'bpjs', 'bpjskesehatan', 'bpjsketenagakerjaan', 'pajak', 'djp', 'coretax',
     'efaktur', 'emeterai', 'prakerja', 'bansos', 'cekbansos', 'sscasn',
-    'cpns', 'bkn', 'dukcapil', 'imigrasi', 'kpk', 'kpu', 'bawaslu',
-    'satusehat', 'pertamina', 'mypertamina', 'pln', 'pdam',
+    'cpns', 'bkn', 'dukcapil', 'imigrasi', 'satusehat', 'pertamina', 'mypertamina', 'pln', 'pdam',
     'telkom', 'telkomsel', 'indihome', 'indosat', 'smartfren',
     'kai', 'posindonesia', 'jne', 'jnt', 'sicepat', 'anteraja',
+
+    // Tokoh Publik & Pimpinan Nasional (Anti-Impersonasi)
+    'soekarno', 'sukarno', 'soeharto', 'suharto', 'habibie', 'bjhabibie',
+    'gusdur', 'abdurrahmanwahid', 'megawati', 'megawatisoekarnoputri',
+    'sby', 'susilobambangyudhoyono', 'jokowi', 'jokowidodo',
+    'prabowo', 'prabowosubianto', 'gibran', 'gibranrakabuming',
+    'anies', 'aniesbaswedan', 'ganjar', 'ganjarpranowo', 'mahfud', 'mahfudmd',
+    'kaesang', 'puan', 'puanmaharani', 'airlangga', 'srimulyani', 'erickthohir',
+    'luhut', 'bahlil', 'ahok', 'ridwankamil', 'khofifah',
 
     // Bank, Fintech, Payment, Pinjol & Kripto
     'bri', 'brimo', 'bni', 'bjb', 'bca', 'mybca', 'my-bca', 'mybank', 'my-bank',
@@ -216,6 +235,16 @@ const RESERVED_PATTERN_RULES: ReadonlyArray<{
     regex: /(wisatamasalalu|wisata-masa-lalu|wisata-masalalu|wiyataxlms|lovelogicai|omnipostai|jajanserver|narprastore|visionzinc|ciphervaultpro|inkframeflipbook|republikjomokerto)/,
     label: 'Nama proyek resmi ekosistem vz.gay dan variasinya dicadangkan oleh sistem',
   },
+  {
+    id: 'government_institution_impersonation',
+    regex: /(^|-)(dpr|dpr-ri|dprri|mpr|mpr-ri|mprri|dpd|dpd-ri|dpdri|bpk|bpkp|kpu|bawaslu|dkpp|kpk|ombudsman|komnasham|komnas-ham|mahkamahagung|mahkamah-agung|mahkamahkonstitusi|mahkamah-konstitusi|kejaksaan|kejagung|presiden|wapres|istana|istananegara|setneg|setkab|bappenas|bkpm|kemnaker|kemkes|kemenkes|kemenkeu|kemendikbud|kemendikbudristek|kemdikbud|kemendagri|kemlu|kemenlu|kemhan|kemenhan|kemenag|kemenhub|kemensos|kemenkop|kemenkopukm|kemenpora|kemenparekraf|kemenperin|kemendag|kementan|kemenlhk|kemenkumham|kemenkum|kemenpan|kemenpanrb|kemendesa|kemenbumn|kemenpppa|kemenesdm|kemenpupr|kemenatr|kemenkomdigi|kemenko|bnn|bnpt|bnpb|basarnas|bmkg|bpom|bps|brin|bulog|bssn|bin|dukcapil|imigrasi|bkn|sscasn|cpns|prakerja|satusehat|coretax|tni|polri)(-|$)/,
+    label: 'Nama lembaga tinggi negara, kementerian RI, atau instansi pemerintah tidak diperbolehkan (mencegah impersonasi resmi)',
+  },
+  {
+    id: 'public_figure_impersonation',
+    regex: /(^|-)(soekarno|sukarno|soeharto|suharto|habibie|bjhabibie|gusdur|abdurrahmanwahid|megawati|megawatisoekarnoputri|sby|susilobambangyudhoyono|jokowi|jokowidodo|prabowo|prabowosubianto|gibran|gibranrakabuming|anies|aniesbaswedan|ganjar|ganjarpranowo|mahfud|mahfudmd|kaesang|puanmaharani|airlangga|srimulyani|erickthohir|luhut|bahlil|ahok|ridwankamil|khofifah)(-|$)/,
+    label: 'Nama tokoh publik atau pimpinan nasional tidak diperbolehkan (mencegah impersonasi)',
+  },
 ];
 
 export interface ReservedGuardResult {
@@ -233,6 +262,8 @@ export const NO_SUGGESTION_RULE_IDS: ReadonlySet<string> = new Set([
   'judol_illegal_content',
   'brand_impersonation',
   'ecosystem_project_impersonation',
+  'government_institution_impersonation',
+  'public_figure_impersonation',
   'phishing_lure',
   'nested_subdomain',
   'underscore_service',

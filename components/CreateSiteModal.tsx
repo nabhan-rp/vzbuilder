@@ -4,6 +4,8 @@ import Image from 'next/image';
 import { useEffect, useState } from 'react';
 import {
   Check,
+  ChevronLeft,
+  ChevronRight,
   Code2,
   Eye,
   Layers,
@@ -27,7 +29,10 @@ import { SERVICE_BRANDS } from '@/lib/serviceBrand';
 import {
   filterTemplatesCatalog,
   getTemplateCategoriesForService,
+  getTemplateCategoryCounts,
   getTemplatesForService,
+  paginateTemplatesCatalog,
+  TEMPLATE_PAGE_SIZE_OPTIONS,
   type SiteTemplateDefinition,
 } from '@/lib/templates';
 import type {
@@ -106,6 +111,9 @@ export function CreateSiteModal({
     'all'
   );
   const [templateCategoryFilter, setTemplateCategoryFilter] = useState<string>('all');
+  const [templatePage, setTemplatePage] = useState<number>(1);
+  const [templatePageSize, setTemplatePageSize] = useState<number>(5);
+  const [showAllModalTemplates, setShowAllModalTemplates] = useState<boolean>(false);
   const [isGalleryExpanded, setIsGalleryExpanded] = useState(false);
   const [previewTemplate, setPreviewTemplate] = useState<SiteTemplateDefinition | null>(null);
 
@@ -139,6 +147,7 @@ export function CreateSiteModal({
   const domainRules = getAllowedDomainsForService(effectiveService, accountMode);
   const serviceTemplates = getTemplatesForService(effectiveService);
   const serviceCategories = getTemplateCategoriesForService(effectiveService);
+  const serviceCategoryCounts = getTemplateCategoryCounts(serviceTemplates);
   const effectiveCategoryFilter =
     templateCategoryFilter === 'all' || serviceCategories.includes(templateCategoryFilter)
       ? templateCategoryFilter
@@ -158,6 +167,12 @@ export function CreateSiteModal({
     styleFamily: templateStyleFilter,
   });
 
+  const modalPagination = paginateTemplatesCatalog(filteredTemplates, {
+    page: templatePage,
+    pageSize: templatePageSize,
+    showAll: showAllModalTemplates,
+  });
+
   const handleSelectService = (nextService: ServiceType) => {
     const nextMode: BuilderAccountMode =
       nextService === 'business' ? 'business' : 'personal';
@@ -170,6 +185,7 @@ export function CreateSiteModal({
     setTemplateSearchQuery('');
     setTemplateStyleFilter('all');
     setTemplateCategoryFilter('all');
+    setTemplatePage(1);
     setServerError(null);
   };
 
@@ -183,6 +199,7 @@ export function CreateSiteModal({
     setTemplateSearchQuery('');
     setTemplateStyleFilter('all');
     setTemplateCategoryFilter('all');
+    setTemplatePage(1);
     setServerError(null);
   };
 
@@ -617,7 +634,10 @@ export function CreateSiteModal({
                     <input
                       type="text"
                       value={templateSearchQuery}
-                      onChange={(e) => setTemplateSearchQuery(e.target.value)}
+                      onChange={(e) => {
+                        setTemplateSearchQuery(e.target.value);
+                        setTemplatePage(1);
+                      }}
                       placeholder={
                         lang === 'id'
                           ? `Cari dari ${serviceTemplates.length} template ${serviceDisplayName} (nama, kategori, bento, koran, dll.)...`
@@ -629,7 +649,10 @@ export function CreateSiteModal({
                     {templateSearchQuery && (
                       <button
                         type="button"
-                        onClick={() => setTemplateSearchQuery('')}
+                        onClick={() => {
+                          setTemplateSearchQuery('');
+                          setTemplatePage(1);
+                        }}
                         aria-label={lang === 'id' ? 'Bersihkan pencarian' : 'Clear search'}
                         className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
                       >
@@ -646,7 +669,10 @@ export function CreateSiteModal({
                     </span>
                     <button
                       type="button"
-                      onClick={() => setTemplateStyleFilter('all')}
+                      onClick={() => {
+                        setTemplateStyleFilter('all');
+                        setTemplatePage(1);
+                      }}
                       className={`px-2 py-1 rounded-md text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer border transition-colors ${
                         templateStyleFilter === 'all'
                           ? 'border-slate-900 dark:border-white bg-slate-900 dark:bg-white text-white dark:text-slate-950'
@@ -666,7 +692,10 @@ export function CreateSiteModal({
                         <button
                           key={fam.id}
                           type="button"
-                          onClick={() => setTemplateStyleFilter(fam.id)}
+                          onClick={() => {
+                            setTemplateStyleFilter(fam.id);
+                            setTemplatePage(1);
+                          }}
                           className={`px-2 py-1 rounded-md text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer border transition-colors ${
                             templateStyleFilter === fam.id
                               ? 'border-slate-900 dark:border-white bg-slate-900 dark:bg-white text-white dark:text-slate-950'
@@ -683,33 +712,39 @@ export function CreateSiteModal({
                   <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
                     <button
                       type="button"
-                      onClick={() => setTemplateCategoryFilter('all')}
+                      onClick={() => {
+                        setTemplateCategoryFilter('all');
+                        setTemplatePage(1);
+                      }}
                       className={`px-2 py-1 rounded-md text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer border transition-colors ${
                         effectiveCategoryFilter === 'all'
                           ? 'border-blue-600 bg-blue-600 text-white'
                           : 'border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#13161C] text-slate-600 dark:text-slate-300'
                       }`}
                     >
-                      {lang === 'id' ? 'Semua Kategori' : 'All Categories'}
+                      {lang === 'id' ? `Semua Kategori (${serviceTemplates.length})` : `All Categories (${serviceTemplates.length})`}
                     </button>
                     {serviceCategories.map((cat) => (
                       <button
                         key={cat}
                         type="button"
-                        onClick={() => setTemplateCategoryFilter(cat)}
-                        className={`px-2 py-1 rounded-md text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer border transition-colors ${
+                        onClick={() => {
+                          setTemplateCategoryFilter(cat);
+                          setTemplatePage(1);
+                        }}
+                        className={`px-2 py-1 rounded-md text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer border transition-colors tabular-nums ${
                           effectiveCategoryFilter === cat
                             ? 'border-blue-600 bg-blue-600 text-white'
                             : 'border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#13161C] text-slate-600 dark:text-slate-300'
                         }`}
                       >
-                        {cat}
+                        {cat} ({serviceCategoryCounts[cat] ?? 0})
                       </button>
                     ))}
                   </div>
                 </div>
 
-                {/* Scrollable Mini Template Card Grid (Never clips on small desktop or mobile viewports) */}
+                {/* Scrollable Mini Template Card Grid */}
                 {filteredTemplates.length === 0 ? (
                   <div className="p-6 rounded-lg border border-dashed border-slate-300 dark:border-[#2A303E] text-center space-y-2">
                     <p className="text-xs text-slate-600 dark:text-slate-400">
@@ -723,6 +758,7 @@ export function CreateSiteModal({
                         setTemplateSearchQuery('');
                         setTemplateStyleFilter('all');
                         setTemplateCategoryFilter('all');
+                        setTemplatePage(1);
                       }}
                       className="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-semibold cursor-pointer"
                     >
@@ -732,96 +768,184 @@ export function CreateSiteModal({
                     </button>
                   </div>
                 ) : (
-                  <div
-                    role="listbox"
-                    aria-label={
-                      lang === 'id'
-                        ? `Daftar template ${serviceDisplayName}`
-                        : `${serviceDisplayName} templates list`
-                    }
-                    className={`grid ${
-                      isGalleryExpanded
-                        ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 max-h-[420px]'
-                        : 'grid-cols-1 sm:grid-cols-2 max-h-[300px] sm:max-h-[340px]'
-                    } gap-2.5 overflow-y-auto pr-1`}
-                  >
-                    {filteredTemplates.map((tpl) => {
-                      const isSelected = tpl.id === effectiveTemplateId;
-                      return (
-                        <div
-                          key={tpl.id}
-                          role="option"
-                          aria-selected={isSelected}
-                          onClick={() => setSelectedTemplateId(tpl.id)}
-                          className={`rounded-xl border p-3 flex flex-col justify-between transition-colors cursor-pointer ${
-                            isSelected
-                              ? 'border-2 border-blue-600 bg-blue-600/5 dark:bg-blue-500/10'
-                              : 'border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] hover:border-slate-300 dark:hover:border-[#394154]'
-                          }`}
-                        >
-                          <div>
-                            <TemplateWireframePreview tpl={tpl} compact={!isGalleryExpanded} />
-                            <div className="flex items-center justify-between gap-1.5">
-                              <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                                {tpl.category} · {tpl.theme.surfaceMode}
-                              </span>
-                              {isSelected && (
-                                <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-blue-600 dark:text-blue-400 shrink-0">
-                                  <Check className="w-3 h-3" />
-                                  <span>{lang === 'id' ? 'Dipilih' : 'Selected'}</span>
+                  <div className="space-y-2.5">
+                    <div
+                      role="listbox"
+                      aria-label={
+                        lang === 'id'
+                          ? `Daftar template ${serviceDisplayName}`
+                          : `${serviceDisplayName} templates list`
+                      }
+                      className={`grid ${
+                        isGalleryExpanded
+                          ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 max-h-[420px]'
+                          : 'grid-cols-1 sm:grid-cols-2 max-h-[300px] sm:max-h-[340px]'
+                      } gap-2.5 overflow-y-auto pr-1`}
+                    >
+                      {modalPagination.items.map((tpl) => {
+                        const isSelected = tpl.id === effectiveTemplateId;
+                        return (
+                          <div
+                            key={tpl.id}
+                            role="option"
+                            aria-selected={isSelected}
+                            onClick={() => setSelectedTemplateId(tpl.id)}
+                            className={`rounded-xl border p-3 flex flex-col justify-between transition-colors cursor-pointer ${
+                              isSelected
+                                ? 'border-2 border-blue-600 bg-blue-600/5 dark:bg-blue-500/10'
+                                : 'border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] hover:border-slate-300 dark:hover:border-[#394154]'
+                            }`}
+                          >
+                            <div>
+                              <TemplateWireframePreview tpl={tpl} compact={!isGalleryExpanded} />
+                              <div className="flex items-center justify-between gap-1.5">
+                                <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                                  {tpl.category} · {tpl.theme.surfaceMode}
                                 </span>
-                              )}
+                                {isSelected && (
+                                  <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-blue-600 dark:text-blue-400 shrink-0">
+                                    <Check className="w-3 h-3" />
+                                    <span>{lang === 'id' ? 'Dipilih' : 'Selected'}</span>
+                                  </span>
+                                )}
+                              </div>
+                              <h4 className="mt-0.5 font-display text-xs font-bold text-slate-900 dark:text-white leading-snug">
+                                {tpl.name}
+                              </h4>
+                              <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-400 line-clamp-2 leading-snug">
+                                {tpl.tagline}
+                              </p>
+                              <p className="mt-1.5 font-mono text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                                {summarizeTemplateDefaults(tpl, lang)}
+                              </p>
                             </div>
-                            <h4 className="mt-0.5 font-display text-xs font-bold text-slate-900 dark:text-white leading-snug">
-                              {tpl.name}
-                            </h4>
-                            <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-400 line-clamp-2 leading-snug">
-                              {tpl.tagline}
-                            </p>
-                            <p className="mt-1.5 font-mono text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                              {summarizeTemplateDefaults(tpl, lang)}
-                            </p>
-                          </div>
 
-                          <div className="mt-3 pt-2 border-t border-slate-100 dark:border-[#1E2330] flex items-center gap-1.5">
+                            <div className="mt-3 pt-2 border-t border-slate-100 dark:border-[#1E2330] flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setPreviewTemplate(tpl);
+                                }}
+                                className="flex-1 py-1.5 px-2.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-slate-50 dark:bg-[#191E2A] hover:border-blue-500 text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                              >
+                                <Eye className="w-3 h-3 text-blue-600 dark:text-blue-400" />
+                                <span>{lang === 'id' ? 'Pratinjau' : 'Preview'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setSelectedTemplateId(tpl.id);
+                                }}
+                                className={`flex-1 py-1.5 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                                  isSelected
+                                    ? 'bg-blue-600 text-white'
+                                    : 'bg-slate-900 dark:bg-[#232938] hover:bg-blue-600 text-white'
+                                }`}
+                              >
+                                {isSelected && <Check className="w-3 h-3" />}
+                                <span>
+                                  {isSelected
+                                    ? lang === 'id'
+                                      ? 'Aktif'
+                                      : 'Active'
+                                    : lang === 'id'
+                                      ? 'Pilih'
+                                      : 'Select'}
+                                </span>
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* 5-Step Pagination & See All Controls inside Modal */}
+                    {filteredTemplates.length > 5 && (
+                      <div className="pt-2 border-t border-slate-200 dark:border-[#232732] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+                        <div className="flex flex-wrap items-center gap-1">
+                          {TEMPLATE_PAGE_SIZE_OPTIONS.map((sz) => (
                             <button
+                              key={sz}
                               type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setPreviewTemplate(tpl);
+                              onClick={() => {
+                                setShowAllModalTemplates(false);
+                                setTemplatePageSize(sz);
+                                setTemplatePage(1);
                               }}
-                              className="flex-1 py-1.5 px-2.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-slate-50 dark:bg-[#191E2A] hover:border-blue-500 text-[11px] font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
-                            >
-                              <Eye className="w-3 h-3 text-blue-600 dark:text-blue-400" />
-                              <span>{lang === 'id' ? 'Pratinjau' : 'Preview'}</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setSelectedTemplateId(tpl.id);
-                              }}
-                              className={`flex-1 py-1.5 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                                isSelected
-                                  ? 'bg-blue-600 text-white'
-                                  : 'bg-slate-900 dark:bg-[#232938] hover:bg-blue-600 text-white'
+                              className={`px-1.5 py-0.5 rounded border tabular-nums cursor-pointer ${
+                                !showAllModalTemplates && templatePageSize === sz
+                                  ? 'border-blue-600 bg-blue-600 text-white'
+                                  : 'border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#13161C] text-slate-600 dark:text-slate-300'
                               }`}
                             >
-                              {isSelected && <Check className="w-3 h-3" />}
-                              <span>
-                                {isSelected
-                                  ? lang === 'id'
-                                    ? 'Aktif'
-                                    : 'Active'
-                                  : lang === 'id'
-                                    ? 'Pilih'
-                                    : 'Select'}
-                              </span>
+                              {sz}
+                            </button>
+                          ))}
+                          {!showAllModalTemplates && modalPagination.endIndex < filteredTemplates.length && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTemplatePage(1);
+                                setTemplatePageSize((prev) => Math.min(filteredTemplates.length, prev + 5));
+                              }}
+                              className="px-2 py-0.5 rounded border border-slate-200 dark:border-[#2A303E] text-blue-600 dark:text-blue-400 font-semibold cursor-pointer"
+                            >
+                              +5
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowAllModalTemplates((prev) => !prev);
+                              setTemplatePage(1);
+                            }}
+                            className={`px-2 py-0.5 rounded border font-semibold cursor-pointer ${
+                              showAllModalTemplates
+                                ? 'border-slate-900 dark:border-white bg-slate-900 dark:bg-white text-white dark:text-slate-950'
+                                : 'border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#13161C] text-slate-700 dark:text-slate-200'
+                            }`}
+                          >
+                            {showAllModalTemplates
+                              ? lang === 'id'
+                                ? '5/hal'
+                                : '5/pg'
+                              : lang === 'id'
+                                ? `Semua (${filteredTemplates.length})`
+                                : `All (${filteredTemplates.length})`}
+                          </button>
+                        </div>
+
+                        {!showAllModalTemplates && modalPagination.totalPages > 1 && (
+                          <div className="flex items-center gap-1.5 tabular-nums">
+                            <button
+                              type="button"
+                              disabled={!modalPagination.hasPrevPage}
+                              onClick={() => setTemplatePage((p) => Math.max(1, p - 1))}
+                              className="p-1 rounded border border-slate-200 dark:border-[#2A303E] disabled:opacity-40 cursor-pointer"
+                              aria-label="Halaman sebelumnya"
+                            >
+                              <ChevronLeft className="w-3.5 h-3.5" />
+                            </button>
+                            <span className="text-slate-500 dark:text-slate-400">
+                              {modalPagination.page}/{modalPagination.totalPages}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={!modalPagination.hasNextPage}
+                              onClick={() =>
+                                setTemplatePage((p) => Math.min(modalPagination.totalPages, p + 1))
+                              }
+                              className="p-1 rounded border border-slate-200 dark:border-[#2A303E] disabled:opacity-40 cursor-pointer"
+                              aria-label="Halaman berikutnya"
+                            >
+                              <ChevronRight className="w-3.5 h-3.5" />
                             </button>
                           </div>
-                        </div>
-                      );
-                    })}
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

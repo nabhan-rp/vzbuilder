@@ -66,6 +66,7 @@ import type {
   Language,
   MarketplaceProduct,
   MediaFolder,
+  SandboxInspectedElement,
   SiteBlock,
   SiteMediaAsset,
   SiteProject,
@@ -465,6 +466,8 @@ export function VisualBuilder({
     'preview'
   );
   const [consoleLogs, setConsoleLogs] = useState<SandboxConsoleEntry[]>([]);
+  const [inspectedElement, setInspectedElement] = useState<SandboxInspectedElement | null>(null);
+  const [codeTargetFilePath, setCodeTargetFilePath] = useState<string | undefined>(undefined);
 
   // Real-time Collaborative Room state (Durable Object / SSE Hub) with anti-cursor-jump refs
   const [showCollabModal, setShowCollabModal] = useState(false);
@@ -1933,20 +1936,29 @@ export function VisualBuilder({
 
       {/* STUDIO TAB 2B: ADVANCED CODE STUDIO & LIVE SYNTAX VERIFICATION */}
       {studioTab === 'code' && (
-        <div className="flex-1 overflow-y-auto p-3 sm:p-6">
+        <div className="flex-1 overflow-y-auto p-3 sm:p-5">
           <CodeStudioPanel
             lang={lang}
             site={site}
-            onUpdateCustomCode={(nextCode) => onChangeSite({ ...site, customCode: nextCode })}
+            media={media}
+            initialFilePath={codeTargetFilePath}
+            onUpdateCustomCode={(nextCode) =>
+              applyGuardedSiteChange({ ...site, customCode: nextCode })
+            }
+            onUpdateSite={(nextSite, toastMsg) => {
+              applyGuardedSiteChange(nextSite);
+              if (toastMsg) onNotify(toastMsg);
+            }}
             onUpdateAdvancedDesign={(nextDesign) =>
-              onChangeSite({ ...site, advancedDesign: nextDesign })
+              applyGuardedSiteChange({ ...site, advancedDesign: nextDesign })
             }
             onSaveNow={() => {
-              void onSaveSite(site);
+              void onSaveSite(site, site.status, clientIdRef.current);
             }}
             onSandboxLog={(entry) =>
               setConsoleLogs((prev) => [entry, ...prev].slice(0, 80))
             }
+            onInspectElement={(element) => setInspectedElement(element)}
           />
         </div>
       )}
@@ -3202,7 +3214,13 @@ export function VisualBuilder({
         site={site}
         media={media}
         consoleLogs={consoleLogs}
+        inspectedElement={inspectedElement}
         onClearConsole={() => setConsoleLogs([])}
+        onClearInspected={() => setInspectedElement(null)}
+        onJumpToCodeFile={(filePath) => {
+          setCodeTargetFilePath(filePath);
+          setStudioTab('code');
+        }}
         onJumpToTab={(tab) => setStudioTab(tab)}
       />
 

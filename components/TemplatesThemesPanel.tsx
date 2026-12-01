@@ -3,6 +3,8 @@
 import { useEffect, useState } from 'react';
 import {
   Check,
+  ChevronLeft,
+  ChevronRight,
   Code2,
   Eye,
   Layers,
@@ -42,12 +44,15 @@ import {
   filterTemplatesCatalog,
   findTemplateForService,
   getTemplateCategoriesForService,
+  getTemplateCategoryCounts,
   getTemplatesForService,
   getThemePresetsForService,
+  paginateTemplatesCatalog,
   resolveBlogSettings,
   resolveBuilderSettings,
   resolveBusinessSettings,
   resolveSiteCreationMode,
+  TEMPLATE_PAGE_SIZE_OPTIONS,
   type SiteTemplateDefinition,
 } from '@/lib/templates';
 import {
@@ -139,6 +144,9 @@ export function TemplatesThemesPanel({
   const [selectedStyleFamily, setSelectedStyleFamily] = useState<'all' | TemplateStyleFamily>('all');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [page, setPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<number>(5);
+  const [showAllTemplates, setShowAllTemplates] = useState<boolean>(false);
   const [previewTemplate, setPreviewTemplate] = useState<SiteTemplateDefinition | null>(null);
   const [pendingTemplate, setPendingTemplate] = useState<SiteTemplateDefinition | null>(null);
   const [showDetachDialog, setShowDetachDialog] = useState(false);
@@ -229,6 +237,7 @@ export function TemplatesThemesPanel({
   const meta = SERVICE_META[site.service];
   const serviceTemplates = getTemplatesForService(site.service);
   const categories = getTemplateCategoriesForService(site.service);
+  const categoryCounts = getTemplateCategoryCounts(serviceTemplates);
   const serviceThemePresets = getThemePresetsForService(site.service);
 
   const effectiveCategory =
@@ -240,6 +249,12 @@ export function TemplatesThemesPanel({
     query: searchQuery,
     category: effectiveCategory,
     styleFamily: selectedStyleFamily,
+  });
+
+  const pagination = paginateTemplatesCatalog(visibleTemplates, {
+    page,
+    pageSize,
+    showAll: showAllTemplates,
   });
 
   const activeTemplate = findTemplateForService(site.service, site.templateId);
@@ -558,7 +573,10 @@ export function TemplatesThemesPanel({
                 <input
                   type="text"
                   value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setPage(1);
+                  }}
                   placeholder={
                     lang === 'id'
                       ? `Cari dari ${serviceTemplates.length} template ${meta.name} (nama, kategori, gaya layout)...`
@@ -570,7 +588,10 @@ export function TemplatesThemesPanel({
                 {searchQuery.trim().length > 0 && (
                   <button
                     type="button"
-                    onClick={() => setSearchQuery('')}
+                    onClick={() => {
+                      setSearchQuery('');
+                      setPage(1);
+                    }}
                     aria-label={lang === 'id' ? 'Bersihkan pencarian' : 'Clear search'}
                     className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
                   >
@@ -580,8 +601,8 @@ export function TemplatesThemesPanel({
               </div>
               <div className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
                 {lang === 'id'
-                  ? `Menampilkan ${visibleTemplates.length} / ${serviceTemplates.length} template`
-                  : `Showing ${visibleTemplates.length} / ${serviceTemplates.length} templates`}
+                  ? `Menampilkan ${pagination.startIndex}–${pagination.endIndex} dari ${visibleTemplates.length} template`
+                  : `Showing ${pagination.startIndex}–${pagination.endIndex} of ${visibleTemplates.length} templates`}
               </div>
             </div>
 
@@ -593,7 +614,10 @@ export function TemplatesThemesPanel({
               </span>
               <button
                 type="button"
-                onClick={() => setSelectedStyleFamily('all')}
+                onClick={() => {
+                  setSelectedStyleFamily('all');
+                  setPage(1);
+                }}
                 className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer border transition-colors ${
                   selectedStyleFamily === 'all'
                     ? 'border-slate-900 dark:border-white bg-slate-900 dark:bg-white text-white dark:text-slate-950'
@@ -611,7 +635,10 @@ export function TemplatesThemesPanel({
                   <button
                     key={fam.id}
                     type="button"
-                    onClick={() => setSelectedStyleFamily(fam.id)}
+                    onClick={() => {
+                      setSelectedStyleFamily(fam.id);
+                      setPage(1);
+                    }}
                     className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer border transition-colors ${
                       selectedStyleFamily === fam.id
                         ? 'border-slate-900 dark:border-white bg-slate-900 dark:bg-white text-white dark:text-slate-950'
@@ -624,11 +651,14 @@ export function TemplatesThemesPanel({
               })}
             </div>
 
-            {/* Intra-service category filter (strictly within site.service) */}
+            {/* Intra-service canonical category filter (8 clean categories per service) */}
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => setSelectedCategory('all')}
+                onClick={() => {
+                  setSelectedCategory('all');
+                  setPage(1);
+                }}
                 className={`px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer border transition-colors ${
                   effectiveCategory === 'all'
                     ? 'border-blue-600 bg-blue-600 text-white'
@@ -641,14 +671,17 @@ export function TemplatesThemesPanel({
                 <button
                   key={cat}
                   type="button"
-                  onClick={() => setSelectedCategory(cat)}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer border transition-colors ${
+                  onClick={() => {
+                    setSelectedCategory(cat);
+                    setPage(1);
+                  }}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer border transition-colors tabular-nums ${
                     effectiveCategory === cat
                       ? 'border-blue-600 bg-blue-600 text-white'
                       : 'border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#13161C] text-slate-600 dark:text-slate-300 hover:border-slate-300 dark:hover:border-[#3A4256]'
                   }`}
                 >
-                  {cat}
+                  {cat} ({categoryCounts[cat] ?? 0})
                 </button>
               ))}
             </div>
@@ -668,6 +701,7 @@ export function TemplatesThemesPanel({
                 setSearchQuery('');
                 setSelectedCategory('all');
                 setSelectedStyleFamily('all');
+                setPage(1);
               }}
               className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
             >
@@ -675,69 +709,158 @@ export function TemplatesThemesPanel({
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {visibleTemplates.map((tpl) => {
-              const isActive = site.templateId === tpl.id;
-              return (
-                <div
-                  key={tpl.id}
-                  className={`rounded-xl border p-4 flex flex-col justify-between transition-colors ${
-                    isActive
-                      ? 'border-blue-600 bg-blue-600/5 dark:bg-blue-500/10'
-                      : 'border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C]'
-                  }`}
-                >
-                  <div>
-                    <TemplateWireframePreview tpl={tpl} />
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {pagination.items.map((tpl) => {
+                const isActive = site.templateId === tpl.id;
+                return (
+                  <div
+                    key={tpl.id}
+                    className={`rounded-xl border p-4 flex flex-col justify-between transition-colors ${
+                      isActive
+                        ? 'border-blue-600 bg-blue-600/5 dark:bg-blue-500/10'
+                        : 'border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C]'
+                    }`}
+                  >
+                    <div>
+                      <TemplateWireframePreview tpl={tpl} />
 
-                    <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                      {tpl.category} · {tpl.theme.surfaceMode}
+                      <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                        {tpl.category} · {tpl.theme.surfaceMode}
+                      </div>
+                      <h4 className="mt-1 font-display text-sm font-semibold text-slate-900 dark:text-white">
+                        {tpl.name}
+                      </h4>
+                      <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                        {tpl.tagline}
+                      </p>
+                      <p className="mt-2 font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                        {summarizeTemplateDefaults(tpl, lang)}
+                      </p>
                     </div>
-                    <h4 className="mt-1 font-display text-sm font-semibold text-slate-900 dark:text-white">
-                      {tpl.name}
-                    </h4>
-                    <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                      {tpl.tagline}
-                    </p>
-                    <p className="mt-2 font-mono text-[10px] text-slate-500 dark:text-slate-400">
-                      {summarizeTemplateDefaults(tpl, lang)}
-                    </p>
+
+                    <div className="mt-4 flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setPreviewTemplate(tpl)}
+                        className="px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] hover:border-blue-500 bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                      >
+                        <Eye className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                        <span>{lang === 'id' ? 'Pratinjau Live' : 'Live Preview'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setPendingTemplate(tpl)}
+                        className={`flex-1 py-2 px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                          isActive
+                            ? 'bg-blue-600 text-white'
+                            : 'bg-slate-900 dark:bg-[#232938] hover:bg-blue-600 text-white'
+                        }`}
+                      >
+                        {isActive && <Check className="w-3.5 h-3.5" />}
+                        <span>
+                          {isActive
+                            ? lang === 'id'
+                              ? 'Aktif (Opsi)'
+                              : 'Active (Options)'
+                            : lang === 'id'
+                              ? 'Pilih Template'
+                              : 'Select Template'}
+                        </span>
+                      </button>
+                    </div>
                   </div>
+                );
+              })}
+            </div>
 
-                  <div className="mt-4 flex items-center gap-2">
+            {/* 5-Step Pagination & See All Bar */}
+            {visibleTemplates.length > 5 && (
+              <div className="p-3 rounded-xl border border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono text-slate-600 dark:text-slate-300">
+                  <span>{lang === 'id' ? 'Per halaman:' : 'Per page:'}</span>
+                  {TEMPLATE_PAGE_SIZE_OPTIONS.map((sizeOpt) => (
                     <button
+                      key={sizeOpt}
                       type="button"
-                      onClick={() => setPreviewTemplate(tpl)}
-                      className="px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] hover:border-blue-500 bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-                    >
-                      <Eye className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                      <span>{lang === 'id' ? 'Pratinjau Live' : 'Live Preview'}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setPendingTemplate(tpl)}
-                      className={`flex-1 py-2 px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                        isActive
-                          ? 'bg-blue-600 text-white'
-                          : 'bg-slate-900 dark:bg-[#232938] hover:bg-blue-600 text-white'
+                      onClick={() => {
+                        setShowAllTemplates(false);
+                        setPageSize(sizeOpt);
+                        setPage(1);
+                      }}
+                      className={`px-2 py-1 rounded border text-[11px] font-semibold tabular-nums cursor-pointer transition-colors ${
+                        !showAllTemplates && pageSize === sizeOpt
+                          ? 'border-blue-600 bg-blue-600 text-white'
+                          : 'border-slate-200 dark:border-[#2A303E] text-slate-700 dark:text-slate-300 hover:border-blue-500'
                       }`}
                     >
-                      {isActive && <Check className="w-3.5 h-3.5" />}
-                      <span>
-                        {isActive
-                          ? lang === 'id'
-                            ? 'Aktif (Opsi)'
-                            : 'Active (Options)'
-                          : lang === 'id'
-                            ? 'Pilih Template'
-                            : 'Select Template'}
-                      </span>
+                      {sizeOpt}
+                    </button>
+                  ))}
+                  {!showAllTemplates && pagination.endIndex < visibleTemplates.length && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPage(1);
+                        setPageSize((prev) => Math.min(visibleTemplates.length, prev + 5));
+                      }}
+                      className="px-2.5 py-1 rounded border border-slate-200 dark:border-[#2A303E] hover:border-blue-500 text-[11px] font-semibold text-blue-600 dark:text-blue-400 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      {lang === 'id' ? '+5 Lagi' : '+5 More'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAllTemplates((prev) => !prev);
+                      setPage(1);
+                    }}
+                    className={`px-2.5 py-1 rounded border text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                      showAllTemplates
+                        ? 'border-slate-900 dark:border-white bg-slate-900 dark:bg-white text-white dark:text-slate-950'
+                        : 'border-slate-200 dark:border-[#2A303E] text-slate-700 dark:text-slate-200 hover:border-blue-500'
+                    }`}
+                  >
+                    {showAllTemplates
+                      ? lang === 'id'
+                        ? 'Ringkas (5/hal)'
+                        : 'Paginate (5/page)'
+                      : lang === 'id'
+                        ? `Lihat Semua (${visibleTemplates.length})`
+                        : `See All (${visibleTemplates.length})`}
+                  </button>
+                </div>
+
+                {!showAllTemplates && pagination.totalPages > 1 && (
+                  <div className="flex items-center gap-2 text-xs font-mono tabular-nums shrink-0">
+                    <button
+                      type="button"
+                      disabled={!pagination.hasPrevPage}
+                      onClick={() => setPage((p) => Math.max(1, p - 1))}
+                      className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-[#2A303E] text-slate-700 dark:text-slate-200 disabled:opacity-40 hover:border-blue-500 inline-flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                      <span>{lang === 'id' ? 'Seb.' : 'Prev'}</span>
+                    </button>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {lang === 'id'
+                        ? `Hal ${pagination.page} / ${pagination.totalPages}`
+                        : `Page ${pagination.page} / ${pagination.totalPages}`}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={!pagination.hasNextPage}
+                      onClick={() => setPage((p) => Math.min(pagination.totalPages, p + 1))}
+                      className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-[#2A303E] text-slate-700 dark:text-slate-200 disabled:opacity-40 hover:border-blue-500 inline-flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      <span>{lang === 'id' ? 'Ber.' : 'Next'}</span>
+                      <ChevronRight className="w-3.5 h-3.5" />
                     </button>
                   </div>
-                </div>
-              );
-            })}
+                )}
+              </div>
+            )}
           </div>
         )}
       </section>

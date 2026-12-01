@@ -14,6 +14,7 @@ import type {
   MediaAssetVisibility,
   MediaFolder,
   MediaQualityPreset,
+  SiteCowVersionHistory,
   SiteMediaAsset,
   SiteProject,
   WorkspaceStoreData,
@@ -22,6 +23,7 @@ import type {
 const STORE_DIR = path.resolve(process.cwd(), '.vz-builder-data');
 const STORE_FILE = path.resolve(STORE_DIR, 'workspace.store');
 const MEDIA_DIR = path.resolve(STORE_DIR, 'media');
+const COW_ARCHIVE_DIR = path.resolve(STORE_DIR, 'cow-archives');
 
 interface StoredBinaryMedia {
   bytes: Uint8Array;
@@ -126,6 +128,10 @@ export function readWorkspaceStore(): WorkspaceStoreData {
           legalConsents: Array.isArray(parsed.legalConsents)
             ? parsed.legalConsents
             : [],
+          cowVersionHistories:
+            parsed.cowVersionHistories && typeof parsed.cowVersionHistories === 'object'
+              ? parsed.cowVersionHistories
+              : {},
         };
         globalThis.__vzBuilderMemoryStore = cloneStore(loaded);
         if (needsBackfill) {
@@ -153,6 +159,10 @@ export function readWorkspaceStore(): WorkspaceStoreData {
         ? mem.communityTemplates
         : [],
       legalConsents: Array.isArray(mem.legalConsents) ? mem.legalConsents : [],
+      cowVersionHistories:
+        mem.cowVersionHistories && typeof mem.cowVersionHistories === 'object'
+          ? mem.cowVersionHistories
+          : {},
     };
   }
 
@@ -176,6 +186,7 @@ export function readWorkspaceStore(): WorkspaceStoreData {
     legalConsents: Array.isArray(initialSeed.legalConsents)
       ? initialSeed.legalConsents
       : [],
+    cowVersionHistories: {},
   };
   globalThis.__vzBuilderMemoryStore = cloneStore(initial);
   writeWorkspaceStore(initial);
@@ -197,6 +208,10 @@ export function writeWorkspaceStore(data: WorkspaceStoreData): void {
     legalConsents: Array.isArray(data.legalConsents)
       ? data.legalConsents.slice(-2000)
       : [],
+    cowVersionHistories:
+      data.cowVersionHistories && typeof data.cowVersionHistories === 'object'
+        ? data.cowVersionHistories
+        : {},
   };
   globalThis.__vzBuilderMemoryStore = cloneStore(normalized);
   try {
@@ -1979,5 +1994,129 @@ export async function syncTransferredMediaOwnerToCloudflareEdge(
   }
   return { d1Updated };
 }
+
+function sanitizeCowArchiveFileName(archiveKey: string): string {
+  return archiveKey.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120);
+}
+
+/**
+ * Stores a Gzip-compressed cold CoW revision archive chunk into Cloudflare R2
+ * (`BUILDER_MEDIA_R2` under `cow-revisions/...`) with confined local disk fallback.
+ */
+export async function storeCowGzipArchiveOnServer(
+  archiveKey: string,
+  gzipBytes: Uint8Array
+): Promise<'r2' | 'local' | 'memory'> {
+  const cleanKey = archiveKey.replace(/^\/+/, '').replace(/\.\.+/g, '');
+  const { r2 } = await getCloudflareBindings();
+  if (r2) {
+    try {
+      await r2.put(cleanKey, gzipBytes, {
+        httpMetadata: {
+          contentType: 'application/gzip',
+          cacheControl: 'private, max-age=31536000, immutable',
+        },
+        customMetadata: {
+          storageEngine: 'vz-btrfs-cow-v1',
+        },
+      });
+      return 'r2';
+    } catch {
+      // Fall through to local disk fallback
+    }
+  }
+
+  try {
+    if (!fs.existsSync(COW_ARCHIVE_DIR)) {
+      fs.mkdirSync(COW_ARCHIVE_DIR, { recursive: true });
+    }
+    const target = path.resolve(COW_ARCHIVE_DIR, sanitizeCowArchiveFileName(cleanKey));
+    assertConfinedPath(target, COW_ARCHIVE_DIR);
+    fs.writeFileSync(target, gzipBytes);
+    return 'local';
+  } catch {
+    return 'memory';
+  }
+}
+
+export async function readCowGzipArchiveOnServer(
+  archiveKey: string
+): Promise<Uint8Array | null> {
+  const cleanKey = archiveKey.replace(/^\/+/, '').replace(/\.\.+/g, '');
+  const { r2 } = await getCloudflareBindings();
+  if (r2) {
+    try {
+      const obj = await r2.get(cleanKey);
+      if (obj) {
+        return new Uint8Array(await obj.arrayBuffer());
+      }
+    } catch {
+      // Fall through to local disk
+    }
+  }
+
+  try {
+    const target = path.resolve(COW_ARCHIVE_DIR, sanitizeCowArchiveFileName(cleanKey));
+    assertConfinedPath(target, COW_ARCHIVE_DIR);
+    if (fs.existsSync(target)) {
+      return new Uint8Array(fs.readFileSync(target));
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+export async function readSiteCowHistoryOnServer(
+  siteId: string
+): Promise<SiteCowVersionHistory | null> {
+  const safeSiteId = sanitizeMediaId(siteId);
+  if (!safeSiteId) return null;
+
+  const { kv } = await getCloudflareBindings();
+  if (kv) {
+    try {
+      const fromKv = (await kv.get(
+        `cow_history:${safeSiteId}`,
+        'json'
+      )) as SiteCowVersionHistory | null;
+      if (fromKv && fromKv.siteId === safeSiteId) {
+        return fromKv;
+      }
+    } catch {
+      // Fall through to local workspace store
+    }
+  }
+
+  const store = readWorkspaceStore();
+  return store.cowVersionHistories?.[safeSiteId] ?? null;
+}
+
+export async function writeSiteCowHistoryOnServer(
+  siteId: string,
+  history: SiteCowVersionHistory
+): Promise<{ kvSynced: boolean; localSaved: boolean }> {
+  const safeSiteId = sanitizeMediaId(siteId);
+  let kvSynced = false;
+
+  const { kv } = await getCloudflareBindings();
+  if (kv) {
+    try {
+      await kv.put(`cow_history:${safeSiteId}`, JSON.stringify(history));
+      kvSynced = true;
+    } catch {
+      kvSynced = false;
+    }
+  }
+
+  const store = readWorkspaceStore();
+  store.cowVersionHistories = {
+    ...(store.cowVersionHistories ?? {}),
+    [safeSiteId]: history,
+  };
+  writeWorkspaceStore(store);
+  return { kvSynced, localSaved: true };
+}
+
 
 

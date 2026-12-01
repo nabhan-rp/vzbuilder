@@ -967,12 +967,14 @@ export function buildSandboxedCodeSrcDoc(opts: {
   channelId: string;
   surfaceMode?: 'light' | 'dark';
   accentHex?: string;
+  inspectMode?: boolean;
 }): string {
   const safeChannel = opts.channelId.replace(/[^a-zA-Z0-9_-]/g, '');
   const safeAccent =
     opts.accentHex && /^#[0-9a-fA-F]{6}$/.test(opts.accentHex) ? opts.accentHex : '#2563EB';
   const bg = opts.surfaceMode === 'dark' ? '#0B0D11' : '#FFFFFF';
   const fg = opts.surfaceMode === 'dark' ? '#F1F5F9' : '#0F172A';
+  const initialInspect = Boolean(opts.inspectMode);
   // Prevent premature </script> termination inside inline JS
   const safeJs = (opts.js || '').replace(/<\/script>/gi, '<\\/script>');
   const safeCss = (opts.css || '').replace(/<\/style>/gi, '<\\/style>');
@@ -993,11 +995,36 @@ export function buildSandboxedCodeSrcDoc(opts: {
       color: ${fg};
       line-height: 1.6;
     }
+    .__vz_inspect_box {
+      position: fixed;
+      pointer-events: none;
+      z-index: 2147483646;
+      border: 2px solid #2563EB;
+      background: rgba(37, 99, 235, 0.12);
+      border-radius: 3px;
+      display: none;
+    }
+    .__vz_inspect_tip {
+      position: fixed;
+      pointer-events: none;
+      z-index: 2147483647;
+      background: #0F172A;
+      color: #F8FAFC;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      line-height: 1.25;
+      padding: 3px 7px;
+      border-radius: 4px;
+      white-space: nowrap;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+      display: none;
+    }
     ${safeCss}
   </style>
   <script>
     (function () {
       var CHANNEL = "${safeChannel}";
+      var inspectActive = ${initialInspect ? 'true' : 'false'};
       function serialize(arg) {
         if (arg instanceof Error) return arg.name + ": " + arg.message;
         if (typeof arg === "string") return arg;
@@ -1027,6 +1054,135 @@ export function buildSandboxedCodeSrcDoc(opts: {
       window.addEventListener("unhandledrejection", function (ev) {
         send("error", ["UnhandledPromiseRejection: " + serialize(ev.reason)]);
       });
+
+      function buildSelector(el) {
+        var parts = [];
+        var cur = el;
+        while (cur && cur.nodeType === 1 && parts.length < 5) {
+          var tag = cur.tagName.toLowerCase();
+          if (cur.id) {
+            parts.unshift(tag + "#" + cur.id);
+            break;
+          }
+          var cls = typeof cur.className === "string"
+            ? cur.className.trim().split(/\\s+/).filter(Boolean).slice(0, 2).join(".")
+            : "";
+          parts.unshift(cls ? tag + "." + cls : tag);
+          cur = cur.parentElement;
+        }
+        return parts.join(" > ");
+      }
+
+      function setupInspector() {
+        var box = document.createElement("div");
+        box.className = "__vz_inspect_box";
+        var tip = document.createElement("div");
+        tip.className = "__vz_inspect_tip";
+        document.body.appendChild(box);
+        document.body.appendChild(tip);
+
+        function hideOverlay() {
+          box.style.display = "none";
+          tip.style.display = "none";
+        }
+
+        function updateCursor() {
+          document.documentElement.style.cursor = inspectActive ? "crosshair" : "";
+          if (!inspectActive) hideOverlay();
+        }
+        updateCursor();
+
+        window.addEventListener("message", function (ev) {
+          var data = ev && ev.data;
+          if (!data || data.channelId !== CHANNEL) return;
+          if (data.type === "vz_toggle_inspect") {
+            inspectActive = Boolean(data.enabled);
+            updateCursor();
+          }
+        });
+
+        document.addEventListener("mousemove", function (ev) {
+          if (!inspectActive) return;
+          var target = ev.target;
+          if (!target || target === box || target === tip || target === document.documentElement) {
+            hideOverlay();
+            return;
+          }
+          var rect = target.getBoundingClientRect();
+          box.style.display = "block";
+          box.style.top = rect.top + "px";
+          box.style.left = rect.left + "px";
+          box.style.width = rect.width + "px";
+          box.style.height = rect.height + "px";
+
+          var tag = target.tagName.toLowerCase();
+          var idPart = target.id ? "#" + target.id : "";
+          tip.textContent = tag + idPart + " · " + Math.round(rect.width) + "×" + Math.round(rect.height);
+          tip.style.display = "block";
+          tip.style.left = Math.max(4, Math.min(window.innerWidth - 180, rect.left)) + "px";
+          tip.style.top = (rect.top > 28 ? rect.top - 24 : rect.bottom + 4) + "px";
+        }, true);
+
+        document.addEventListener("mouseleave", hideOverlay);
+
+        document.addEventListener("click", function (ev) {
+          if (!inspectActive) return;
+          var target = ev.target;
+          if (!target || target === box || target === tip) return;
+          ev.preventDefault();
+          ev.stopPropagation();
+
+          var rect = target.getBoundingClientRect();
+          var cs = window.getComputedStyle(target);
+          var blockEl = target.closest ? target.closest("[data-vz-block-id]") : null;
+          var classes = typeof target.className === "string"
+            ? target.className.trim().split(/\\s+/).filter(Boolean).slice(0, 8)
+            : [];
+          var attrs = {};
+          if (target.attributes) {
+            for (var i = 0; i < Math.min(target.attributes.length, 10); i++) {
+              var a = target.attributes[i];
+              attrs[a.name] = String(a.value || "").slice(0, 120);
+            }
+          }
+          try {
+            window.parent.postMessage({
+              type: "vz_sandbox_inspect",
+              channelId: CHANNEL,
+              element: {
+                tagName: target.tagName.toLowerCase(),
+                id: target.id || "",
+                classes: classes,
+                selector: buildSelector(target),
+                textPreview: String(target.textContent || "").trim().replace(/\\s+/g, " ").slice(0, 160),
+                outerHtmlPreview: String(target.outerHTML || "").slice(0, 320),
+                width: Math.round(rect.width),
+                height: Math.round(rect.height),
+                blockId: blockEl ? blockEl.getAttribute("data-vz-block-id") || undefined : undefined,
+                attributes: attrs,
+                computedStyles: {
+                  display: cs.display,
+                  position: cs.position,
+                  color: cs.color,
+                  backgroundColor: cs.backgroundColor,
+                  fontSize: cs.fontSize,
+                  fontFamily: cs.fontFamily,
+                  padding: cs.padding,
+                  margin: cs.margin,
+                  borderRadius: cs.borderRadius
+                },
+                timestamp: new Date().toISOString()
+              }
+            }, "*");
+          } catch (e) {}
+        }, true);
+      }
+
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", setupInspector);
+      } else {
+        setupInspector();
+      }
     })();
   </script>
 </head>
