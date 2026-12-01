@@ -14,6 +14,11 @@ import {
   Trash2,
   XCircle,
 } from 'lucide-react';
+import {
+  CUSTOM_CNAME_TARGET_OPTIONS,
+  DEFAULT_CUSTOM_CNAME_TARGET,
+  type AllowedCustomCnameTarget,
+} from '@/lib/customDomains';
 import type { CustomDomainRecord, Language, SiteProject } from '@/lib/types';
 
 interface CustomDomainsPanelProps {
@@ -30,8 +35,12 @@ export function CustomDomainsPanel({
   onNotify,
 }: CustomDomainsPanelProps) {
   const [hostnameInput, setHostnameInput] = useState('');
+  const [selectedCnameTarget, setSelectedCnameTarget] = useState<AllowedCustomCnameTarget>(
+    DEFAULT_CUSTOM_CNAME_TARGET
+  );
   const [adding, setAdding] = useState(false);
   const [verifyingId, setVerifyingId] = useState<string | null>(null);
+  const [updatingTargetId, setUpdatingTargetId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -56,7 +65,10 @@ export function CustomDomainsPanel({
       const res = await fetch(`/api/sites/${encodeURIComponent(site.id)}/domains`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ hostname: hostnameInput.trim() }),
+        body: JSON.stringify({
+          hostname: hostnameInput.trim(),
+          cnameTarget: selectedCnameTarget,
+        }),
       });
       const data = (await res.json()) as {
         site?: SiteProject;
@@ -71,11 +83,46 @@ export function CustomDomainsPanel({
       setHostnameInput('');
       onNotify(
         lang === 'id'
-          ? `Domain ${data.domain?.hostname} ditambahkan. Pasang catatan TXT & CNAME lalu klik Verifikasi DNS.`
-          : `Domain ${data.domain?.hostname} added. Configure TXT & CNAME records then verify DNS.`
+          ? `Domain ${data.domain?.hostname} ditambahkan (Target CNAME: ${data.domain?.cnameTarget}). Pasang catatan TXT & CNAME lalu klik Verifikasi DNS.`
+          : `Domain ${data.domain?.hostname} added (CNAME Target: ${data.domain?.cnameTarget}). Configure TXT & CNAME records then verify DNS.`
       );
     } finally {
       setAdding(false);
+    }
+  };
+
+  const handleChangeDomainCnameTarget = async (
+    domainId: string,
+    cnameTarget: AllowedCustomCnameTarget
+  ) => {
+    setErrorMsg(null);
+    setUpdatingTargetId(domainId);
+    try {
+      const res = await fetch(`/api/sites/${encodeURIComponent(site.id)}/domains`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          domainId,
+          action: 'set_cname_target',
+          cnameTarget,
+        }),
+      });
+      const data = (await res.json()) as {
+        site?: SiteProject;
+        error?: string;
+      };
+      if (!res.ok || !data.site) {
+        setErrorMsg(data.error ?? 'Gagal memperbarui target CNAME.');
+        return;
+      }
+      onSiteUpdated(data.site);
+      onNotify(
+        lang === 'id'
+          ? `Target CNAME diperbarui ke ${cnameTarget}.`
+          : `CNAME target updated to ${cnameTarget}.`
+      );
+    } finally {
+      setUpdatingTargetId(null);
     }
   };
 
@@ -147,13 +194,13 @@ export function CustomDomainsPanel({
         </h3>
         <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
           {lang === 'id'
-            ? 'Hubungkan domain utama (apex seperti brandkamu.id) maupun custom subdomain (seperti toko.brandkamu.id atau blog.namaku.com). Verifikasi otomatis mengecek record TXT & CNAME via Cloudflare DNS-over-HTTPS.'
-            : 'Connect either a root/apex domain (brand.id) or any custom subdomain (shop.brand.id, blog.name.com). Verification checks TXT & CNAME live via Cloudflare DNS-over-HTTPS.'}
+            ? 'Hubungkan domain utama (apex seperti brandkamu.id) maupun custom subdomain (seperti toko.brandkamu.id). Pilih gateway target CNAME (default cname.vz.gay atau gateway jajanserver) — verifikasi otomatis mengecek record TXT & CNAME via Cloudflare DNS-over-HTTPS.'
+            : 'Connect either a root/apex domain (brand.id) or any custom subdomain (shop.brand.id). Choose your CNAME gateway target (default cname.vz.gay or jajanserver gateways) — verification checks TXT & CNAME live via Cloudflare DNS-over-HTTPS.'}
         </p>
       </div>
 
       {/* Add Domain Form */}
-      <form onSubmit={handleAddDomain} className="flex flex-col sm:flex-row gap-2.5">
+      <form onSubmit={handleAddDomain} className="flex flex-col lg:flex-row gap-2.5">
         <input
           type="text"
           value={hostnameInput}
@@ -165,6 +212,18 @@ export function CustomDomainsPanel({
           }
           className="flex-1 px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
         />
+        <select
+          aria-label={lang === 'id' ? 'Target Gateway CNAME' : 'CNAME Gateway Target'}
+          value={selectedCnameTarget}
+          onChange={(e) => setSelectedCnameTarget(e.target.value as AllowedCustomCnameTarget)}
+          className="px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs font-mono text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-600 cursor-pointer"
+        >
+          {CUSTOM_CNAME_TARGET_OPTIONS.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {lang === 'id' ? opt.labelId : opt.labelEn}
+            </option>
+          ))}
+        </select>
         <button
           type="submit"
           disabled={adding || !hostnameInput.trim()}
@@ -302,7 +361,24 @@ export function CustomDomainsPanel({
                           {dom.hostname}
                         </td>
                         <td className="py-2 px-3 text-slate-700 dark:text-slate-300">
-                          {dom.cnameTarget}
+                          <select
+                            aria-label={`Target CNAME untuk ${dom.hostname}`}
+                            disabled={updatingTargetId === dom.id}
+                            value={dom.cnameTarget || DEFAULT_CUSTOM_CNAME_TARGET}
+                            onChange={(e) =>
+                              void handleChangeDomainCnameTarget(
+                                dom.id,
+                                e.target.value as AllowedCustomCnameTarget
+                              )
+                            }
+                            className="px-2 py-1 rounded border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-[11px] font-mono text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-blue-600 cursor-pointer"
+                          >
+                            {CUSTOM_CNAME_TARGET_OPTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.value}
+                              </option>
+                            ))}
+                          </select>
                         </td>
                         <td className="py-2 px-3 text-right">
                           <button

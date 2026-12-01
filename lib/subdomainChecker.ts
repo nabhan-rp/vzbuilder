@@ -1078,8 +1078,16 @@ export function evaluateSubdomainFastPathGuard(params: {
     };
   }
 
-  // 1. Validate format & length
-  if (!normalizedSlug || normalizedSlug.length < 3 || !STRICT_SUBDOMAIN_LABEL_REGEX.test(normalizedSlug)) {
+  const reservedGuard = normalizedSlug
+    ? checkReservedSubdomainGuard(rawSlug, rootDomain)
+    : { reserved: false };
+
+  // 1. Validate format & length (allow reserved 2-char system/DNS slugs like d1, kv, r2, ns, mx to report their reserved rule)
+  if (
+    !normalizedSlug ||
+    (!reservedGuard.reserved &&
+      (normalizedSlug.length < 3 || !STRICT_SUBDOMAIN_LABEL_REGEX.test(normalizedSlug)))
+  ) {
     return {
       hostname,
       normalizedSlug,
@@ -1120,7 +1128,6 @@ export function evaluateSubdomainFastPathGuard(params: {
   }
 
   // 3. System Reserved Guard (exact global + per-domain + security/DNS patterns)
-  const reservedGuard = checkReservedSubdomainGuard(rawSlug, rootDomain);
   if (reservedGuard.reserved) {
     return {
       hostname,

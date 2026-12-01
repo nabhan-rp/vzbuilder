@@ -176,7 +176,7 @@ export function TopBar({
         </button>
 
         {activeView === 'editor' ? (
-          <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
             {onToggleEditorSidebar && (
               <button
                 type="button"

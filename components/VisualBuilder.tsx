@@ -3171,7 +3171,7 @@ export function VisualBuilder({
                 <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                   {site.shortUrl
                     ? `Aktif: ${site.shortUrl}`
-                    : `Pendekkan https://${site.hostname} menjadi tautan ringkas imy.li/s/... siap bagikan.`}
+                    : `Pendekkan https://${site.hostname} menjadi tautan ringkas imy.li/... siap bagikan.`}
                 </p>
               </div>
               <button

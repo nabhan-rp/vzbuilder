@@ -232,8 +232,11 @@ import {
   validateJsSyntax,
 } from './codeValidator';
 import {
+  ALLOWED_CUSTOM_CNAME_TARGETS,
   createCustomDomainRecord,
+  DEFAULT_CUSTOM_CNAME_TARGET,
   isSubdomainHostname,
+  sanitizeCustomCnameTarget,
   validateCustomDomainInput,
   verifyCustomDomainViaDoH,
 } from './customDomains';
@@ -5674,6 +5677,128 @@ test('Btrfs-style CoW Version Engine: incremental delta storage, rapid autosave 
   assert.ok(diff.some((d) => d.field === 'seoTitle'));
   assert.ok(diff.some((d) => d.field === 'blocks'));
 });
+
+test('DNS & System Infrastructure Guard blocks cname, txt, srv, caa, soa, d1, kv, turnstile and affix variants across all 4 wildcard domains with ZERO suggestions', () => {
+  const allFourDomains = ['kaca.blog', 'orgz.top', 'jajanan.online', 'kopi.pw'] as const;
+  const blockedDnsAndSystemSlugs = [
+    'cname',
+    'cnames',
+    'aname',
+    'alias',
+    'txt',
+    'srv',
+    'ptr',
+    'soa',
+    'caa',
+    'dnssec',
+    'ddns',
+    'rdap',
+    'd1',
+    'kv',
+    'r2',
+    'turnstile',
+    'cloudflared',
+    'wrangler',
+    'opennext',
+    'well-known',
+    'custom-domain',
+    'phpmyadmin',
+    'wp-admin',
+    'cname-toko',
+    'toko-cname',
+    'dns-server',
+    'server-dns',
+    'txt-verify',
+    'turnstile-auth',
+    'd1-database',
+  ];
+
+  for (const domain of allFourDomains) {
+    for (const slug of blockedDnsAndSystemSlugs) {
+      const guard = checkReservedSubdomainGuard(slug, domain);
+      assert.equal(guard.reserved, true, `${slug}.${domain} must be blocked`);
+      assert.equal(
+        guard.ruleId,
+        'dns_system_infrastructure',
+        `${slug}.${domain} must match dns_system_infrastructure`
+      );
+      assert.equal(shouldSuppressSubdomainSuggestions(guard.ruleId), true);
+
+      const fastPath = evaluateSubdomainFastPathGuard({ slug, rootDomain: domain });
+      assert.ok(fastPath, `${slug}.${domain} must trigger fast-path reserved guard`);
+      assert.equal(fastPath?.status, 'reserved');
+      assert.deepEqual(
+        fastPath?.suggestions,
+        [],
+        `${slug}.${domain} must return ZERO suggestions`
+      );
+    }
+  }
+});
+
+test('Custom Domains support cname.vz.gay (default) and cname.jajanserver.web.id CNAME gateways via DoH while isolating jajanserver.biz.id for CDN/R2', async () => {
+  assert.equal(DEFAULT_CUSTOM_CNAME_TARGET, 'cname.vz.gay');
+  assert.deepEqual(ALLOWED_CUSTOM_CNAME_TARGETS, [
+    'cname.vz.gay',
+    'cname.jajanserver.web.id',
+  ]);
+
+  assert.equal(sanitizeCustomCnameTarget(undefined), 'cname.vz.gay');
+  assert.equal(sanitizeCustomCnameTarget('evil.attacker.com'), 'cname.vz.gay');
+  assert.equal(
+    sanitizeCustomCnameTarget('cname.jajanserver.biz.id'),
+    'cname.vz.gay'
+  );
+  assert.equal(
+    sanitizeCustomCnameTarget('CNAME.JAJANSERVER.WEB.ID.'),
+    'cname.jajanserver.web.id'
+  );
+
+  // Gateway & CDN/R2 domains themselves cannot be claimed as user custom domains
+  assert.equal(validateCustomDomainInput('cname.jajanserver.biz.id').valid, false);
+  assert.equal(validateCustomDomainInput('games.vz.cdn.jajanserver.biz.id').valid, false);
+  assert.equal(validateCustomDomainInput('toko.jajanserver.web.id').valid, false);
+  assert.equal(validateCustomDomainInput('cname.vz.gay').valid, false);
+
+  for (const gateway of ALLOWED_CUSTOM_CNAME_TARGETS) {
+    const rec = createCustomDomainRecord(
+      'store.merchantbrand.id',
+      'aabbccddeeff001122334455',
+      false,
+      gateway
+    );
+    assert.equal(rec.cnameTarget, gateway);
+
+    const mockDohFetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('type=TXT')) {
+        return new Response(
+          JSON.stringify({
+            Status: 0,
+            Answer: [{ type: 16, data: `"${rec.verificationToken}"` }],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('type=CNAME')) {
+        return new Response(
+          JSON.stringify({
+            Status: 0,
+            Answer: [{ type: 5, data: `${gateway}.` }],
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({ Status: 0, Answer: [] }), { status: 200 });
+    }) as typeof fetch;
+
+    const result = await verifyCustomDomainViaDoH(rec, mockDohFetch);
+    assert.equal(result.txtVerified, true, `TXT should verify for ${gateway}`);
+    assert.equal(result.cnameVerified, true, `CNAME should verify for ${gateway}`);
+    assert.equal(result.verified, true, `Full DoH verification should pass for ${gateway}`);
+  }
+});
+
 
 
 

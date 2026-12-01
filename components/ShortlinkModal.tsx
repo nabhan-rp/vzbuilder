@@ -160,7 +160,7 @@ export function ShortlinkModal({
               </label>
               <div className="flex items-center rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] overflow-hidden focus-within:ring-2 focus-within:ring-blue-600">
                 <span className="px-3 py-2 text-xs font-mono text-slate-500 dark:text-slate-400 border-r border-slate-200 dark:border-[#2A303E] shrink-0">
-                  https://imy.li/s/
+                  https://imy.li/
                 </span>
                 <input
                   id="shortlink-custom-slug"

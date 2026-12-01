@@ -1,6 +1,44 @@
 import type { CustomDomainDnsSnapshot, CustomDomainRecord } from './types';
 
 export const DEFAULT_CUSTOM_CNAME_TARGET = 'cname.vz.gay';
+
+export const ALLOWED_CUSTOM_CNAME_TARGETS = [
+  'cname.vz.gay',
+  'cname.jajanserver.web.id',
+] as const;
+
+export type AllowedCustomCnameTarget = (typeof ALLOWED_CUSTOM_CNAME_TARGETS)[number];
+
+export const CUSTOM_CNAME_TARGET_OPTIONS: ReadonlyArray<{
+  value: AllowedCustomCnameTarget;
+  labelId: string;
+  labelEn: string;
+}> = [
+  {
+    value: 'cname.vz.gay',
+    labelId: 'cname.vz.gay (Default — VZ Gay Edge)',
+    labelEn: 'cname.vz.gay (Default — VZ Gay Edge)',
+  },
+  {
+    value: 'cname.jajanserver.web.id',
+    labelId: 'cname.jajanserver.web.id (JajanServer Web Edge)',
+    labelEn: 'cname.jajanserver.web.id (JajanServer Web Edge)',
+  },
+];
+
+export function sanitizeCustomCnameTarget(rawTarget?: string | null): AllowedCustomCnameTarget {
+  const cleaned = (rawTarget ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/\.+$/, '');
+  if (
+    (ALLOWED_CUSTOM_CNAME_TARGETS as readonly string[]).includes(cleaned)
+  ) {
+    return cleaned as AllowedCustomCnameTarget;
+  }
+  return DEFAULT_CUSTOM_CNAME_TARGET;
+}
+
 export const CLOUDFLARE_DOH_ENDPOINT = 'https://cloudflare-dns.com/dns-query';
 
 const RESERVED_PLATFORM_SUFFIXES = [
@@ -10,6 +48,9 @@ const RESERVED_PLATFORM_SUFFIXES = [
   'jajanan.online',
   'kopi.pw',
   'imy.li',
+  'jajanserver.biz.id',
+  'jajanserver.web.id',
+  'jajanserver.com',
   'localhost',
   'local',
   'internal',
@@ -157,17 +198,19 @@ export function validateCustomDomainInput(
 export function createCustomDomainRecord(
   hostname: string,
   tokenHex: string,
-  isPrimary = false
+  isPrimary = false,
+  cnameTarget: string = DEFAULT_CUSTOM_CNAME_TARGET
 ): CustomDomainRecord {
   const normalized = normalizeCustomHostname(hostname);
   const cleanToken = tokenHex.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'vzverify001';
+  const resolvedCnameTarget = sanitizeCustomCnameTarget(cnameTarget);
   return {
     id: `dom_${Date.now().toString(36)}_${cleanToken.slice(0, 6)}`,
     hostname: normalized,
     isSubdomain: isSubdomainHostname(normalized),
     status: 'pending',
     verificationToken: `vz-site-verify=${cleanToken}`,
-    cnameTarget: DEFAULT_CUSTOM_CNAME_TARGET,
+    cnameTarget: resolvedCnameTarget,
     txtHost: `_vz-verify.${normalized}`,
     txtVerified: false,
     cnameVerified: false,
@@ -214,7 +257,8 @@ async function queryDohRecords(
 /**
  * Verifies a custom domain or custom subdomain via Cloudflare DNS-over-HTTPS
  * by checking both the TXT ownership token (`_vz-verify.<hostname>`) and
- * CNAME routing target (`cname.vz.gay` or apex CNAME flattening A record).
+ * CNAME routing target (`cname.vz.gay`, `cname.jajanserver.web.id`,
+ * or apex CNAME flattening A record).
  */
 export async function verifyCustomDomainViaDoH(
   record: CustomDomainRecord,
@@ -236,12 +280,17 @@ export async function verifyCustomDomainViaDoH(
     val.includes(record.verificationToken)
   );
 
-  const expectedCname = record.cnameTarget.toLowerCase().replace(/\.+$/, '');
-  const cnameDirectMatch = cnameRecords.some(
-    (val) =>
-      val.toLowerCase() === expectedCname ||
-      val.toLowerCase().endsWith('.vz.gay')
-  );
+  const expectedCname = sanitizeCustomCnameTarget(record.cnameTarget);
+  const allowedSet = new Set<string>(ALLOWED_CUSTOM_CNAME_TARGETS);
+  const cnameDirectMatch = cnameRecords.some((val) => {
+    const lowered = val.toLowerCase().replace(/\.+$/, '');
+    return (
+      lowered === expectedCname ||
+      allowedSet.has(lowered) ||
+      lowered.endsWith('.vz.gay') ||
+      lowered.endsWith('.jajanserver.web.id')
+    );
+  });
   // Apex root domains on Cloudflare/DNS providers often use CNAME flattening which resolves to A records
   const apexFlattenedMatch = !record.isSubdomain && aRecords.length > 0 && txtVerified;
   const cnameVerified = cnameDirectMatch || apexFlattenedMatch;

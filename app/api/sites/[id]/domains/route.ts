@@ -1,26 +1,52 @@
 import { randomBytes } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
+import { resolveRequestActor } from '@/lib/auth0ServerAuth';
 import {
   createCustomDomainRecord,
+  sanitizeCustomCnameTarget,
   validateCustomDomainInput,
   verifyCustomDomainViaDoH,
 } from '@/lib/customDomains';
-import { readWorkspaceStore, writeWorkspaceStore } from '@/lib/serverStore';
+import {
+  getCloudflareBindings,
+  hydrateWorkspaceStoreFromEdge,
+  syncSiteToCloudflareEdge,
+  writeWorkspaceStore,
+} from '@/lib/serverStore';
+import { canActorEditSite } from '@/lib/tenantVisibility';
 
 export async function POST(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const actor = await resolveRequestActor(req);
+    if (!actor.authenticated || !actor.email) {
+      return NextResponse.json(
+        { error: 'Autentikasi akun SSO diperlukan untuk mengelola custom domain.' },
+        { status: 401 }
+      );
+    }
+
     const { id } = await context.params;
-    const body = (await req.json()) as { hostname?: string };
-    const store = readWorkspaceStore();
-    const index = store.sites.findIndex((s) => s.id === id);
+    const body = (await req.json()) as {
+      hostname?: string;
+      cnameTarget?: string;
+    };
+    const store = await hydrateWorkspaceStoreFromEdge(actor.email);
+    const index = store.sites.findIndex((s) => s.id === id && !s.deletedAt);
     if (index === -1) {
       return NextResponse.json({ error: 'Situs tidak ditemukan.' }, { status: 404 });
     }
 
     const site = store.sites[index];
+    if (!canActorEditSite(site, actor)) {
+      return NextResponse.json(
+        { error: 'Akses ditolak. Anda tidak memiliki izin mengedit custom domain situs ini.' },
+        { status: 403 }
+      );
+    }
+
     const existingAllDomains = store.sites.flatMap((s) =>
       (s.customDomains ?? []).map((d) => d.hostname)
     );
@@ -46,7 +72,9 @@ export async function POST(
 
     const record = createCustomDomainRecord(
       validation.hostname,
-      randomBytes(12).toString('hex')
+      randomBytes(12).toString('hex'),
+      false,
+      sanitizeCustomCnameTarget(body.cnameTarget)
     );
     const updatedSite = {
       ...site,
@@ -56,6 +84,7 @@ export async function POST(
 
     store.sites[index] = updatedSite;
     writeWorkspaceStore(store);
+    await syncSiteToCloudflareEdge(updatedSite);
 
     return NextResponse.json({ domain: record, site: updatedSite }, { status: 201 });
   } catch {
@@ -71,18 +100,34 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const actor = await resolveRequestActor(req);
+    if (!actor.authenticated || !actor.email) {
+      return NextResponse.json(
+        { error: 'Autentikasi akun SSO diperlukan untuk mengelola custom domain.' },
+        { status: 401 }
+      );
+    }
+
     const { id } = await context.params;
     const body = (await req.json()) as {
       domainId?: string;
-      action?: 'verify' | 'set_primary';
+      action?: 'verify' | 'set_primary' | 'set_cname_target';
+      cnameTarget?: string;
     };
-    const store = readWorkspaceStore();
-    const index = store.sites.findIndex((s) => s.id === id);
+    const store = await hydrateWorkspaceStoreFromEdge(actor.email);
+    const index = store.sites.findIndex((s) => s.id === id && !s.deletedAt);
     if (index === -1) {
       return NextResponse.json({ error: 'Situs tidak ditemukan.' }, { status: 404 });
     }
 
     const site = store.sites[index];
+    if (!canActorEditSite(site, actor)) {
+      return NextResponse.json(
+        { error: 'Akses ditolak. Anda tidak memiliki izin mengedit custom domain situs ini.' },
+        { status: 403 }
+      );
+    }
+
     const currentDomains = site.customDomains ?? [];
     const target = currentDomains.find((d) => d.id === body.domainId);
     if (!target) {
@@ -90,6 +135,30 @@ export async function PATCH(
         { error: 'Custom domain tidak ditemukan pada situs ini.' },
         { status: 404 }
       );
+    }
+
+    if (body.action === 'set_cname_target') {
+      const nextTarget = sanitizeCustomCnameTarget(body.cnameTarget);
+      const nextDomains = currentDomains.map((d) =>
+        d.id === target.id
+          ? {
+              ...d,
+              cnameTarget: nextTarget,
+            }
+          : d
+      );
+      const updatedSite = {
+        ...site,
+        customDomains: nextDomains,
+        updatedAt: new Date().toISOString(),
+      };
+      store.sites[index] = updatedSite;
+      writeWorkspaceStore(store);
+      await syncSiteToCloudflareEdge(updatedSite);
+      return NextResponse.json({
+        domain: nextDomains.find((d) => d.id === target.id),
+        site: updatedSite,
+      });
     }
 
     if (body.action === 'set_primary') {
@@ -110,6 +179,7 @@ export async function PATCH(
       };
       store.sites[index] = updatedSite;
       writeWorkspaceStore(store);
+      await syncSiteToCloudflareEdge(updatedSite);
       return NextResponse.json({ site: updatedSite });
     }
 
@@ -138,6 +208,7 @@ export async function PATCH(
     };
     store.sites[index] = updatedSite;
     writeWorkspaceStore(store);
+    await syncSiteToCloudflareEdge(updatedSite);
 
     return NextResponse.json({
       verification,
@@ -156,21 +227,37 @@ export async function DELETE(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
+  const actor = await resolveRequestActor(req);
+  if (!actor.authenticated || !actor.email) {
+    return NextResponse.json(
+      { error: 'Autentikasi akun SSO diperlukan untuk menghapus custom domain.' },
+      { status: 401 }
+    );
+  }
+
   const { id } = await context.params;
   const domainId = req.nextUrl.searchParams.get('domainId')?.trim();
   if (!domainId) {
     return NextResponse.json({ error: 'Parameter domainId wajib diisi.' }, { status: 400 });
   }
 
-  const store = readWorkspaceStore();
-  const index = store.sites.findIndex((s) => s.id === id);
+  const store = await hydrateWorkspaceStoreFromEdge(actor.email);
+  const index = store.sites.findIndex((s) => s.id === id && !s.deletedAt);
   if (index === -1) {
     return NextResponse.json({ error: 'Situs tidak ditemukan.' }, { status: 404 });
   }
 
   const site = store.sites[index];
+  if (!canActorEditSite(site, actor)) {
+    return NextResponse.json(
+      { error: 'Akses ditolak. Anda tidak memiliki izin menghapus custom domain situs ini.' },
+      { status: 403 }
+    );
+  }
+
   const currentDomains = site.customDomains ?? [];
-  if (!currentDomains.some((d) => d.id === domainId)) {
+  const removedDomain = currentDomains.find((d) => d.id === domainId);
+  if (!removedDomain) {
     return NextResponse.json({ error: 'Domain tidak ditemukan.' }, { status: 404 });
   }
 
@@ -181,6 +268,17 @@ export async function DELETE(
   };
   store.sites[index] = updatedSite;
   writeWorkspaceStore(store);
+  await syncSiteToCloudflareEdge(updatedSite);
+
+  // Explicitly remove custom_domain:<hostname> from TENANT_ROUTING_KV
+  try {
+    const { kv } = await getCloudflareBindings();
+    if (kv) {
+      await kv.delete(`custom_domain:${removedDomain.hostname.toLowerCase()}`);
+    }
+  } catch {
+    // non-fatal in preview environments
+  }
 
   return NextResponse.json({ deleted: true, domainId, site: updatedSite });
 }

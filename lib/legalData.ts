@@ -327,18 +327,18 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
       en: 'Cross-Service VZ Links (imy.li) Shortlink Integration with SSO Token Forwarding & Turnstile Bypass',
     },
     summary: {
-      id: 'Memperbarui endpoint /api/shortlinks agar meneruskan header Authorization (Bearer SSO), Origin, Referer, X-VZ-Actor-Email, dan X-VZ-Ecosystem-Key ke links.vz.gay sehingga pembuatan tautan pendek imy.li/s/ langsung lolos tanpa kendala Cloudflare Turnstile dan otomatis tertaut ke daftar shortlink akun SSO pengguna.',
-      en: 'Updated /api/shortlinks to forward Authorization (SSO Bearer), Origin, Referer, X-VZ-Actor-Email, and X-VZ-Ecosystem-Key headers to links.vz.gay so imy.li/s/ shortlink creation passes without Cloudflare Turnstile challenges and automatically binds ownership to the user SSO account.',
+      id: 'Memperbarui endpoint /api/shortlinks agar meneruskan header Authorization (Bearer SSO), Origin, Referer, X-VZ-Actor-Email, dan X-VZ-Ecosystem-Key ke links.vz.gay sehingga pembuatan tautan pendek imy.li/ langsung lolos tanpa kendala Cloudflare Turnstile dan otomatis tertaut ke daftar shortlink akun SSO pengguna.',
+      en: 'Updated /api/shortlinks to forward Authorization (SSO Bearer), Origin, Referer, X-VZ-Actor-Email, and X-VZ-Ecosystem-Key headers to links.vz.gay so imy.li/ shortlink creation passes without Cloudflare Turnstile challenges and automatically binds ownership to the user SSO account.',
     },
     items: {
       id: [
         'Route POST /api/shortlinks kini meneruskan header Authorization, Origin (https://builder.vz.gay atau origin HTTPS aktif), Referer, X-VZ-Actor-Email, serta X-VZ-Ecosystem-Key (opsional) saat memanggil https://links.vz.gay/api/links/shortlinks.',
-        'Tautan pendek imy.li/s/ yang dibuat dari VZ Web Builder, VZ Business Marketplace, maupun Go-Blog langsung terverifikasi terhadap sesi Auth0 SSO pengguna tanpa diblokir Cloudflare Turnstile.',
+        'Tautan pendek imy.li/ yang dibuat dari VZ Web Builder, VZ Business Marketplace, maupun Go-Blog langsung terverifikasi terhadap sesi Auth0 SSO pengguna tanpa diblokir Cloudflare Turnstile.',
         'Setiap shortlink yang dibuat otomatis ditautkan ke kepemilikan akun SSO pengguna (ownerUser) di links.vz.gay serta langsung disinkronkan ke situs/artikel/produk di Cloudflare D1 & KV.',
       ],
       en: [
         'POST /api/shortlinks now forwards Authorization, Origin (https://builder.vz.gay or active HTTPS origin), Referer, X-VZ-Actor-Email, and optional X-VZ-Ecosystem-Key headers when calling https://links.vz.gay/api/links/shortlinks.',
-        'Shortlinks (imy.li/s/) created from VZ Web Builder, VZ Business Marketplace, or Go-Blog are verified directly against the user Auth0 SSO session without triggering Cloudflare Turnstile errors.',
+        'Shortlinks (imy.li/) created from VZ Web Builder, VZ Business Marketplace, or Go-Blog are verified directly against the user Auth0 SSO session without triggering Cloudflare Turnstile errors.',
         'Created shortlinks automatically bind to the user SSO account (ownerUser) in links.vz.gay and sync immediately to the target site, blog post, or product in Cloudflare D1 & KV.',
       ],
     },
