@@ -14,6 +14,7 @@ import {
   Trash2,
   XCircle,
 } from 'lucide-react';
+import { buildAuthorizedHeaders } from '@/lib/auth0Helpers';
 import {
   CUSTOM_CNAME_TARGET_OPTIONS,
   DEFAULT_CUSTOM_CNAME_TARGET,
@@ -26,6 +27,7 @@ interface CustomDomainsPanelProps {
   site: SiteProject;
   onSiteUpdated: (updated: SiteProject) => void;
   onNotify: (message: string) => void;
+  getAuthHeaders?: () => Promise<Record<string, string>>;
 }
 
 export function CustomDomainsPanel({
@@ -33,6 +35,7 @@ export function CustomDomainsPanel({
   site,
   onSiteUpdated,
   onNotify,
+  getAuthHeaders,
 }: CustomDomainsPanelProps) {
   const [hostnameInput, setHostnameInput] = useState('');
   const [selectedCnameTarget, setSelectedCnameTarget] = useState<AllowedCustomCnameTarget>(
@@ -45,6 +48,14 @@ export function CustomDomainsPanel({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const domains = site.customDomains ?? [];
+
+  const resolveRequestHeaders = async (includeJsonContentType = true) => {
+    const authHeaders = getAuthHeaders ? await getAuthHeaders() : {};
+    return buildAuthorizedHeaders(
+      authHeaders,
+      includeJsonContentType ? { 'Content-Type': 'application/json' } : undefined
+    );
+  };
 
   const copyText = async (key: string, text: string) => {
     try {
@@ -62,9 +73,10 @@ export function CustomDomainsPanel({
     setErrorMsg(null);
     setAdding(true);
     try {
+      const headers = await resolveRequestHeaders(true);
       const res = await fetch(`/api/sites/${encodeURIComponent(site.id)}/domains`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           hostname: hostnameInput.trim(),
           cnameTarget: selectedCnameTarget,
@@ -86,6 +98,12 @@ export function CustomDomainsPanel({
           ? `Domain ${data.domain?.hostname} ditambahkan (Target CNAME: ${data.domain?.cnameTarget}). Pasang catatan TXT & CNAME lalu klik Verifikasi DNS.`
           : `Domain ${data.domain?.hostname} added (CNAME Target: ${data.domain?.cnameTarget}). Configure TXT & CNAME records then verify DNS.`
       );
+    } catch {
+      setErrorMsg(
+        lang === 'id'
+          ? 'Gagal terhubung ke server saat menambahkan custom domain.'
+          : 'Failed to reach server while adding custom domain.'
+      );
     } finally {
       setAdding(false);
     }
@@ -98,9 +116,10 @@ export function CustomDomainsPanel({
     setErrorMsg(null);
     setUpdatingTargetId(domainId);
     try {
+      const headers = await resolveRequestHeaders(true);
       const res = await fetch(`/api/sites/${encodeURIComponent(site.id)}/domains`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           domainId,
           action: 'set_cname_target',
@@ -121,6 +140,12 @@ export function CustomDomainsPanel({
           ? `Target CNAME diperbarui ke ${cnameTarget}.`
           : `CNAME target updated to ${cnameTarget}.`
       );
+    } catch {
+      setErrorMsg(
+        lang === 'id'
+          ? 'Gagal terhubung ke server saat memperbarui target CNAME.'
+          : 'Failed to reach server while updating CNAME target.'
+      );
     } finally {
       setUpdatingTargetId(null);
     }
@@ -130,9 +155,10 @@ export function CustomDomainsPanel({
     setErrorMsg(null);
     setVerifyingId(domainId);
     try {
+      const headers = await resolveRequestHeaders(true);
       const res = await fetch(`/api/sites/${encodeURIComponent(site.id)}/domains`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ domainId, action: 'verify' }),
       });
       const data = (await res.json()) as {
@@ -148,6 +174,12 @@ export function CustomDomainsPanel({
       if (data.verification?.message) {
         onNotify(data.verification.message);
       }
+    } catch {
+      setErrorMsg(
+        lang === 'id'
+          ? 'Gagal terhubung ke server saat memeriksa DNS.'
+          : 'Failed to reach server while verifying DNS.'
+      );
     } finally {
       setVerifyingId(null);
     }
@@ -155,29 +187,53 @@ export function CustomDomainsPanel({
 
   const handleSetPrimary = async (domainId: string) => {
     setErrorMsg(null);
-    const res = await fetch(`/api/sites/${encodeURIComponent(site.id)}/domains`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ domainId, action: 'set_primary' }),
-    });
-    const data = (await res.json()) as { site?: SiteProject; error?: string };
-    if (!res.ok || !data.site) {
-      setErrorMsg(data.error ?? 'Gagal mengatur domain utama.');
-      return;
+    try {
+      const headers = await resolveRequestHeaders(true);
+      const res = await fetch(`/api/sites/${encodeURIComponent(site.id)}/domains`, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ domainId, action: 'set_primary' }),
+      });
+      const data = (await res.json()) as { site?: SiteProject; error?: string };
+      if (!res.ok || !data.site) {
+        setErrorMsg(data.error ?? 'Gagal mengatur domain utama.');
+        return;
+      }
+      onSiteUpdated(data.site);
+      onNotify(lang === 'id' ? 'Domain kustom utama diperbarui.' : 'Primary custom domain updated.');
+    } catch {
+      setErrorMsg(
+        lang === 'id'
+          ? 'Gagal terhubung ke server saat mengatur domain utama.'
+          : 'Failed to reach server while setting primary domain.'
+      );
     }
-    onSiteUpdated(data.site);
-    onNotify(lang === 'id' ? 'Domain kustom utama diperbarui.' : 'Primary custom domain updated.');
   };
 
   const handleRemoveDomain = async (domainId: string) => {
-    const res = await fetch(
-      `/api/sites/${encodeURIComponent(site.id)}/domains?domainId=${encodeURIComponent(domainId)}`,
-      { method: 'DELETE' }
-    );
-    const data = (await res.json()) as { site?: SiteProject; error?: string };
-    if (res.ok && data.site) {
+    setErrorMsg(null);
+    try {
+      const headers = await resolveRequestHeaders(false);
+      const res = await fetch(
+        `/api/sites/${encodeURIComponent(site.id)}/domains?domainId=${encodeURIComponent(domainId)}`,
+        {
+          method: 'DELETE',
+          headers,
+        }
+      );
+      const data = (await res.json()) as { site?: SiteProject; error?: string };
+      if (!res.ok || !data.site) {
+        setErrorMsg(data.error ?? 'Gagal menghapus domain kustom.');
+        return;
+      }
       onSiteUpdated(data.site);
       onNotify(lang === 'id' ? 'Domain kustom dihapus.' : 'Custom domain removed.');
+    } catch {
+      setErrorMsg(
+        lang === 'id'
+          ? 'Gagal terhubung ke server saat menghapus domain kustom.'
+          : 'Failed to reach server while removing custom domain.'
+      );
     }
   };
 

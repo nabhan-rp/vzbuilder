@@ -124,3 +124,26 @@ export function mapAuth0UserProfile(profile: Auth0RawProfile | undefined): AuthS
     provider: 'auth0_galbay',
   };
 }
+
+export function buildAuthorizedHeaders(
+  authHeaders?: Record<string, string> | null,
+  extraHeaders?: Record<string, string> | null
+): Record<string, string> {
+  const merged: Record<string, string> = {};
+  if (extraHeaders) {
+    for (const [k, v] of Object.entries(extraHeaders)) {
+      if (typeof v === 'string' && v.trim()) {
+        merged[k] = v;
+      }
+    }
+  }
+  if (authHeaders) {
+    for (const [k, v] of Object.entries(authHeaders)) {
+      if (typeof v === 'string' && v.trim()) {
+        merged[k] = v;
+      }
+    }
+  }
+  return merged;
+}
+

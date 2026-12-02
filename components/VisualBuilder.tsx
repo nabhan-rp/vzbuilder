@@ -594,15 +594,18 @@ export function VisualBuilder({
     return () => {
       clearInterval(hbTimer);
       if (es) es.close();
-      void fetch(`/api/sites/${encodeURIComponent(site.id)}/collab`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'presence_leave',
-          clientId,
-          shareToken,
-        }),
-      }).catch(() => {});
+      void (async () => {
+        const authHeaders = getAuthHeadersRef.current ? await getAuthHeadersRef.current() : {};
+        await fetch(`/api/sites/${encodeURIComponent(site.id)}/collab`, {
+          method: 'POST',
+          headers: { ...authHeaders, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'presence_leave',
+            clientId,
+            shareToken,
+          }),
+        });
+      })().catch(() => {});
     };
   }, [
     site.id,
@@ -3055,6 +3058,7 @@ export function VisualBuilder({
               site={site}
               onSiteUpdated={onChangeSite}
               onNotify={onNotify}
+              getAuthHeaders={getAuthHeaders}
             />
 
             {/* Go-Blog Post Limit Policy Card */}

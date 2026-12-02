@@ -1229,9 +1229,10 @@ export function BuilderShell({
     content: string,
     isProduct: boolean
   ) => {
+    const authHeaders = await getAuthHeaders();
     const res = await fetch('/api/autopost', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...authHeaders },
       body: JSON.stringify({
         siteId: site.id,
         payloadType: isProduct ? 'product_launch' : 'blog_article',
@@ -1241,11 +1242,13 @@ export function BuilderShell({
         recurrence: 'once',
       }),
     });
-    const data = (await res.json()) as { job?: AutoPostJob };
+    const data = (await res.json()) as { job?: AutoPostJob; error?: string };
     if (res.ok && data.job) {
       setJobs((prev) => [data.job!, ...prev]);
       setActiveView('autopost');
       showToast(`"${title}" masuk antrean Auto-Posting.`);
+    } else if (data.error) {
+      showToast(data.error);
     }
   };
 
