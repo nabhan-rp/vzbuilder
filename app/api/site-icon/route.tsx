@@ -1,5 +1,5 @@
 import { ImageResponse } from 'next/og';
-import { NextRequest } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { findSiteByHostnameFromEdge } from '@/lib/serverStore';
 import { getServiceBrandMeta } from '@/lib/serviceBrand';
 import type { ServiceType } from '@/lib/types';
@@ -9,8 +9,8 @@ export const dynamic = 'force-dynamic';
 /**
  * GET /api/site-icon?portal=builder|business|blog
  * or  /api/site-icon?host=<hostname>
- * Generates a crisp PNG favicon/avatar/logo (192x192) tailored to each platform domain
- * or each individual user website's initials, service motif, and accent color.
+ * Portal icons redirect directly to each brand's static PNG artwork in /public/brand/pwa/,
+ * while user tenant subdomains (`?host=`) generate personalized initials/accent icons.
  */
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
@@ -22,26 +22,47 @@ export async function GET(req: NextRequest) {
     searchParams.get('maskable') === '1' ||
     searchParams.get('purpose') === 'maskable';
 
+  // Portal requests serve the actual brand logo PNG generated from /public/brand/logo-*.jpg
+  if (
+    portalParam === 'blog' ||
+    portalParam === 'go-blog' ||
+    portalParam === 'business' ||
+    portalParam === 'builder' ||
+    !hostParam
+  ) {
+    const resolvedService: ServiceType =
+      portalParam === 'business'
+        ? 'business'
+        : portalParam === 'blog' || portalParam === 'go-blog'
+          ? 'blog'
+          : 'builder';
+    const brand = getServiceBrandMeta(resolvedService);
+    const targetPath = isMaskable
+      ? brand.pwaIconMaskable512Path
+      : size === 180
+        ? brand.pwaIcon180Path
+        : size <= 64
+          ? brand.pwaIcon64Path
+          : size <= 192
+            ? brand.pwaIcon192Path
+            : brand.pwaIcon512Path;
+
+    const targetUrl = new URL(targetPath, req.nextUrl.origin);
+    return NextResponse.redirect(targetUrl, {
+      status: 307,
+      headers: {
+        'Cache-Control': 'public, max-age=86400, stale-while-revalidate=604800',
+      },
+    });
+  }
+
   let service: ServiceType = 'builder';
   let accentStart = '#2563EB';
   let accentEnd = '#1D4ED8';
   let mark = 'VB';
   let dotColor = '#93C5FD';
 
-  if (portalParam === 'blog' || portalParam === 'business' || portalParam === 'builder') {
-    service = portalParam;
-    const brand = getServiceBrandMeta(service);
-    mark = brand.shortMark;
-    if (service === 'business') {
-      accentStart = '#059669';
-      accentEnd = '#047857';
-      dotColor = '#6EE7B7';
-    } else if (service === 'blog') {
-      accentStart = '#4F46E5';
-      accentEnd = '#312E81';
-      dotColor = '#F59E0B';
-    }
-  } else if (hostParam) {
+  if (hostParam) {
     const site = await findSiteByHostnameFromEdge(hostParam, {
       includeDeleted: false,
       includeDrafts: false,

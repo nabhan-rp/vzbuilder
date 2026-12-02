@@ -1,6 +1,20 @@
 /* VZ Ecosystem Multi-Portal PWA Service Worker */
-const CACHE_NAME = 'vz-ecosystem-pwa-v1';
-const CORE_SHELL_ASSETS = ['/', '/brand/logo-builder.jpg', '/brand/logo-business.jpg', '/brand/logo-goblog.jpg'];
+const CACHE_NAME = 'vz-ecosystem-pwa-v2';
+const CORE_SHELL_ASSETS = [
+  '/',
+  '/brand/logo-builder.jpg',
+  '/brand/logo-business.jpg',
+  '/brand/logo-goblog.jpg',
+  '/brand/pwa/builder-192.png',
+  '/brand/pwa/builder-512.png',
+  '/brand/pwa/builder-maskable-512.png',
+  '/brand/pwa/business-192.png',
+  '/brand/pwa/business-512.png',
+  '/brand/pwa/business-maskable-512.png',
+  '/brand/pwa/blog-192.png',
+  '/brand/pwa/blog-512.png',
+  '/brand/pwa/blog-maskable-512.png',
+];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

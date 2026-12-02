@@ -64,10 +64,10 @@ export async function generateMetadata({
   const brand = resolvePortalBrandFromHostHeader(hostHeader);
   const canonicalOrigin = brand.canonicalUrl.replace(/\/+$/, '');
   const absoluteOgUrl = `${canonicalOrigin}${brand.ogImagePath}`;
-  const absoluteLogoUrl = `${canonicalOrigin}${brand.logoPath}`;
-  const absolutePngIconUrl = `${canonicalOrigin}${brand.faviconPngPath}&size=64`;
-  const absolutePng192Url = `${canonicalOrigin}${brand.faviconPngPath}&size=192`;
-  const absoluteAppleIconUrl = `${canonicalOrigin}${brand.faviconPngPath}&size=180`;
+  const absolutePngIconUrl = `${canonicalOrigin}${brand.pwaIcon64Path}`;
+  const absolutePng192Url = `${canonicalOrigin}${brand.pwaIcon192Path}`;
+  const absolutePng512Url = `${canonicalOrigin}${brand.pwaIcon512Path}`;
+  const absoluteAppleIconUrl = `${canonicalOrigin}${brand.pwaIcon180Path}`;
   const shortAppTitle =
     brand.service === 'business'
       ? 'VZ Business'
@@ -94,7 +94,7 @@ export async function generateMetadata({
       icon: [
         { url: absolutePngIconUrl, sizes: '64x64', type: 'image/png' },
         { url: absolutePng192Url, sizes: '192x192', type: 'image/png' },
-        { url: absoluteLogoUrl, sizes: '512x512', type: 'image/jpeg' },
+        { url: absolutePng512Url, sizes: '512x512', type: 'image/png' },
       ],
       shortcut: absolutePngIconUrl,
       apple: [{ url: absoluteAppleIconUrl, sizes: '180x180', type: 'image/png' }],

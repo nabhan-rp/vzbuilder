@@ -16,6 +16,11 @@ export interface PortalBrandMeta {
   themeColor: string;
   logoPath: string;
   faviconPngPath: string;
+  pwaIcon64Path: string;
+  pwaIcon180Path: string;
+  pwaIcon192Path: string;
+  pwaIcon512Path: string;
+  pwaIconMaskable512Path: string;
   ogImagePath: string;
   ogImageAlt: string;
   keywords: string[];
@@ -37,7 +42,12 @@ export const PORTAL_BRANDS: Record<PortalHost, PortalBrandMeta> = {
     accentHex: '#2563EB',
     themeColor: '#0B1220',
     logoPath: '/brand/logo-builder.jpg',
-    faviconPngPath: '/api/site-icon?portal=builder',
+    faviconPngPath: '/brand/pwa/builder-64.png',
+    pwaIcon64Path: '/brand/pwa/builder-64.png',
+    pwaIcon180Path: '/brand/pwa/builder-apple-180.png',
+    pwaIcon192Path: '/brand/pwa/builder-192.png',
+    pwaIcon512Path: '/brand/pwa/builder-512.png',
+    pwaIconMaskable512Path: '/brand/pwa/builder-maskable-512.png',
     ogImagePath: '/brand/og-builder.jpg',
     ogImageAlt: 'VZ Web Builder — a-Nice web builder service (builder.vz.gay)',
     keywords: [
@@ -64,7 +74,12 @@ export const PORTAL_BRANDS: Record<PortalHost, PortalBrandMeta> = {
     accentHex: '#4F46E5',
     themeColor: '#141236',
     logoPath: '/brand/logo-goblog.jpg',
-    faviconPngPath: '/api/site-icon?portal=blog',
+    faviconPngPath: '/brand/pwa/blog-64.png',
+    pwaIcon64Path: '/brand/pwa/blog-64.png',
+    pwaIcon180Path: '/brand/pwa/blog-apple-180.png',
+    pwaIcon192Path: '/brand/pwa/blog-192.png',
+    pwaIcon512Path: '/brand/pwa/blog-512.png',
+    pwaIconMaskable512Path: '/brand/pwa/blog-maskable-512.png',
     ogImagePath: '/brand/og-goblog.jpg',
     ogImageAlt: 'Go-Blog — a-Nice blogging platform (go-blog.vz.gay)',
     keywords: [
@@ -91,7 +106,12 @@ export const PORTAL_BRANDS: Record<PortalHost, PortalBrandMeta> = {
     accentHex: '#059669',
     themeColor: '#04261E',
     logoPath: '/brand/logo-business.jpg',
-    faviconPngPath: '/api/site-icon?portal=business',
+    faviconPngPath: '/brand/pwa/business-64.png',
+    pwaIcon64Path: '/brand/pwa/business-64.png',
+    pwaIcon180Path: '/brand/pwa/business-apple-180.png',
+    pwaIcon192Path: '/brand/pwa/business-192.png',
+    pwaIcon512Path: '/brand/pwa/business-512.png',
+    pwaIconMaskable512Path: '/brand/pwa/business-maskable-512.png',
     ogImagePath: '/brand/og-business.jpg',
     ogImageAlt: 'VZ Business — a-Nice marketplace landing page creation! (business.vz.gay)',
     keywords: [

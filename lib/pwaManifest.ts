@@ -76,23 +76,22 @@ export function buildPortalWebManifest(options: {
   const brand = getServiceBrandMeta(service);
   const shortName = PORTAL_SHORT_NAMES[service];
   const backgroundColor = PORTAL_BACKGROUND_COLORS[service];
-  const iconBase = `/api/site-icon?portal=${service}`;
 
   const icons: WebManifestIcon[] = [
     {
-      src: `${iconBase}&size=192`,
+      src: brand.pwaIcon192Path,
       sizes: '192x192',
       type: 'image/png',
       purpose: 'any',
     },
     {
-      src: `${iconBase}&size=512`,
+      src: brand.pwaIcon512Path,
       sizes: '512x512',
       type: 'image/png',
       purpose: 'any',
     },
     {
-      src: `${iconBase}&size=512&maskable=1`,
+      src: brand.pwaIconMaskable512Path,
       sizes: '512x512',
       type: 'image/png',
       purpose: 'maskable',
@@ -122,7 +121,7 @@ export function buildPortalWebManifest(options: {
         url: '/?action=create',
         icons: [
           {
-            src: `${iconBase}&size=192`,
+            src: brand.pwaIcon192Path,
             sizes: '192x192',
             type: 'image/png',
             purpose: 'any',
@@ -136,7 +135,7 @@ export function buildPortalWebManifest(options: {
         url: '/?view=assets',
         icons: [
           {
-            src: `${iconBase}&size=192`,
+            src: brand.pwaIcon192Path,
             sizes: '192x192',
             type: 'image/png',
             purpose: 'any',

@@ -51,12 +51,12 @@ export const metadata: Metadata = {
   authors: [{ name: 'PT Galeri Langkah Bahagia Yuwana (galbay)', url: 'https://vz.gay' }],
   icons: {
     icon: [
-      { url: '/api/site-icon?portal=builder&size=64', sizes: '64x64', type: 'image/png' },
-      { url: '/api/site-icon?portal=builder&size=192', sizes: '192x192', type: 'image/png' },
-      { url: '/api/site-icon?portal=builder&size=512', sizes: '512x512', type: 'image/png' },
+      { url: '/brand/pwa/builder-64.png', sizes: '64x64', type: 'image/png' },
+      { url: '/brand/pwa/builder-192.png', sizes: '192x192', type: 'image/png' },
+      { url: '/brand/pwa/builder-512.png', sizes: '512x512', type: 'image/png' },
     ],
-    shortcut: '/api/site-icon?portal=builder&size=64',
-    apple: [{ url: '/api/site-icon?portal=builder&size=180', sizes: '180x180', type: 'image/png' }],
+    shortcut: '/brand/pwa/builder-64.png',
+    apple: [{ url: '/brand/pwa/builder-apple-180.png', sizes: '180x180', type: 'image/png' }],
   },
   openGraph: {
     title: APP_TITLE,

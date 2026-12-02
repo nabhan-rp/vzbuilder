@@ -31,13 +31,9 @@ test('buildPortalWebManifest builds compliant dynamic manifest for all 3 portals
     const iconMaskable = manifest.icons.find(
       (i) => i.sizes === '512x512' && i.purpose === 'maskable'
     );
-    assert.ok(icon192?.src.includes(`portal=${item.expectedPortal}`), '192 icon matches portal');
-    assert.ok(icon512?.src.includes(`portal=${item.expectedPortal}`), '512 icon matches portal');
-    assert.ok(
-      iconMaskable?.src.includes(`portal=${item.expectedPortal}`) &&
-        iconMaskable?.src.includes('maskable=1'),
-      '512 maskable icon has maskable=1'
-    );
+    assert.equal(icon192?.src, `/brand/pwa/${item.expectedPortal}-192.png`);
+    assert.equal(icon512?.src, `/brand/pwa/${item.expectedPortal}-512.png`);
+    assert.equal(iconMaskable?.src, `/brand/pwa/${item.expectedPortal}-maskable-512.png`);
   }
 });
 

@@ -496,11 +496,12 @@ export function BuilderShell({
   useEffect(() => {
     const brand = getPortalBrandMeta(activeHost);
     document.title = brand.pageTitle;
-    const iconHref = `${brand.faviconPngPath}&size=64`;
+    const iconHref = brand.pwaIcon64Path;
     const existingIcons = document.querySelectorAll<HTMLLinkElement>('link[rel~="icon"]');
     if (existingIcons.length > 0) {
       existingIcons.forEach((linkEl) => {
         linkEl.href = iconHref;
+        linkEl.type = 'image/png';
       });
     } else {
       const linkEl = document.createElement('link');
@@ -522,10 +523,15 @@ export function BuilderShell({
       document.head.appendChild(manifestLink);
     }
 
-    const appleIconHref = `${brand.faviconPngPath}&size=180`;
+    const appleIconHref = brand.pwaIcon180Path;
     const existingAppleIcon = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
     if (existingAppleIcon) {
       existingAppleIcon.href = appleIconHref;
+    } else {
+      const appleLink = document.createElement('link');
+      appleLink.rel = 'apple-touch-icon';
+      appleLink.href = appleIconHref;
+      document.head.appendChild(appleLink);
     }
   }, [activeHost]);
 
