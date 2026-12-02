@@ -66,13 +66,26 @@ export async function generateMetadata({
   const absoluteOgUrl = `${canonicalOrigin}${brand.ogImagePath}`;
   const absoluteLogoUrl = `${canonicalOrigin}${brand.logoPath}`;
   const absolutePngIconUrl = `${canonicalOrigin}${brand.faviconPngPath}&size=64`;
+  const absolutePng192Url = `${canonicalOrigin}${brand.faviconPngPath}&size=192`;
   const absoluteAppleIconUrl = `${canonicalOrigin}${brand.faviconPngPath}&size=180`;
+  const shortAppTitle =
+    brand.service === 'business'
+      ? 'VZ Business'
+      : brand.service === 'blog'
+        ? 'VZ Go-Blog'
+        : 'VZ Builder';
 
   return {
     metadataBase: new URL(brand.canonicalUrl),
     title: brand.pageTitle,
     description: brand.seoDescription,
     applicationName: brand.brandName,
+    manifest: `/api/pwa-manifest?portal=${brand.service}`,
+    appleWebApp: {
+      capable: true,
+      statusBarStyle: 'black-translucent',
+      title: shortAppTitle,
+    },
     keywords: brand.keywords,
     alternates: {
       canonical: brand.canonicalUrl,
@@ -80,6 +93,7 @@ export async function generateMetadata({
     icons: {
       icon: [
         { url: absolutePngIconUrl, sizes: '64x64', type: 'image/png' },
+        { url: absolutePng192Url, sizes: '192x192', type: 'image/png' },
         { url: absoluteLogoUrl, sizes: '512x512', type: 'image/jpeg' },
       ],
       shortcut: absolutePngIconUrl,

@@ -135,6 +135,8 @@ interface VisualBuilderProps {
   shareToken?: string;
   collaboratorDisplayName?: string;
   collaboratorEmail?: string;
+  controlledStudioTab?: StudioTab | null;
+  onStudioTabChange?: (tab: StudioTab) => void;
 }
 
 const BLOCK_TEMPLATES: Array<{ type: BlockType; label: string }> = [
@@ -446,9 +448,11 @@ export function VisualBuilder({
   shareToken,
   collaboratorDisplayName,
   collaboratorEmail,
+  controlledStudioTab = null,
+  onStudioTabChange,
 }: VisualBuilderProps) {
   const initialCreationMode = resolveSiteCreationMode(site);
-  const [studioTab, setStudioTab] = useState<StudioTab>(
+  const [internalStudioTab, setInternalStudioTab] = useState<StudioTab>(
     initialCreationMode === 'scratch_code'
       ? 'code'
       : initialCreationMode === 'scratch_blocks' && site.blocks.length === 0
@@ -459,6 +463,11 @@ export function VisualBuilder({
             ? 'products'
             : 'canvas'
   );
+  const studioTab: StudioTab = controlledStudioTab ?? internalStudioTab;
+  const setStudioTab = (next: StudioTab) => {
+    setInternalStudioTab(next);
+    onStudioTabChange?.(next);
+  };
   const [initialSavedHostname] = useState<string>(site.hostname);
   const [selectedBlockId, setSelectedBlockId] = useState<string>(site.blocks[0]?.id ?? '');
   const [viewport, setViewport] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');

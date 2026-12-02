@@ -90,7 +90,7 @@ export const RESERVED_SLUGS: Readonly<Record<string, readonly string[]>> = {
     'about', 'contact', 'faq', 'press', 'community', 'forum', 'wiki',
     'changelog', 'roadmap', 'feedback', 'report', 'trust', 'safety',
     'explore', 'discover', 'trending', 'featured', 'directory',
-    'templates', 'themes', 'plugins',
+    'templates', 'themes', 'plugins', 'bayar',
 
     // JS / Runtime Reserved
     'constructor', 'prototype', 'null', 'undefined', 'true', 'false', 'nan',

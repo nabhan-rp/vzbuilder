@@ -28,6 +28,9 @@ const APP_DESCRIPTION =
   'VZ Web Builder (a-Nice web builder service), Go-Blog (a-Nice blogging platform), dan VZ Business (a-Nice marketplace landing page creation!) dalam ekosistem vz.gay.';
 
 export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  viewportFit: 'cover',
   themeColor: [
     { media: '(prefers-color-scheme: light)', color: '#FAFAFA' },
     { media: '(prefers-color-scheme: dark)', color: '#0B0D11' },
@@ -39,11 +42,18 @@ export const metadata: Metadata = {
   title: APP_TITLE,
   description: APP_DESCRIPTION,
   applicationName: 'VZ Ecosystem · vz.gay',
+  manifest: '/api/pwa-manifest?portal=builder',
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'black-translucent',
+    title: 'VZ Builder',
+  },
   authors: [{ name: 'PT Galeri Langkah Bahagia Yuwana (galbay)', url: 'https://vz.gay' }],
   icons: {
     icon: [
       { url: '/api/site-icon?portal=builder&size=64', sizes: '64x64', type: 'image/png' },
-      { url: '/brand/logo-builder.jpg', sizes: '512x512', type: 'image/jpeg' },
+      { url: '/api/site-icon?portal=builder&size=192', sizes: '192x192', type: 'image/png' },
+      { url: '/api/site-icon?portal=builder&size=512', sizes: '512x512', type: 'image/png' },
     ],
     shortcut: '/api/site-icon?portal=builder&size=64',
     apple: [{ url: '/api/site-icon?portal=builder&size=180', sizes: '180x180', type: 'image/png' }],

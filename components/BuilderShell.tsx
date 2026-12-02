@@ -63,6 +63,8 @@ import { CreateSiteModal } from './CreateSiteModal';
 import { FirstLoginConsentModal } from './FirstLoginConsentModal';
 import { ChangelogView, LegalCenterView } from './LegalCenterView';
 import { MediaLibraryPanel } from './MediaLibraryPanel';
+import { MobileBottomQuickBar, type QuickBarStudioTab } from './MobileBottomQuickBar';
+import { OfflineIndicator, PWAInstallModal } from './PWAInstallModal';
 import { RecycleBinView } from './RecycleBinView';
 import { ServiceHealthView } from './ServiceHealthView';
 import { ShortlinkModal, type ShortlinkModalTarget } from './ShortlinkModal';
@@ -72,6 +74,7 @@ import { TenantSiteRenderer } from './TenantSiteRenderer';
 import { TopBar } from './TopBar';
 import { VisualBuilder } from './VisualBuilder';
 import { WorkspaceHub } from './WorkspaceHub';
+import { usePWAInstall } from '@/lib/usePWAInstall';
 
 interface BuilderShellProps {
   initialData: WorkspaceStoreData;
@@ -202,8 +205,12 @@ export function BuilderShell({
     WildcardRootDomain | undefined
   >(undefined);
   const [authOpen, setAuthOpen] = useState(false);
+  const [pwaModalOpen, setPwaModalOpen] = useState(false);
+  const [editorStudioTab, setEditorStudioTab] = useState<QuickBarStudioTab | null>(null);
   const [firstLoginConsentEmail, setFirstLoginConsentEmail] = useState<string | null>(null);
   const [shortlinkTarget, setShortlinkTarget] = useState<ShortlinkModalTarget | null>(null);
+
+  const pwa = usePWAInstall();
 
   // Per-site Undo/Redo history stacks (bounded to 40 steps) + Btrfs CoW Version History state
   const [undoStacks, setUndoStacks] = useState<
@@ -502,6 +509,24 @@ export function BuilderShell({
       linkEl.href = iconHref;
       document.head.appendChild(linkEl);
     }
+
+    // Keep dynamic Web App Manifest & Apple Touch Icon aligned with active portal host
+    const manifestHref = `/api/pwa-manifest?portal=${brand.service}`;
+    const existingManifest = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
+    if (existingManifest) {
+      existingManifest.href = manifestHref;
+    } else {
+      const manifestLink = document.createElement('link');
+      manifestLink.rel = 'manifest';
+      manifestLink.href = manifestHref;
+      document.head.appendChild(manifestLink);
+    }
+
+    const appleIconHref = `${brand.faviconPngPath}&size=180`;
+    const existingAppleIcon = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
+    if (existingAppleIcon) {
+      existingAppleIcon.href = appleIconHref;
+    }
   }, [activeHost]);
 
   useEffect(() => {
@@ -728,6 +753,9 @@ export function BuilderShell({
         options && 'siteId' in options ? (options.siteId ?? null) : activeSiteId;
       if (options && 'siteId' in options) {
         setActiveSiteId(nextSiteId);
+        if (nextSiteId !== activeSiteId) {
+          setEditorStudioTab(null);
+        }
       }
       setActiveView(nextView);
 
@@ -1120,11 +1148,16 @@ export function BuilderShell({
           : `Publikasi Situs (${data.site.hostname})`,
         isDraft
       );
+      const wasPublished = updated.status === 'published';
       if (isDraft) {
         showToast(
-          lang === 'id'
-            ? `Draf "${data.site.name}" berhasil disimpan (belum dipublikasikan ke publik).`
-            : `Draft "${data.site.name}" saved (not publicly live).`
+          wasPublished
+            ? lang === 'id'
+              ? `Situs "${data.site.name}" diubah kembali ke mode Draf.`
+              : `Site "${data.site.name}" switched back to Draft mode.`
+            : lang === 'id'
+              ? `Draf "${data.site.name}" berhasil disimpan (belum dipublikasikan ke publik).`
+              : `Draft "${data.site.name}" saved (not publicly live).`
         );
       } else {
         showToast(
@@ -1263,9 +1296,11 @@ export function BuilderShell({
         onOpenAuth={() => setAuthOpen(true)}
         onToggleLang={() => setLang((prev) => (prev === 'id' ? 'en' : 'id'))}
         onToggleTheme={toggleTheme}
+        isPwaInstalled={pwa.isInstalled}
+        onOpenInstallPwa={() => setPwaModalOpen(true)}
       />
 
-      <div className="flex-1 min-w-0 max-w-full flex flex-col min-h-screen overflow-x-hidden">
+      <div className="flex-1 min-w-0 max-w-full flex flex-col min-h-screen overflow-x-hidden pb-[68px] lg:pb-0">
         <TopBar
           lang={lang}
           theme={theme}
@@ -1309,12 +1344,14 @@ export function BuilderShell({
               navigateView('preview', { siteId: activeSite.id });
             }
           }}
+          isPwaInstalled={pwa.isInstalled}
+          onOpenInstallPwa={() => setPwaModalOpen(true)}
         />
 
         {toastMessage && (
           <div
             role="status"
-            className="fixed bottom-5 right-4 left-4 sm:left-auto sm:right-5 z-50 px-4 py-2.5 rounded-lg bg-slate-900 dark:bg-blue-600 text-white text-xs font-medium shadow-lg max-w-md"
+            className="fixed bottom-20 lg:bottom-5 right-4 left-4 sm:left-auto sm:right-5 z-50 px-4 py-2.5 rounded-lg bg-slate-900 dark:bg-blue-600 text-white text-xs font-medium shadow-lg max-w-md"
           >
             {toastMessage}
           </div>
@@ -1476,6 +1513,8 @@ export function BuilderShell({
               key={activeSite.id}
               lang={lang}
               site={activeSite}
+              controlledStudioTab={editorStudioTab}
+              onStudioTabChange={setEditorStudioTab}
               media={media}
               sharedWithMe={sharedWithMeMedia}
               storageSummary={storageSummary}
@@ -1866,6 +1905,52 @@ export function BuilderShell({
           onCreateCheckpoint={handleCreateManualCheckpoint}
         />
       )}
+
+      <PWAInstallModal
+        key={pwaModalOpen ? `pwa-open-${activeHost}-${pwa.platform}` : 'pwa-closed'}
+        isOpen={pwaModalOpen}
+        lang={lang}
+        activeHost={activeHost}
+        platform={pwa.platform}
+        isInstallable={pwa.isInstallable}
+        isInstalled={pwa.isInstalled}
+        onTriggerNativeInstall={pwa.install}
+        onClose={() => setPwaModalOpen(false)}
+      />
+
+      <OfflineIndicator lang={lang} />
+
+      <MobileBottomQuickBar
+        lang={lang}
+        activeView={activeView}
+        activeSite={activeSite}
+        activeStudioTab={
+          editorStudioTab ??
+          (activeSite?.service === 'blog'
+            ? 'posts'
+            : activeSite?.service === 'business'
+              ? 'products'
+              : 'canvas')
+        }
+        isPwaInstalled={pwa.isInstalled}
+        onSelectHub={() => navigateView('hub')}
+        onSelectAssets={() => navigateView('assets')}
+        onSelectAutoPost={() => navigateView('autopost')}
+        onOpenCreateSite={() => {
+          setCreatePreset(serviceFilter === 'all' ? undefined : serviceFilter);
+          setCreatePresetSlug(undefined);
+          setCreatePresetRootDomain(undefined);
+          setCreateOpen(true);
+        }}
+        onOpenInstallPwa={() => setPwaModalOpen(true)}
+        onOpenMobileMenu={() => setMobileMenuOpen(true)}
+        onSelectStudioTab={(tab) => setEditorStudioTab(tab)}
+        onPreviewActiveSite={() => {
+          if (activeSite) {
+            navigateView('preview', { siteId: activeSite.id });
+          }
+        }}
+      />
     </div>
   );
 }

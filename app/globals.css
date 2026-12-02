@@ -30,3 +30,24 @@
 .text-balance {
   text-wrap: balance;
 }
+
+.pb-safe {
+  padding-bottom: max(0.375rem, env(safe-area-inset-bottom));
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top);
+}
+
+@media (display-mode: standalone) {
+  html,
+  body {
+    overscroll-behavior-y: none;
+  }
+}
+
+button,
+a {
+  touch-action: manipulation;
+}
+

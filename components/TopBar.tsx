@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   Check,
   ChevronDown,
+  Download,
   ExternalLink,
   Eye,
   Globe,
@@ -15,6 +16,7 @@ import {
   PanelLeftOpen,
   PenLine,
   Redo2,
+  RotateCcw,
   Save,
   Send,
   ShieldCheck,
@@ -23,6 +25,7 @@ import {
   Undo2,
 } from 'lucide-react';
 import { UI_COPY } from '@/lib/i18n';
+import { resolveDraftButtonState } from '@/lib/pwaManifest';
 import { PORTAL_BRANDS } from '@/lib/serviceBrand';
 import type {
   ActiveWorkspaceView,
@@ -59,6 +62,8 @@ interface TopBarProps {
   onSaveDraftActiveSite: () => void;
   onPublishActiveSite: () => void;
   onPreviewActiveSite: () => void;
+  isPwaInstalled?: boolean;
+  onOpenInstallPwa?: () => void;
 }
 
 const PORTAL_MENU_ITEMS: Array<{
@@ -117,8 +122,11 @@ export function TopBar({
   onSaveDraftActiveSite,
   onPublishActiveSite,
   onPreviewActiveSite,
+  isPwaInstalled = false,
+  onOpenInstallPwa,
 }: TopBarProps) {
   const t = UI_COPY[lang].topBar;
+  const draftBtn = resolveDraftButtonState(activeSite?.status, savingDraft, lang);
   const [menuOpen, setMenuOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
 
@@ -397,14 +405,23 @@ export function TopBar({
               type="button"
               disabled={savingSite || savingDraft}
               onClick={onSaveDraftActiveSite}
-              aria-label={t.saveDraft}
-              title={t.saveDraft}
-              className="inline-flex items-center justify-center gap-1.5 w-9 h-9 sm:w-auto sm:h-auto sm:px-2.5 lg:px-3 sm:py-1.5 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 hover:bg-amber-100 dark:hover:bg-amber-950/50 disabled:opacity-60 text-amber-800 dark:text-amber-300 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+              aria-label={draftBtn.label}
+              title={draftBtn.title}
+              data-testid="topbar-draft-button"
+              data-draft-mode={draftBtn.mode}
+              className={`inline-flex items-center justify-center gap-1.5 w-9 h-9 sm:w-auto sm:h-auto sm:px-2.5 lg:px-3 sm:py-1.5 rounded-lg border disabled:opacity-60 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                draftBtn.mode === 'switch_to_draft'
+                  ? 'border-orange-300 dark:border-orange-700/80 bg-orange-50 dark:bg-orange-950/35 hover:bg-orange-100 dark:hover:bg-orange-950/55 text-orange-800 dark:text-orange-300'
+                  : 'border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 hover:bg-amber-100 dark:hover:bg-amber-950/50 text-amber-800 dark:text-amber-300'
+              }`}
             >
-              <Save className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-              <span className="hidden md:inline">
-                {savingDraft ? t.savingDraft : t.saveDraft}
-              </span>
+              {draftBtn.mode === 'switch_to_draft' ? (
+                <RotateCcw className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" />
+              ) : (
+                <Save className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" />
+              )}
+              <span className="hidden md:inline">{draftBtn.label}</span>
+              <span className="hidden sm:inline md:hidden">{draftBtn.shortLabel}</span>
             </button>
             <button
               type="button"
@@ -422,6 +439,26 @@ export function TopBar({
             </button>
           </>
         ) : null}
+
+        {!isPwaInstalled && onOpenInstallPwa && (
+          <button
+            type="button"
+            onClick={onOpenInstallPwa}
+            aria-label={t.installApp}
+            title={
+              lang === 'id'
+                ? 'Install aplikasi PWA di Android, iOS, macOS, Windows, atau Linux'
+                : 'Install PWA app on Android, iOS, macOS, Windows, or Linux'
+            }
+            data-testid="topbar-pwa-install"
+            className={`${
+              isEditorView ? 'hidden 2xl:inline-flex' : 'inline-flex'
+            } items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-blue-200 dark:border-blue-800/70 bg-blue-50/80 dark:bg-blue-950/35 hover:bg-blue-100 dark:hover:bg-blue-950/55 text-xs font-semibold text-blue-700 dark:text-blue-300 whitespace-nowrap shrink-0 cursor-pointer transition-colors`}
+          >
+            <Download className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden sm:inline">{t.installApp}</span>
+          </button>
+        )}
 
         <button
           type="button"

@@ -18,6 +18,9 @@ export async function GET(req: NextRequest) {
   const hostParam = (searchParams.get('host') || '').trim().toLowerCase();
   const sizeParam = Number(searchParams.get('size') || '192');
   const size = Number.isFinite(sizeParam) && sizeParam >= 32 && sizeParam <= 512 ? sizeParam : 192;
+  const isMaskable =
+    searchParams.get('maskable') === '1' ||
+    searchParams.get('purpose') === 'maskable';
 
   let service: ServiceType = 'builder';
   let accentStart = '#2563EB';
@@ -77,9 +80,10 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  const radius = Math.round(size * 0.22);
-  const fontSize = Math.round(size * 0.44);
-  const dotSize = Math.max(8, Math.round(size * 0.14));
+  const radius = isMaskable ? 0 : Math.round(size * 0.22);
+  const fontSize = Math.round(size * (isMaskable ? 0.34 : 0.44));
+  const dotSize = Math.max(8, Math.round(size * (isMaskable ? 0.11 : 0.14)));
+  const dotInset = Math.round(size * (isMaskable ? 0.22 : 0.12));
 
   return new ImageResponse(
     (
@@ -104,8 +108,8 @@ export async function GET(req: NextRequest) {
         <div
           style={{
             position: 'absolute',
-            right: `${Math.round(size * 0.12)}px`,
-            bottom: `${Math.round(size * 0.12)}px`,
+            right: `${dotInset}px`,
+            bottom: `${dotInset}px`,
             width: `${dotSize}px`,
             height: `${dotSize}px`,
             borderRadius: '999px',

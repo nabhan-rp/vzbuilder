@@ -31,6 +31,9 @@ export const UI_COPY: Record<
       signIn: string;
       saveDraft: string;
       savingDraft: string;
+      switchToDraft: string;
+      switchingToDraft: string;
+      installApp: string;
       publish: string;
       publishing: string;
       previewSite: string;
@@ -156,6 +159,9 @@ export const UI_COPY: Record<
       signIn: 'Akun SSO',
       saveDraft: 'Simpan Draf',
       savingDraft: 'Menyimpan...',
+      switchToDraft: 'Ubah ke Draf',
+      switchingToDraft: 'Mengubah...',
+      installApp: 'Install App',
       publish: 'Publikasikan',
       publishing: 'Menerbitkan...',
       previewSite: 'Pratinjau Subdomain',
@@ -285,6 +291,9 @@ export const UI_COPY: Record<
       signIn: 'SSO Account',
       saveDraft: 'Save Draft',
       savingDraft: 'Saving...',
+      switchToDraft: 'Switch to Draft',
+      switchingToDraft: 'Switching...',
+      installApp: 'Install App',
       publish: 'Publish',
       publishing: 'Publishing...',
       previewSite: 'Preview Subdomain',

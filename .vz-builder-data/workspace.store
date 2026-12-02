@@ -164,7 +164,7 @@
       "rssEnabled": true,
       "monthlyViews": 8910,
       "createdAt": "2026-11-12T06:00:00.000Z",
-      "updatedAt": "2026-11-30T11:40:57.920Z",
+      "updatedAt": "2026-12-02T09:41:06.832Z",
       "publishedAt": "2026-11-12T06:45:00.000Z",
       "templateId": "bld-nuxt-bento",
       "builderSettings": {
@@ -179,8 +179,8 @@
         "shareToken": "vze_sitebuilderstudio_default",
         "publicAccessMode": "view",
         "collaborators": [],
-        "collabVersion": 4,
-        "updatedAt": "2026-11-29T16:29:23.015Z"
+        "collabVersion": 8,
+        "updatedAt": "2026-12-02T09:41:06.832Z"
       },
       "seoConfig": {
         "canonicalUrl": "https://ruangkarya.orgz.top/beranda",
@@ -632,6 +632,62 @@
     }
   ],
   "logs": [
+    {
+      "id": "log_site_p_mx5xrgr5_6sxpdy",
+      "jobId": null,
+      "siteId": "site_builder_studio",
+      "siteHostname": "ruangkarya.orgz.top",
+      "siteName": "Studio Ruang Karya",
+      "trigger": "studio",
+      "actionType": "site_published",
+      "actionLabel": "Site Published",
+      "actorEmail": "nabhan@vz.gay",
+      "outcome": "success",
+      "message": "Situs \"Studio Ruang Karya\" resmi dipublikasikan ke https://ruangkarya.orgz.top.",
+      "executedAt": "2026-12-02T09:41:06.832Z"
+    },
+    {
+      "id": "log_site_d_mx5xrg85_dnp13x",
+      "jobId": null,
+      "siteId": "site_builder_studio",
+      "siteHostname": "ruangkarya.orgz.top",
+      "siteName": "Studio Ruang Karya",
+      "trigger": "studio",
+      "actionType": "site_draft_saved",
+      "actionLabel": "Draft Saved",
+      "actorEmail": "nabhan@vz.gay",
+      "outcome": "success",
+      "message": "Draf perubahan situs \"Studio Ruang Karya\" (ruangkarya.orgz.top) tersimpan.",
+      "executedAt": "2026-12-02T09:41:06.146Z"
+    },
+    {
+      "id": "log_site_p_mx5xpneu_8i1rxc",
+      "jobId": null,
+      "siteId": "site_builder_studio",
+      "siteHostname": "ruangkarya.orgz.top",
+      "siteName": "Studio Ruang Karya",
+      "trigger": "studio",
+      "actionType": "site_published",
+      "actionLabel": "Site Published",
+      "actorEmail": "nabhan@vz.gay",
+      "outcome": "success",
+      "message": "Situs \"Studio Ruang Karya\" resmi dipublikasikan ke https://ruangkarya.orgz.top.",
+      "executedAt": "2026-12-02T09:39:42.150Z"
+    },
+    {
+      "id": "log_site_d_mx5xpjjg_0f5d64",
+      "jobId": null,
+      "siteId": "site_builder_studio",
+      "siteHostname": "ruangkarya.orgz.top",
+      "siteName": "Studio Ruang Karya",
+      "trigger": "studio",
+      "actionType": "site_draft_saved",
+      "actionLabel": "Draft Saved",
+      "actorEmail": "nabhan@vz.gay",
+      "outcome": "success",
+      "message": "Draf perubahan situs \"Studio Ruang Karya\" (ruangkarya.orgz.top) tersimpan.",
+      "executedAt": "2026-12-02T09:39:37.129Z"
+    },
     {
       "id": "log_owners_mx375w4n_w39yuk",
       "jobId": null,
@@ -2239,9 +2295,9 @@
       "masterBaseVersion": 1,
       "masterBaseHash": "d43f7bda9f5b2fe4becd6f2866ec91d26af214f2-64841ca-4d2c15f8219640cc",
       "masterBaseSnapshotJson": "{\"name\":\"Studio Ruang Karya\",\"slug\":\"ruangkarya\",\"rootDomain\":\"orgz.top\",\"hostname\":\"ruangkarya.orgz.top\",\"status\":\"published\",\"seoTitle\":\"Studio Ruang Karya — Desain & Produk Digital 2026\",\"seoDescription\":\"Portofolio dan landing page resmi Studio Ruang Karya yang dibangun dengan VZ Web Builder (*.orgz.top).\",\"seoConfig\":{\"canonicalUrl\":\"https://ruangkarya.orgz.top/beranda\",\"noIndex\":false,\"ogTitle\":\"Ruang Karya OG Title Kustom\",\"ogDescription\":\"Deskripsi Open Graph kustom untuk pratinjau WhatsApp dan X.\",\"ogType\":\"website\",\"twitterCard\":\"summary_large_image\"},\"templateId\":\"bld-nuxt-bento\",\"theme\":{\"accentHex\":\"#00DC82\",\"surfaceMode\":\"dark\",\"fontStyle\":\"modern\",\"borderRadius\":\"soft\"},\"builderSettings\":{\"layoutStyle\":\"nuxt_bento\",\"containerWidth\":\"wide\",\"heroVariant\":\"centered\",\"showSectionIndex\":false,\"ctaStyle\":\"solid\"},\"blocks\":[{\"id\":\"blk_rk_hero\",\"type\":\"hero\",\"visible\":true,\"eyebrow\":\"ruangkarya.orgz.top · VZ Web Builder\",\"heading\":\"Merancang Produk Digital yang Cepat, Jelas, dan Terukur\",\"subheading\":\"Kami membantu tim independen dan bisnis menengah membangun sistem desain, landing page konversi tinggi, serta arsitektur web modern.\",\"ctaLabel\":\"Lihat Paket Layanan\",\"ctaHref\":\"#pricing\",\"secondaryCtaLabel\":\"Diskusi Proyek\",\"alignment\":\"left\"},{\"id\":\"blk_rk_features\",\"type\":\"features\",\"visible\":true,\"eyebrow\":\"Layanan Inti\",\"heading\":\"Fokus Eksekusi Tanpa Kerumitan\",\"items\":[{\"id\":\"rf1\",\"title\":\"Desain Sistem & Antarmuka\",\"description\":\"Komponen terstandar untuk aplikasi SaaS, dasbor operasional, dan halaman publik.\",\"meta\":\"UI/UX\"},{\"id\":\"rf2\",\"title\":\"Pengembangan Web Modern\",\"description\":\"Implementasi aplikasi web cepat dan responsif dengan skor performa tinggi.\",\"meta\":\"Engineering\"},{\"id\":\"rf3\",\"title\":\"Otomasi Konten & SEO\",\"description\":\"Struktur metadata terindeks penuh, sitemap dinamis, dan jadwal publikasi otomatis.\",\"meta\":\"Growth\"}]},{\"id\":\"blk_rk_pricing\",\"type\":\"pricing\",\"visible\":true,\"eyebrow\":\"Paket Transparan\",\"heading\":\"Pilihan Kolaborasi Sesuai Skala Tim\",\"items\":[{\"id\":\"rp1\",\"title\":\"Sprint Landing Page\",\"description\":\"Selesai dalam 7 hari kerja lengkap dengan integrasi subdomain dan SEO teknis.\",\"meta\":\"Rp 3.500.000\"},{\"id\":\"rp2\",\"title\":\"Retainer Produk Digital\",\"description\":\"Iterasi mingguan antarmuka, komponen desain, dan optimasi performa berkelanjutan.\",\"meta\":\"Rp 8.500.000 / bln\"}]}],\"posts\":[],\"products\":[],\"webhookEnabled\":true,\"rssEnabled\":true}",
-      "latestVersion": 2,
-      "totalRawBytes": 5077,
-      "totalStoredBytes": 2706,
+      "latestVersion": 6,
+      "totalRawBytes": 14781,
+      "totalStoredBytes": 2972,
       "revisions": [
         {
           "versionNumber": 1,
@@ -2303,10 +2359,120 @@
               }
             }
           ]
+        },
+        {
+          "versionNumber": 3,
+          "id": "rev_site_builder_studio_v3",
+          "siteId": "site_builder_studio",
+          "createdAt": "2026-12-02T09:39:37.451Z",
+          "actorEmail": "nabhan@vz.gay",
+          "actionType": "blocks_updated",
+          "summary": "Simpan Draf (3 blok · 0 artikel)",
+          "snapshotHash": "2cb1811df7af5cd746271245cfc114076a969358386e48d0-1c8f6ae6-4e77b16e",
+          "changedPaths": [
+            "status",
+            "creationMode",
+            "customCode"
+          ],
+          "addedBytes": 7,
+          "removedBytes": 202,
+          "deltaBytes": 120,
+          "storageTier": "hot_delta",
+          "coalescedCount": 1,
+          "operations": [
+            {
+              "path": "status",
+              "op": "set",
+              "value": "draft"
+            },
+            {
+              "path": "creationMode",
+              "op": "delete"
+            },
+            {
+              "path": "customCode",
+              "op": "delete"
+            }
+          ]
+        },
+        {
+          "versionNumber": 4,
+          "id": "rev_site_builder_studio_v4",
+          "siteId": "site_builder_studio",
+          "createdAt": "2026-12-02T09:39:42.409Z",
+          "actorEmail": "nabhan@vz.gay",
+          "actionType": "manual_checkpoint",
+          "summary": "Publikasi Situs (ruangkarya.orgz.top)",
+          "snapshotHash": "d43f7bda9f5b2fe4becd6f2866ec91d26af214f2-64841ca-4d2c15f8219640cc",
+          "changedPaths": [
+            "status"
+          ],
+          "addedBytes": 11,
+          "removedBytes": 7,
+          "deltaBytes": 50,
+          "storageTier": "hot_delta",
+          "coalescedCount": 1,
+          "operations": [
+            {
+              "path": "status",
+              "op": "set",
+              "value": "published"
+            }
+          ]
+        },
+        {
+          "versionNumber": 5,
+          "id": "rev_site_builder_studio_v5",
+          "siteId": "site_builder_studio",
+          "createdAt": "2026-12-02T09:41:06.312Z",
+          "actorEmail": "nabhan@vz.gay",
+          "actionType": "blocks_updated",
+          "summary": "Simpan Draf (3 blok · 0 artikel)",
+          "snapshotHash": "2cb1811df7af5cd746271245cfc114076a969358386e48d0-1c8f6ae6-4e77b16e",
+          "changedPaths": [
+            "status"
+          ],
+          "addedBytes": 7,
+          "removedBytes": 11,
+          "deltaBytes": 46,
+          "storageTier": "hot_delta",
+          "coalescedCount": 1,
+          "operations": [
+            {
+              "path": "status",
+              "op": "set",
+              "value": "draft"
+            }
+          ]
+        },
+        {
+          "versionNumber": 6,
+          "id": "rev_site_builder_studio_v6",
+          "siteId": "site_builder_studio",
+          "createdAt": "2026-12-02T09:41:07.057Z",
+          "actorEmail": "nabhan@vz.gay",
+          "actionType": "manual_checkpoint",
+          "summary": "Publikasi Situs (ruangkarya.orgz.top)",
+          "snapshotHash": "d43f7bda9f5b2fe4becd6f2866ec91d26af214f2-64841ca-4d2c15f8219640cc",
+          "changedPaths": [
+            "status"
+          ],
+          "addedBytes": 11,
+          "removedBytes": 7,
+          "deltaBytes": 50,
+          "storageTier": "hot_delta",
+          "coalescedCount": 1,
+          "operations": [
+            {
+              "path": "status",
+              "op": "set",
+              "value": "published"
+            }
+          ]
         }
       ],
       "archiveChunks": [],
-      "updatedAt": "2026-12-01T05:09:50.874Z"
+      "updatedAt": "2026-12-02T09:41:07.057Z"
     },
     "site_biz_kopisenja": {
       "siteId": "site_biz_kopisenja",

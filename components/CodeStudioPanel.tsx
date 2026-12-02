@@ -9,6 +9,8 @@ import {
   ChevronRight,
   Code2,
   Crosshair,
+  Eye,
+  EyeOff,
   FileCode2,
   FilePlus2,
   FileText,
@@ -17,12 +19,17 @@ import {
   Info,
   Layers,
   Lock,
+  Maximize2,
+  Minimize2,
+  Monitor,
   Play,
   RefreshCw,
   Replace,
   Search,
   ShieldCheck,
+  Smartphone,
   Sparkles,
+  Tablet,
   Trash2,
   X,
 } from 'lucide-react';
@@ -32,6 +39,15 @@ import {
   type CodeDiagnostic,
 } from '@/lib/codeValidator';
 import { formatBytesShort } from '@/lib/cowVersionEngine';
+import {
+  countVisibleCodeStudioPanes,
+  DEFAULT_CODE_STUDIO_PANES,
+  getCodeStudioPreviewDeviceSpec,
+  toggleCodeStudioPane,
+  type CodeStudioPaneId,
+  type CodeStudioPaneVisibility,
+  type CodeStudioPreviewDevice,
+} from '@/lib/pwaManifest';
 import {
   applyVirtualFileEditToSite,
   buildSiteVirtualFileTree,
@@ -170,6 +186,14 @@ export function CodeStudioPanel({
   // New sparse file creator
   const [showNewFileInput, setShowNewFileInput] = useState(false);
   const [newFilePath, setNewFilePath] = useState('src/components/banner.html');
+
+  // Show/Hide + Fullscreen layout controls for Tree, Code, Preview + Combined IDE Fullscreen
+  const [visiblePanes, setVisiblePanes] = useState<CodeStudioPaneVisibility>(
+    DEFAULT_CODE_STUDIO_PANES
+  );
+  const [fullscreenPane, setFullscreenPane] = useState<CodeStudioPaneId | null>(null);
+  const [isIdeFullscreen, setIsIdeFullscreen] = useState(false);
+  const [previewDevice, setPreviewDevice] = useState<CodeStudioPreviewDevice>('desktop');
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -320,7 +344,7 @@ export function CodeStudioPanel({
     return () => window.removeEventListener('message', handleMessage);
   }, [channelId, onSandboxLog, onInspectElement, virtualFs.files]);
 
-  // Keyboard shortcuts Ctrl+F / Ctrl+H inside Code Studio
+  // Keyboard shortcuts Ctrl+F / Ctrl+H and Escape to exit fullscreen inside Code Studio
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'f' || e.key.toLowerCase() === 'h')) {
@@ -329,11 +353,17 @@ export function CodeStudioPanel({
           e.preventDefault();
           setShowFindBar(true);
         }
+      } else if (e.key === 'Escape') {
+        if (fullscreenPane) {
+          setFullscreenPane(null);
+        } else if (isIdeFullscreen) {
+          setIsIdeFullscreen(false);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [fullscreenPane, isIdeFullscreen]);
 
   const commitSiteChange = (nextSite: SiteProject, toastMsg?: string) => {
     if (onUpdateSite) {
@@ -554,10 +584,71 @@ export function CodeStudioPanel({
     return <Info className="w-3.5 h-3.5 text-blue-500 shrink-0" />;
   };
 
+  const visiblePaneCount = countVisibleCodeStudioPanes(visiblePanes);
+  const previewDeviceSpec = getCodeStudioPreviewDeviceSpec(previewDevice);
+
+  const handleTogglePaneVisibility = (pane: CodeStudioPaneId) => {
+    if (fullscreenPane === pane) {
+      setFullscreenPane(null);
+    }
+    setVisiblePanes((prev) => toggleCodeStudioPane(prev, pane));
+  };
+
+  const handleTogglePaneFullscreen = (pane: CodeStudioPaneId) => {
+    setVisiblePanes((prev) => ({ ...prev, [pane]: true }));
+    setFullscreenPane((prev) => (prev === pane ? null : pane));
+  };
+
+  const showTreePane = fullscreenPane ? fullscreenPane === 'tree' : visiblePanes.tree;
+  const showCodePane = fullscreenPane ? fullscreenPane === 'code' : visiblePanes.code;
+  const showPreviewPane = fullscreenPane ? fullscreenPane === 'preview' : visiblePanes.preview;
+
+  const treeColClass = fullscreenPane === 'tree'
+    ? 'xl:col-span-12'
+    : showCodePane && showPreviewPane
+      ? 'xl:col-span-3'
+      : showCodePane || showPreviewPane
+        ? 'xl:col-span-4'
+        : 'xl:col-span-12';
+
+  const codeColClass = fullscreenPane === 'code'
+    ? 'xl:col-span-12'
+    : showTreePane && showPreviewPane
+      ? 'xl:col-span-5'
+      : showTreePane && !showPreviewPane
+        ? 'xl:col-span-8'
+        : !showTreePane && showPreviewPane
+          ? 'xl:col-span-7'
+          : 'xl:col-span-12';
+
+  const previewColClass = fullscreenPane === 'preview'
+    ? 'xl:col-span-12'
+    : showTreePane && showCodePane
+      ? 'xl:col-span-4'
+      : showTreePane && !showCodePane
+        ? 'xl:col-span-8'
+        : !showTreePane && showCodePane
+          ? 'xl:col-span-5'
+          : 'xl:col-span-12';
+
+  const activeIframeHeight =
+    isIdeFullscreen || fullscreenPane === 'preview'
+      ? Math.max(sandboxHeightPx, 580)
+      : sandboxHeightPx;
+
   return (
-    <div className="max-w-7xl mx-auto space-y-4">
+    <div
+      data-testid="code-studio-root"
+      data-ide-fullscreen={isIdeFullscreen ? 'true' : 'false'}
+      data-fullscreen-pane={fullscreenPane ?? 'none'}
+      className={
+        isIdeFullscreen
+          ? 'fixed inset-0 z-[70] bg-[#FAFAFA] dark:bg-[#0B0D11] p-3 sm:p-4 overflow-y-auto flex flex-col gap-3'
+          : 'max-w-7xl mx-auto space-y-4'
+      }
+    >
       {/* Top IDE Control Header + Explicit Mode Switcher */}
-      <div className="p-3.5 rounded-xl border border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] space-y-3">
+      <div className="p-3.5 rounded-xl border border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] space-y-3 shrink-0">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="min-w-0">
             <h3 className="font-display text-sm sm:text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
@@ -602,6 +693,42 @@ export function CodeStudioPanel({
             >
               <Crosshair className="w-3.5 h-3.5" />
               <span>{inspectMode ? 'Inspect: ON' : 'Inspect Element'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsIdeFullscreen((prev) => !prev)}
+              aria-pressed={isIdeFullscreen}
+              data-testid="code-studio-ide-fullscreen-btn"
+              title={
+                isIdeFullscreen
+                  ? lang === 'id'
+                    ? 'Keluar Fullscreen IDE (Esc)'
+                    : 'Exit IDE Fullscreen (Esc)'
+                  : lang === 'id'
+                    ? 'Mode Layar Penuh IDE Gabungan'
+                    : 'Combined IDE Fullscreen Mode'
+              }
+              className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                isIdeFullscreen
+                  ? 'border-indigo-600 bg-indigo-600 text-white'
+                  : 'border-slate-200 dark:border-[#2A303E] text-slate-700 dark:text-slate-200 hover:border-indigo-500'
+              }`}
+            >
+              {isIdeFullscreen ? (
+                <Minimize2 className="w-3.5 h-3.5" />
+              ) : (
+                <Maximize2 className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {isIdeFullscreen
+                  ? lang === 'id'
+                    ? 'Keluar Fullscreen'
+                    : 'Exit Fullscreen'
+                  : lang === 'id'
+                    ? 'Fullscreen IDE'
+                    : 'IDE Fullscreen'}
+              </span>
             </button>
 
             <button
@@ -747,20 +874,80 @@ export function CodeStudioPanel({
           ))}
         </div>
 
-        <div className="font-mono text-[11px] tabular-nums">
-          {errorCount === 0 ? (
-            <span className="text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-1">
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>{lang === 'id' ? '0 error sintaks' : '0 syntax errors'}</span>
-            </span>
-          ) : (
-            <span className="text-red-600 dark:text-red-400 inline-flex items-center gap-1 font-semibold">
-              <AlertCircle className="w-3.5 h-3.5" />
-              <span>
-                {errorCount} error · {warningCount} warn
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Show / Hide Panel Controls for Tree, Code & Preview */}
+          <div
+            role="group"
+            aria-label={lang === 'id' ? 'Tampilkan atau sembunyikan panel IDE' : 'Show or hide IDE panes'}
+            className="inline-flex items-center gap-1 p-0.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11]"
+          >
+            {(
+              [
+                { id: 'tree', labelId: 'Tree', labelEn: 'Tree' },
+                { id: 'code', labelId: 'Code', labelEn: 'Code' },
+                { id: 'preview', labelId: 'Preview', labelEn: 'Preview' },
+              ] as const
+            ).map((pane) => {
+              const isShown = fullscreenPane ? fullscreenPane === pane.id : visiblePanes[pane.id];
+              const isLastVisible = !fullscreenPane && visiblePanes[pane.id] && visiblePaneCount <= 1;
+              return (
+                <button
+                  key={pane.id}
+                  type="button"
+                  disabled={isLastVisible}
+                  aria-pressed={isShown}
+                  data-testid={`code-pane-toggle-${pane.id}`}
+                  onClick={() => handleTogglePaneVisibility(pane.id)}
+                  title={
+                    isLastVisible
+                      ? lang === 'id'
+                        ? 'Minimal 1 panel harus tetap tampil'
+                        : 'At least 1 pane must remain visible'
+                      : isShown
+                        ? lang === 'id'
+                          ? `Sembunyikan panel ${pane.labelId}`
+                          : `Hide ${pane.labelEn} pane`
+                        : lang === 'id'
+                          ? `Tampilkan panel ${pane.labelId}`
+                          : `Show ${pane.labelEn} pane`
+                  }
+                  className={`px-2 py-1 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${
+                    isShown
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  {isShown ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                  <span>{lang === 'id' ? pane.labelId : pane.labelEn}</span>
+                </button>
+              );
+            })}
+            {fullscreenPane && (
+              <button
+                type="button"
+                onClick={() => setFullscreenPane(null)}
+                className="px-2 py-1 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[11px] font-semibold hover:bg-amber-500/25 cursor-pointer"
+              >
+                {lang === 'id' ? 'Reset Layout' : 'Reset Layout'}
+              </button>
+            )}
+          </div>
+
+          <div className="font-mono text-[11px] tabular-nums">
+            {errorCount === 0 ? (
+              <span className="text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-1">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>{lang === 'id' ? '0 error sintaks' : '0 syntax errors'}</span>
               </span>
-            </span>
-          )}
+            ) : (
+              <span className="text-red-600 dark:text-red-400 inline-flex items-center gap-1 font-semibold">
+                <AlertCircle className="w-3.5 h-3.5" />
+                <span>
+                  {errorCount} error · {warningCount} warn
+                </span>
+              </span>
+            )}
+          </div>
         </div>
       </div>
 
@@ -926,23 +1113,74 @@ export function CodeStudioPanel({
         </div>
       )}
 
-      {/* 3-Pane IDE Layout: Explorer Tree (3 cols) + Editor (5 cols) + Sandbox Preview (4 cols) */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+      {/* 3-Pane IDE Layout: Explorer Tree + Editor + Sandbox Preview (Dynamic Show/Hide & Fullscreen) */}
+      <div
+        className={`grid grid-cols-1 xl:grid-cols-12 gap-4 ${isIdeFullscreen ? 'flex-1 min-h-0' : ''}`}
+      >
         {/* Pane 1: Virtual File Tree Explorer */}
-        <aside className="xl:col-span-3 rounded-xl border border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] overflow-hidden flex flex-col max-h-[600px]">
-          <div className="px-3 py-2 border-b border-slate-200 dark:border-[#232732] flex items-center justify-between gap-2 bg-[#FAFAFA] dark:bg-[#0F1218]">
-            <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-              Explorer · File Tree
+        {showTreePane && (
+        <aside
+          data-testid="code-pane-tree"
+          className={`${treeColClass} rounded-xl border border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] overflow-hidden flex flex-col ${
+            isIdeFullscreen || fullscreenPane === 'tree' ? 'min-h-[65vh]' : 'max-h-[600px]'
+          }`}
+        >
+          <div className="px-3 py-2 border-b border-slate-200 dark:border-[#232732] flex items-center justify-between gap-1.5 bg-[#FAFAFA] dark:bg-[#0F1218]">
+            <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 truncate">
+              File Tree
             </span>
-            <button
-              type="button"
-              onClick={() => setShowNewFileInput((v) => !v)}
-              title="Tambah berkas delta kustom"
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-200 dark:border-[#2A303E] text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:border-blue-500 cursor-pointer"
-            >
-              <FilePlus2 className="w-3 h-3" />
-              <span>File</span>
-            </button>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowNewFileInput((v) => !v)}
+                title="Tambah berkas delta kustom"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-200 dark:border-[#2A303E] text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:border-blue-500 cursor-pointer"
+              >
+                <FilePlus2 className="w-3 h-3" />
+                <span>File</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleTogglePaneFullscreen('tree')}
+                aria-label={
+                  fullscreenPane === 'tree'
+                    ? 'Keluar layar penuh Explorer File Tree'
+                    : 'Layar penuh Explorer File Tree'
+                }
+                title={
+                  fullscreenPane === 'tree'
+                    ? lang === 'id'
+                      ? 'Keluar Fullscreen Tree'
+                      : 'Exit Tree Fullscreen'
+                    : lang === 'id'
+                      ? 'Fullscreen File Tree'
+                      : 'Fullscreen File Tree'
+                }
+                data-testid="code-pane-fullscreen-tree"
+                className={`p-1 rounded border cursor-pointer transition-colors ${
+                  fullscreenPane === 'tree'
+                    ? 'border-blue-600 bg-blue-600 text-white'
+                    : 'border-slate-200 dark:border-[#2A303E] text-slate-600 dark:text-slate-300 hover:border-blue-500'
+                }`}
+              >
+                {fullscreenPane === 'tree' ? (
+                  <Minimize2 className="w-3 h-3" />
+                ) : (
+                  <Maximize2 className="w-3 h-3" />
+                )}
+              </button>
+              <button
+                type="button"
+                disabled={!fullscreenPane && visiblePaneCount <= 1}
+                onClick={() => handleTogglePaneVisibility('tree')}
+                aria-label="Sembunyikan panel Explorer File Tree"
+                title={lang === 'id' ? 'Sembunyikan File Tree' : 'Hide File Tree'}
+                data-testid="code-pane-hide-tree"
+                className="p-1 rounded border border-slate-200 dark:border-[#2A303E] text-slate-600 dark:text-slate-300 hover:border-red-400 hover:text-red-500 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors"
+              >
+                <EyeOff className="w-3 h-3" />
+              </button>
+            </div>
           </div>
 
           {showNewFileInput && (
@@ -1076,9 +1314,16 @@ export function CodeStudioPanel({
             })}
           </div>
         </aside>
+        )}
 
         {/* Pane 2: Active File Code Editor + Diagnostics */}
-        <div className="xl:col-span-5 rounded-xl border border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] overflow-hidden flex flex-col">
+        {showCodePane && (
+        <div
+          data-testid="code-pane-code"
+          className={`${codeColClass} rounded-xl border border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] overflow-hidden flex flex-col ${
+            isIdeFullscreen || fullscreenPane === 'code' ? 'min-h-[65vh]' : ''
+          }`}
+        >
           <div className="px-3 py-2 border-b border-slate-200 dark:border-[#232732] flex flex-wrap items-center justify-between gap-2 bg-[#FAFAFA] dark:bg-[#0F1218]">
             <div className="flex items-center gap-2 min-w-0 font-mono text-xs">
               <span className="font-semibold text-slate-900 dark:text-white truncate">
@@ -1093,9 +1338,52 @@ export function CodeStudioPanel({
                 <span className="text-[10px] text-slate-500 shrink-0">· Read-Only</span>
               )}
             </div>
-            <span className="font-mono text-[10px] text-slate-500 tabular-nums shrink-0">
-              {activeFile.language.toUpperCase()} · {formatBytesShort(activeFile.byteSize)}
-            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <span className="font-mono text-[10px] text-slate-500 tabular-nums shrink-0">
+                {activeFile.language.toUpperCase()} · {formatBytesShort(activeFile.byteSize)}
+              </span>
+              <button
+                type="button"
+                onClick={() => handleTogglePaneFullscreen('code')}
+                aria-label={
+                  fullscreenPane === 'code'
+                    ? 'Keluar layar penuh Editor Kode'
+                    : 'Layar penuh Editor Kode'
+                }
+                title={
+                  fullscreenPane === 'code'
+                    ? lang === 'id'
+                      ? 'Keluar Fullscreen Editor'
+                      : 'Exit Code Fullscreen'
+                    : lang === 'id'
+                      ? 'Fullscreen Editor Kode'
+                      : 'Fullscreen Code Editor'
+                }
+                data-testid="code-pane-fullscreen-code"
+                className={`p-1 rounded border cursor-pointer transition-colors ${
+                  fullscreenPane === 'code'
+                    ? 'border-blue-600 bg-blue-600 text-white'
+                    : 'border-slate-200 dark:border-[#2A303E] text-slate-600 dark:text-slate-300 hover:border-blue-500'
+                }`}
+              >
+                {fullscreenPane === 'code' ? (
+                  <Minimize2 className="w-3 h-3" />
+                ) : (
+                  <Maximize2 className="w-3 h-3" />
+                )}
+              </button>
+              <button
+                type="button"
+                disabled={!fullscreenPane && visiblePaneCount <= 1}
+                onClick={() => handleTogglePaneVisibility('code')}
+                aria-label="Sembunyikan panel Editor Kode"
+                title={lang === 'id' ? 'Sembunyikan Editor Kode' : 'Hide Code Editor'}
+                data-testid="code-pane-hide-code"
+                className="p-1 rounded border border-slate-200 dark:border-[#2A303E] text-slate-600 dark:text-slate-300 hover:border-red-400 hover:text-red-500 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors"
+              >
+                <EyeOff className="w-3 h-3" />
+              </button>
+            </div>
           </div>
 
           <div className="flex bg-[#0F1218] text-slate-100 font-mono text-xs min-h-[380px] flex-1">
@@ -1179,16 +1467,111 @@ export function CodeStudioPanel({
             )}
           </div>
         </div>
+        )}
 
-        {/* Pane 3: Live Sandboxed Preview + Inspect Element */}
-        <div className="xl:col-span-4 rounded-xl border border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] overflow-hidden flex flex-col">
+        {/* Pane 3: Live Sandboxed Preview + 3-Mode Instant Viewport Switcher + Inspect Element */}
+        {showPreviewPane && (
+        <div
+          data-testid="code-pane-preview"
+          className={`${previewColClass} rounded-xl border border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] overflow-hidden flex flex-col ${
+            isIdeFullscreen || fullscreenPane === 'preview' ? 'min-h-[65vh]' : ''
+          }`}
+        >
+          {/* Top Header Row: Title + Pane Fullscreen & Hide */}
           <div className="px-3 py-2 border-b border-slate-200 dark:border-[#232732] flex items-center justify-between gap-2 bg-[#FAFAFA] dark:bg-[#0F1218]">
             <div className="flex items-center gap-1.5 min-w-0">
               <Play className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
               <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">
                 {lang === 'id' ? 'Pratinjau Sandbox' : 'Sandbox Preview'}
               </span>
+              <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+                ({previewDeviceSpec.widthBadge})
+              </span>
             </div>
+
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => handleTogglePaneFullscreen('preview')}
+                aria-label={
+                  fullscreenPane === 'preview'
+                    ? 'Keluar layar penuh Pratinjau Sandbox'
+                    : 'Layar penuh Pratinjau Sandbox'
+                }
+                title={
+                  fullscreenPane === 'preview'
+                    ? lang === 'id'
+                      ? 'Keluar Fullscreen Pratinjau'
+                      : 'Exit Preview Fullscreen'
+                    : lang === 'id'
+                      ? 'Fullscreen Pratinjau'
+                      : 'Fullscreen Preview'
+                }
+                data-testid="code-pane-fullscreen-preview"
+                className={`p-1 rounded border cursor-pointer transition-colors ${
+                  fullscreenPane === 'preview'
+                    ? 'border-blue-600 bg-blue-600 text-white'
+                    : 'border-slate-200 dark:border-[#2A303E] text-slate-600 dark:text-slate-300 hover:border-blue-500'
+                }`}
+              >
+                {fullscreenPane === 'preview' ? (
+                  <Minimize2 className="w-3 h-3" />
+                ) : (
+                  <Maximize2 className="w-3 h-3" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                disabled={!fullscreenPane && visiblePaneCount <= 1}
+                onClick={() => handleTogglePaneVisibility('preview')}
+                aria-label="Sembunyikan panel Pratinjau Sandbox"
+                title={lang === 'id' ? 'Sembunyikan Pratinjau' : 'Hide Preview'}
+                data-testid="code-pane-hide-preview"
+                className="p-1 rounded border border-slate-200 dark:border-[#2A303E] text-slate-600 dark:text-slate-300 hover:border-red-400 hover:text-red-500 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors"
+              >
+                <EyeOff className="w-3 h-3" />
+              </button>
+            </div>
+          </div>
+
+          {/* Dedicated Device Viewport Bar: Desktop / Tab / Mobile + Height + Run */}
+          <div className="px-3 py-1.5 border-b border-slate-200 dark:border-[#232732] flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-[#13161C]">
+            <div
+              role="group"
+              aria-label={lang === 'id' ? 'Mode tampilan perangkat pratinjau' : 'Preview device viewport mode'}
+              className="inline-flex items-center rounded-md border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] p-0.5"
+            >
+              {(
+                [
+                  { id: 'desktop', Icon: Monitor, label: 'Desktop' },
+                  { id: 'tablet', Icon: Tablet, label: 'Tab' },
+                  { id: 'mobile', Icon: Smartphone, label: 'Mobile' },
+                ] as const
+              ).map(({ id, Icon, label }) => {
+                const active = previewDevice === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={active}
+                    aria-label={`Pratinjau ${label}`}
+                    title={`Pratinjau ${label}`}
+                    data-testid={`code-preview-device-${id}`}
+                    onClick={() => setPreviewDevice(id)}
+                    className={`px-2 py-0.5 rounded text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                      active
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    <Icon className="w-3 h-3" />
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
             <div className="flex items-center gap-1.5 shrink-0">
               <label className="text-[10px] font-mono text-slate-500 flex items-center gap-1">
                 <span>H:</span>
@@ -1207,13 +1590,14 @@ export function CodeStudioPanel({
                       ),
                     })
                   }
-                  className="w-14 px-1.5 py-0.5 rounded border border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#0B0D11] text-[11px] text-slate-800 dark:text-slate-200 tabular-nums"
+                  className="w-13 px-1.5 py-0.5 rounded border border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#0B0D11] text-[11px] text-slate-800 dark:text-slate-200 tabular-nums"
                 />
               </label>
+
               <button
                 type="button"
                 onClick={() => setRunVersion((v) => v + 1)}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-[#2A303E] text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1E2330] cursor-pointer"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-slate-200 dark:border-[#2A303E] text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1E2330] cursor-pointer"
               >
                 <RefreshCw className="w-3 h-3" />
                 <span>Run</span>
@@ -1236,16 +1620,39 @@ export function CodeStudioPanel({
             </div>
           )}
 
-          <div className="p-2.5 bg-[#FAFAFA] dark:bg-[#0B0D11] flex-1">
-            <iframe
-              ref={iframeRef}
-              key={runVersion}
-              title={`VZ Sandbox ${site.hostname}`}
-              sandbox="allow-scripts"
-              srcDoc={srcDoc}
-              style={{ height: `${sandboxHeightPx}px` }}
-              className="w-full rounded-lg border border-slate-200 dark:border-[#232732] bg-white"
-            />
+          <div
+            data-testid="code-preview-stage"
+            data-preview-device={previewDevice}
+            className="p-2.5 bg-slate-100/80 dark:bg-[#0B0D11] flex-1 overflow-x-auto flex justify-center items-start"
+          >
+            <div
+              data-testid="code-preview-frame-shell"
+              style={{
+                width: previewDeviceSpec.widthCss,
+                minWidth: previewDevice === 'desktop' ? '100%' : undefined,
+              }}
+              className={`shrink-0 ${
+                previewDevice === 'desktop'
+                  ? 'w-full'
+                  : 'rounded-2xl border-2 border-slate-300 dark:border-[#2C3344] bg-slate-200/70 dark:bg-[#141822] p-1.5 shadow-md'
+              }`}
+            >
+              {previewDevice !== 'desktop' && (
+                <div className="flex items-center justify-between px-2 pb-1 text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                  <span>{previewDevice === 'tablet' ? 'Tablet Viewport' : 'Mobile Viewport'}</span>
+                  <span className="tabular-nums">{previewDeviceSpec.widthBadge}</span>
+                </div>
+              )}
+              <iframe
+                ref={iframeRef}
+                key={runVersion}
+                title={`VZ Sandbox ${site.hostname}`}
+                sandbox="allow-scripts"
+                srcDoc={srcDoc}
+                style={{ height: `${activeIframeHeight}px` }}
+                className="w-full rounded-lg border border-slate-200 dark:border-[#232732] bg-white"
+              />
+            </div>
           </div>
 
           <div className="px-3 py-2 border-t border-slate-200 dark:border-[#232732] text-[11px] text-slate-500 dark:text-slate-400">
@@ -1254,6 +1661,7 @@ export function CodeStudioPanel({
               : 'Preview mirrors your active File Tree & blocks. Console logs and inspected elements stream to the bottom DevTools.'}
           </div>
         </div>
+        )}
       </div>
     </div>
   );

@@ -4,6 +4,7 @@ import Image from 'next/image';
 import {
   Activity,
   Clock,
+  Download,
   ExternalLink,
   FileCode2,
   FolderOpen,
@@ -16,6 +17,7 @@ import {
   Scale,
   ShieldAlert,
   ShieldCheck,
+  Smartphone,
   Store,
   Sun,
   Trash2,
@@ -57,6 +59,8 @@ interface SidebarProps {
   onOpenAuth: () => void;
   onToggleLang?: () => void;
   onToggleTheme?: () => void;
+  isPwaInstalled?: boolean;
+  onOpenInstallPwa?: () => void;
 }
 
 export function Sidebar({
@@ -76,6 +80,8 @@ export function Sidebar({
   onOpenAuth,
   onToggleLang,
   onToggleTheme,
+  isPwaInstalled = false,
+  onOpenInstallPwa,
 }: SidebarProps) {
   const t = UI_COPY[lang].nav;
 
@@ -393,6 +399,29 @@ export function Sidebar({
             )}
           </div>
         )}
+        {!isPwaInstalled && onOpenInstallPwa ? (
+          <button
+            type="button"
+            onClick={() => {
+              onOpenInstallPwa();
+              onCloseMobile();
+            }}
+            className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-blue-200 dark:border-blue-800/70 bg-blue-50/70 dark:bg-blue-950/30 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-950/50 transition-colors cursor-pointer"
+          >
+            <span className="inline-flex items-center gap-2 truncate">
+              <Download className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">
+                {lang === 'id' ? 'Install Aplikasi (PWA)' : 'Install App (PWA)'}
+              </span>
+            </span>
+            <Smartphone className="w-3.5 h-3.5 opacity-75 shrink-0" />
+          </button>
+        ) : isPwaInstalled ? (
+          <div className="px-3 py-1.5 rounded-lg bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200/70 dark:border-emerald-900/50 text-[11px] font-mono text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5">
+            <Smartphone className="w-3.5 h-3.5 shrink-0" />
+            <span>PWA Standalone Active</span>
+          </div>
+        ) : null}
         <a
           href="https://vz.gay"
           target="_blank"
