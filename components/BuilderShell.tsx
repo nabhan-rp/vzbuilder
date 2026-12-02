@@ -653,15 +653,106 @@ export function BuilderShell({
               : getPortalBrandMeta(activeHost).pageTitle;
   }, [activeHost, activeView]);
 
-  const navigateView = (nextView: ActiveWorkspaceView) => {
-    setActiveView(nextView);
-    if (typeof window !== 'undefined') {
-      const targetPath = nextView === 'moderation' ? '/moderation' : '/';
-      if (window.location.pathname !== targetPath) {
-        window.history.replaceState({}, '', targetPath);
-      }
+  // Sync SPA workspace views with Browser History API so hardware/mobile Back button
+  // returns cleanly to Hub instead of exiting/closing the browser tab.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const existingState =
+      window.history.state && typeof window.history.state === 'object'
+        ? (window.history.state as Record<string, unknown>)
+        : {};
+    if (!('vzView' in existingState)) {
+      window.history.replaceState(
+        { ...existingState, vzView: activeView, vzSiteId: activeSiteId },
+        '',
+        window.location.pathname + window.location.search
+      );
     }
-  };
+
+    const syncViewFromBrowserHistory = (rawState: unknown) => {
+      const hash = window.location.hash || '';
+      if (hash.startsWith('#editor-')) {
+        const siteIdFromHash = decodeURIComponent(hash.slice('#editor-'.length));
+        if (siteIdFromHash) setActiveSiteId(siteIdFromHash);
+        setActiveView('editor');
+        return;
+      }
+      if (hash.startsWith('#preview-')) {
+        const siteIdFromHash = decodeURIComponent(hash.slice('#preview-'.length));
+        if (siteIdFromHash) setActiveSiteId(siteIdFromHash);
+        setActiveView('preview');
+        return;
+      }
+
+      const state = rawState as {
+        vzView?: ActiveWorkspaceView;
+        vzSiteId?: string | null;
+      } | null;
+      if (
+        state &&
+        typeof state.vzView === 'string' &&
+        state.vzView !== 'editor' &&
+        state.vzView !== 'preview'
+      ) {
+        setActiveView(state.vzView);
+        if (state.vzSiteId !== undefined) {
+          setActiveSiteId(state.vzSiteId);
+        }
+      } else {
+        setActiveView('hub');
+      }
+    };
+
+    const handlePopState = (event: PopStateEvent) => {
+      syncViewFromBrowserHistory(event.state);
+    };
+    const handleHashChange = () => {
+      syncViewFromBrowserHistory(window.history.state);
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    window.addEventListener('hashchange', handleHashChange);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+      window.removeEventListener('hashchange', handleHashChange);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const navigateView = useCallback(
+    (
+      nextView: ActiveWorkspaceView,
+      options?: { siteId?: string | null; replace?: boolean }
+    ) => {
+      const nextSiteId =
+        options && 'siteId' in options ? (options.siteId ?? null) : activeSiteId;
+      if (options && 'siteId' in options) {
+        setActiveSiteId(nextSiteId);
+      }
+      setActiveView(nextView);
+
+      if (typeof window !== 'undefined') {
+        const targetPath = nextView === 'moderation' ? '/moderation' : '/';
+        const nextUrl =
+          nextView === 'editor' && nextSiteId
+            ? `${targetPath}#editor-${encodeURIComponent(nextSiteId)}`
+            : nextView === 'preview' && nextSiteId
+              ? `${targetPath}#preview-${encodeURIComponent(nextSiteId)}`
+              : targetPath;
+        const baseState =
+          window.history.state && typeof window.history.state === 'object'
+            ? (window.history.state as Record<string, unknown>)
+            : {};
+        const historyPayload = { ...baseState, vzView: nextView, vzSiteId: nextSiteId };
+        if (options?.replace) {
+          window.history.replaceState(historyPayload, '', nextUrl);
+        } else {
+          window.history.pushState(historyPayload, '', nextUrl);
+        }
+      }
+    },
+    [activeSiteId]
+  );
 
   const handleAbuseCountChange = useCallback((nextCount: number) => {
     setOwnerProbe((prev) => (prev ? { ...prev, count: nextCount } : prev));
@@ -1202,7 +1293,7 @@ export function BuilderShell({
           onToggleLang={() => setLang((prev) => (prev === 'id' ? 'en' : 'id'))}
           onToggleTheme={toggleTheme}
           onOpenAuth={() => setAuthOpen(true)}
-          onBackToHub={() => setActiveView('hub')}
+          onBackToHub={() => navigateView('hub', { replace: true })}
           onSaveDraftActiveSite={() => {
             if (activeSite) {
               void handleSaveSite(activeSite, 'draft');
@@ -1215,7 +1306,7 @@ export function BuilderShell({
           }}
           onPreviewActiveSite={() => {
             if (activeSite) {
-              setActiveView('preview');
+              navigateView('preview', { siteId: activeSite.id });
             }
           }}
         />
@@ -1247,12 +1338,10 @@ export function BuilderShell({
                 setCreateOpen(true);
               }}
               onOpenEditor={(site) => {
-                setActiveSiteId(site.id);
-                setActiveView('editor');
+                navigateView('editor', { siteId: site.id });
               }}
               onPreviewSite={(site) => {
-                setActiveSiteId(site.id);
-                setActiveView('preview');
+                navigateView('preview', { siteId: site.id });
               }}
               onOpenShortlink={(site) =>
                 setShortlinkTarget({
@@ -1476,8 +1565,7 @@ export function BuilderShell({
               getAuthHeaders={getAuthHeaders}
               onLogsRefreshed={(nextLogs) => setLogs(nextLogs)}
               onOpenSiteEditor={(siteId) => {
-                setActiveSiteId(siteId);
-                setActiveView('editor');
+                navigateView('editor', { siteId });
               }}
             />
           )}
@@ -1577,9 +1665,8 @@ export function BuilderShell({
         }
         onCreated={(newSite, availabilityWarning) => {
           setSites((prev) => [newSite, ...prev]);
-          setActiveSiteId(newSite.id);
           setCreateOpen(false);
-          setActiveView('editor');
+          navigateView('editor', { siteId: newSite.id });
           void refreshAccountSitesAndAutoPost();
           showToast(
             newSite.status === 'draft'

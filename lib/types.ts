@@ -523,6 +523,23 @@ export interface CustomDomainDnsSnapshot {
   checkedVia: string;
 }
 
+export type CloudflareCustomHostnameStatus =
+  | 'active'
+  | 'pending'
+  | 'moved'
+  | 'deleted'
+  | 'unconfigured'
+  | 'error';
+
+export type CloudflareCustomSslStatus =
+  | 'active'
+  | 'pending_validation'
+  | 'pending_issuance'
+  | 'pending_deployment'
+  | 'initializing'
+  | 'unconfigured'
+  | 'error';
+
 export interface CustomDomainRecord {
   id: string;
   hostname: string;
@@ -537,6 +554,11 @@ export interface CustomDomainRecord {
   lastCheckedAt: string | null;
   lastError?: string | null;
   dnsSnapshot?: CustomDomainDnsSnapshot;
+  cloudflareCustomHostnameId?: string | null;
+  cloudflareZoneId?: string | null;
+  cloudflareHostnameStatus?: CloudflareCustomHostnameStatus | null;
+  cloudflareSslStatus?: CloudflareCustomSslStatus | null;
+  cloudflareSslError?: string | null;
   createdAt: string;
 }
 
@@ -1164,7 +1186,7 @@ export interface SubdomainHttpProbeSummary {
   titlePreview?: string | null;
   redirectLocation?: string | null;
   serverHeader?: string | null;
-  vzTenantStatus?: 'unclaimed' | 'active' | null;
+  vzTenantStatus?: 'unclaimed' | 'active' | 'claimed-draft' | 'claimed-recycled' | null;
   isVzUnclaimedPage?: boolean;
   retried?: boolean;
   matchesWildcardBaseline: boolean;

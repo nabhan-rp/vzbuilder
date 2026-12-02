@@ -423,7 +423,7 @@ export function sanitizeCustomCode(
       .replace(/[^a-zA-Z0-9_./-]/g, '')
       .slice(0, 96);
     if (!cleanKey || typeof rawVal !== 'string') continue;
-    cleanOverrides[cleanKey] = rawVal.slice(0, 20_000);
+    cleanOverrides[cleanKey] = rawVal.slice(0, 30_000);
   }
   const fullPageMode =
     typeof input.fullPageMode === 'boolean'

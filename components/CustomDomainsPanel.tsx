@@ -194,8 +194,8 @@ export function CustomDomainsPanel({
         </h3>
         <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
           {lang === 'id'
-            ? 'Hubungkan domain utama (apex seperti brandkamu.id) maupun custom subdomain (seperti toko.brandkamu.id). Pilih gateway target CNAME (default cname.vz.gay atau gateway jajanserver) — verifikasi otomatis mengecek record TXT & CNAME via Cloudflare DNS-over-HTTPS.'
-            : 'Connect either a root/apex domain (brand.id) or any custom subdomain (shop.brand.id). Choose your CNAME gateway target (default cname.vz.gay or jajanserver gateways) — verification checks TXT & CNAME live via Cloudflare DNS-over-HTTPS.'}
+            ? `Hubungkan domain utama (apex seperti brandkamu.id) maupun custom subdomain (seperti toko.brandkamu.id) melalui gateway CNAME terisolasi ${DEFAULT_CUSTOM_CNAME_TARGET} untuk melindungi reputasi domain utama ekosistem — verifikasi otomatis mengecek record TXT & CNAME via Cloudflare DNS-over-HTTPS.`
+            : `Connect either a root/apex domain (brand.id) or any custom subdomain (shop.brand.id) through the isolated CNAME gateway ${DEFAULT_CUSTOM_CNAME_TARGET} — verification checks TXT & CNAME live via Cloudflare DNS-over-HTTPS.`}
         </p>
       </div>
 
@@ -212,18 +212,30 @@ export function CustomDomainsPanel({
           }
           className="flex-1 px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
         />
-        <select
-          aria-label={lang === 'id' ? 'Target Gateway CNAME' : 'CNAME Gateway Target'}
-          value={selectedCnameTarget}
-          onChange={(e) => setSelectedCnameTarget(e.target.value as AllowedCustomCnameTarget)}
-          className="px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs font-mono text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-600 cursor-pointer"
-        >
-          {CUSTOM_CNAME_TARGET_OPTIONS.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {lang === 'id' ? opt.labelId : opt.labelEn}
-            </option>
-          ))}
-        </select>
+        {CUSTOM_CNAME_TARGET_OPTIONS.length > 1 ? (
+          <select
+            aria-label={lang === 'id' ? 'Target Gateway CNAME' : 'CNAME Gateway Target'}
+            value={selectedCnameTarget}
+            onChange={(e) => setSelectedCnameTarget(e.target.value as AllowedCustomCnameTarget)}
+            className="px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs font-mono text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-600 cursor-pointer"
+          >
+            {CUSTOM_CNAME_TARGET_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {lang === 'id' ? opt.labelId : opt.labelEn}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <div
+            className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs font-mono text-slate-700 dark:text-slate-300 shrink-0"
+            title={lang === 'id' ? 'Target CNAME Resmi Terisolasi' : 'Official Isolated CNAME Target'}
+          >
+            <span className="text-[10px] uppercase text-slate-400">CNAME:</span>
+            <span className="font-semibold text-slate-900 dark:text-white">
+              {DEFAULT_CUSTOM_CNAME_TARGET}
+            </span>
+          </div>
+        )}
         <button
           type="submit"
           disabled={adding || !hostnameInput.trim()}
@@ -361,29 +373,42 @@ export function CustomDomainsPanel({
                           {dom.hostname}
                         </td>
                         <td className="py-2 px-3 text-slate-700 dark:text-slate-300">
-                          <select
-                            aria-label={`Target CNAME untuk ${dom.hostname}`}
-                            disabled={updatingTargetId === dom.id}
-                            value={dom.cnameTarget || DEFAULT_CUSTOM_CNAME_TARGET}
-                            onChange={(e) =>
-                              void handleChangeDomainCnameTarget(
-                                dom.id,
-                                e.target.value as AllowedCustomCnameTarget
-                              )
-                            }
-                            className="px-2 py-1 rounded border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-[11px] font-mono text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-blue-600 cursor-pointer"
-                          >
-                            {CUSTOM_CNAME_TARGET_OPTIONS.map((opt) => (
-                              <option key={opt.value} value={opt.value}>
-                                {opt.value}
-                              </option>
-                            ))}
-                          </select>
+                          {CUSTOM_CNAME_TARGET_OPTIONS.length > 1 ? (
+                            <select
+                              aria-label={`Target CNAME untuk ${dom.hostname}`}
+                              disabled={updatingTargetId === dom.id}
+                              value={dom.cnameTarget || DEFAULT_CUSTOM_CNAME_TARGET}
+                              onChange={(e) =>
+                                void handleChangeDomainCnameTarget(
+                                  dom.id,
+                                  e.target.value as AllowedCustomCnameTarget
+                                )
+                              }
+                              className="px-2 py-1 rounded border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-[11px] font-mono text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-blue-600 cursor-pointer"
+                            >
+                              {CUSTOM_CNAME_TARGET_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.value}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <span className="font-mono font-semibold text-slate-900 dark:text-white">
+                              {DEFAULT_CUSTOM_CNAME_TARGET}
+                            </span>
+                          )}
                         </td>
                         <td className="py-2 px-3 text-right">
                           <button
                             type="button"
-                            onClick={() => void copyText(`cn_${dom.id}`, dom.cnameTarget)}
+                            onClick={() =>
+                              void copyText(
+                                `cn_${dom.id}`,
+                                CUSTOM_CNAME_TARGET_OPTIONS.length > 1
+                                  ? dom.cnameTarget
+                                  : DEFAULT_CUSTOM_CNAME_TARGET
+                              )
+                            }
                             className="p-1 rounded hover:bg-slate-100 dark:hover:bg-[#1E2330] cursor-pointer"
                             aria-label="Salin target CNAME"
                           >
@@ -424,9 +449,9 @@ export function CustomDomainsPanel({
                   </table>
                 </div>
 
-                {/* Live DNS Snapshot from last DoH Check */}
+                {/* Live DNS Snapshot & Cloudflare for SaaS SSL Status from last DoH Check */}
                 {dom.dnsSnapshot && (
-                  <div className="p-2.5 rounded-lg bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] font-mono text-[11px] text-slate-600 dark:text-slate-400 space-y-1">
+                  <div className="p-2.5 rounded-lg bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] font-mono text-[11px] text-slate-600 dark:text-slate-400 space-y-1.5 tabular-nums">
                     <div>
                       TXT Match:{' '}
                       <strong className={dom.txtVerified ? 'text-emerald-600' : 'text-amber-600'}>
@@ -439,6 +464,43 @@ export function CustomDomainsPanel({
                       · A Records:{' '}
                       <strong>{dom.dnsSnapshot.aRecords.length}</strong>
                     </div>
+                    {dom.status === 'verified' && (
+                      <div className="text-slate-500 dark:text-slate-400">
+                        Cloudflare SSL (HTTP Validation · TLS 1.2+):{' '}
+                        <strong
+                          className={
+                            dom.cloudflareSslStatus === 'active'
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : dom.cloudflareSslStatus === 'error'
+                                ? 'text-red-600 dark:text-red-400'
+                                : 'text-blue-600 dark:text-blue-400'
+                          }
+                        >
+                          {dom.cloudflareSslStatus === 'active'
+                            ? lang === 'id'
+                              ? 'AKTIF (Active)'
+                              : 'ACTIVE'
+                            : dom.cloudflareSslStatus === 'unconfigured' || !dom.cloudflareSslStatus
+                              ? lang === 'id'
+                                ? 'KV ROUTING AKTIF (Siap Sinkron CF_SAAS_API_TOKEN)'
+                                : 'KV ROUTING READY (Awaiting CF_SAAS_API_TOKEN)'
+                              : dom.cloudflareSslStatus.toUpperCase()}
+                        </strong>
+                        {dom.cloudflareHostnameStatus &&
+                          dom.cloudflareHostnameStatus !== 'unconfigured' && (
+                            <>
+                              {' '}
+                              · Hostname:{' '}
+                              <strong>{dom.cloudflareHostnameStatus.toUpperCase()}</strong>
+                            </>
+                          )}
+                      </div>
+                    )}
+                    {dom.cloudflareSslError && (
+                      <div className="text-amber-700 dark:text-amber-400">
+                        SSL Diagnostics: {dom.cloudflareSslError}
+                      </div>
+                    )}
                     {dom.lastError && (
                       <div className="text-amber-700 dark:text-amber-400">
                         {dom.lastError}

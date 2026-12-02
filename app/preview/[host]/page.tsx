@@ -4,7 +4,10 @@ import { notFound } from 'next/navigation';
 import { TenantSiteRenderer } from '@/components/TenantSiteRenderer';
 import { verifyMediaSessionFromCookieHeader } from '@/lib/auth0ServerAuth';
 import { buildTenantSeoMetadata } from '@/lib/seoEngine';
-import { findSiteByHostnameFromEdge } from '@/lib/serverStore';
+import {
+  findClaimedTenantStatusFromEdge,
+  findSiteByHostnameFromEdge,
+} from '@/lib/serverStore';
 import {
   evaluatePreviewSiteAccess,
   sanitizeSiteForPublicView,
@@ -98,6 +101,22 @@ export async function generateMetadata(props: {
   const resolved = await loadAuthorizedTenantForPreview(decodedHost);
 
   if (!resolved) {
+    const claimStatus = await findClaimedTenantStatusFromEdge(decodedHost);
+    if (claimStatus === 'draft' || claimStatus === 'recycled') {
+      const statusTag = claimStatus === 'recycled' ? 'claimed-recycled' : 'claimed-draft';
+      return {
+        title: `${decodedHost} — ${
+          claimStatus === 'recycled'
+            ? 'Subdomain Ditahan (Recycle Bin)'
+            : 'Mode Draf Privat — Subdomain Sudah Diklaim'
+        } · VZ Builder`,
+        robots: { index: false, follow: false },
+        other: {
+          'vz-tenant-status': statusTag,
+        },
+      };
+    }
+
     return {
       title: `${decodedHost} — Subdomain Tidak Ditemukan · VZ Builder`,
       robots: { index: false, follow: false },
@@ -195,6 +214,41 @@ export default async function TenantPreviewPage(props: {
   const resolved = await loadAuthorizedTenantForPreview(decodedHost);
 
   if (!resolved) {
+    const claimStatus = await findClaimedTenantStatusFromEdge(decodedHost);
+    if (claimStatus === 'draft' || claimStatus === 'recycled') {
+      const statusTag = claimStatus === 'recycled' ? 'claimed-recycled' : 'claimed-draft';
+      const isRecycled = claimStatus === 'recycled';
+      return (
+        <main
+          data-vz-tenant-status={statusTag}
+          className="min-h-screen flex items-center justify-center bg-[#FAFAFA] dark:bg-[#0B0D11] text-slate-900 dark:text-slate-100 px-4 py-10"
+        >
+          <div className="max-w-md w-full rounded-2xl border border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] p-7 text-center shadow-sm space-y-4">
+            <div className="inline-block px-3 py-1 rounded-full border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 font-mono text-xs font-semibold text-amber-800 dark:text-amber-300">
+              {decodedHost}
+            </div>
+            <h1 className="font-display text-xl font-bold text-slate-900 dark:text-white">
+              {isRecycled
+                ? 'Subdomain Ditahan (Recycle Bin)'
+                : 'Mode Draf Privat — Subdomain Sudah Diklaim'}
+            </h1>
+            <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+              {isRecycled
+                ? 'Subdomain ini sedang berada dalam masa tahan pemulihan 14 hari oleh pemiliknya dan terkunci dari klaim ulang publik.'
+                : 'Subdomain ini telah diklaim dan sedang disiapkan oleh pemiliknya dalam mode Draf Privat. Subdomain terkunci aman dan tidak dapat diambil alih oleh pihak lain.'}
+            </p>
+            <div className="pt-2">
+              <a
+                href="https://builder.vz.gay"
+                className="inline-flex items-center justify-center px-4 py-2.5 rounded-lg bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-700 text-white text-xs font-semibold transition-colors"
+              >
+                Masuk sebagai Pemilik di VZ Builder
+              </a>
+            </div>
+          </div>
+        </main>
+      );
+    }
     notFound();
   }
 

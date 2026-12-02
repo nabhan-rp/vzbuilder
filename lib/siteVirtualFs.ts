@@ -326,6 +326,9 @@ export function buildSiteVirtualFileTree(
     (m) => !m.deletedAt && (m.siteId === site.id || m.siteId === 'account_shared')
   ).length;
 
+  const overrides = code.fileOverrides ?? {};
+  const builtInPaths = new Set<string>();
+
   const pushFile = (node: Omit<SiteVirtualFileNode, 'folder' | 'name' | 'byteSize'>) => {
     const cleanPath = node.path.replace(/^\/+/, '');
     const segments = cleanPath.split('/');
@@ -341,14 +344,20 @@ export function buildSiteVirtualFileTree(
   };
 
   // 1. Primary Page Entrypoint
-  const indexHtmlContent = buildSynthesizedIndexHtml(site, editMode);
+  builtInPaths.add('src/pages/index.html');
+  const indexHtmlContent =
+    editMode !== 'pure_code' && typeof overrides['src/pages/index.html'] === 'string'
+      ? overrides['src/pages/index.html']
+      : buildSynthesizedIndexHtml(site, editMode);
   pushFile({
     path: 'src/pages/index.html',
     language: 'html',
     origin: 'page_index',
     content: indexHtmlContent,
     readOnly: false,
-    isModified: Boolean(code.html.trim()),
+    isModified: Boolean(
+      code.html.trim() || typeof overrides['src/pages/index.html'] === 'string'
+    ),
   });
 
   // 2. Live Block Component Files (visible in visual_blocks & hybrid_tree modes)
@@ -357,77 +366,96 @@ export function buildSiteVirtualFileTree(
       const order = String(idx + 1).padStart(2, '0');
       const safeId = block.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 28) || `b${idx + 1}`;
       const path = `src/blocks/${order}-${block.type}-${safeId}.html`;
-      const content = serializeBlockToVirtualHtml(block, idx);
+      builtInPaths.add(path);
+      const hasOverride = typeof overrides[path] === 'string';
+      const content = hasOverride
+        ? overrides[path]
+        : serializeBlockToVirtualHtml(block, idx);
       pushFile({
         path,
         language: 'html',
         origin: 'block_section',
         content,
         readOnly: false,
-        isModified: false,
+        isModified: hasOverride,
         blockId: block.id,
       });
     });
   }
 
   // 3. Theme & Custom CSS
-  const themeCssContent = buildThemeCssFile(site);
+  builtInPaths.add('src/styles/theme.css');
+  const hasThemeOverride = typeof overrides['src/styles/theme.css'] === 'string';
+  const themeCssContent = hasThemeOverride
+    ? overrides['src/styles/theme.css']
+    : buildThemeCssFile(site);
   pushFile({
     path: 'src/styles/theme.css',
     language: 'css',
     origin: 'theme_styles',
     content: themeCssContent,
     readOnly: false,
-    isModified: Boolean(code.css.trim()),
+    isModified: Boolean(code.css.trim() || hasThemeOverride),
   });
 
   // 4. Sandbox Script
-  const mainJsContent =
-    code.js ||
-    `// Sandbox JS · ${site.hostname}\nconsole.log("VZ Code Studio aktif untuk ${site.hostname}");\n`;
+  builtInPaths.add('src/scripts/main.js');
+  const hasJsOverride = typeof overrides['src/scripts/main.js'] === 'string';
+  const mainJsContent = hasJsOverride
+    ? overrides['src/scripts/main.js']
+    : code.js ||
+      `// Sandbox JS · ${site.hostname}\nconsole.log("VZ Code Studio aktif untuk ${site.hostname}");\n`;
   pushFile({
     path: 'src/scripts/main.js',
     language: 'js',
     origin: 'custom_script',
     content: mainJsContent,
     readOnly: false,
-    isModified: Boolean(code.js.trim()),
+    isModified: Boolean(code.js.trim() || hasJsOverride),
   });
 
   // 5. Head Meta & JSON-LD
-  const headMetaContent =
-    code.headMeta ||
-    `<!-- Meta & JSON-LD untuk ${site.hostname} -->\n<meta name="theme-color" content="${site.theme.accentHex}" />`;
+  builtInPaths.add('src/head/meta-jsonld.html');
+  const hasHeadOverride = typeof overrides['src/head/meta-jsonld.html'] === 'string';
+  const headMetaContent = hasHeadOverride
+    ? overrides['src/head/meta-jsonld.html']
+    : code.headMeta ||
+      `<!-- Meta & JSON-LD untuk ${site.hostname} -->\n<meta name="theme-color" content="${site.theme.accentHex}" />`;
   pushFile({
     path: 'src/head/meta-jsonld.html',
     language: 'html',
     origin: 'head_meta',
     content: headMetaContent,
     readOnly: false,
-    isModified: Boolean(code.headMeta.trim()),
+    isModified: Boolean(code.headMeta.trim() || hasHeadOverride),
   });
 
-  // 6. Content Files (Posts for Go-Blog / Products for VZ Business)
+  // 6. Content Files (Posts for Go-Blog / Products for VZ Business) — all editable!
   if (site.service === 'blog' && site.posts.length > 0) {
     site.posts.slice(0, 12).forEach((post) => {
       const slug = post.slug.replace(/[^a-z0-9-_]/gi, '-').slice(0, 40) || post.id;
-      const mdContent = [
-        '---',
-        `title: "${post.title.replace(/"/g, '\\"')}"`,
-        `slug: "${post.slug}"`,
-        `status: "${post.status}"`,
-        `author: "${post.authorName}"`,
-        '---',
-        '',
-        post.content,
-      ].join('\n');
+      const postPath = `content/posts/${slug}.md`;
+      builtInPaths.add(postPath);
+      const hasOverride = typeof overrides[postPath] === 'string';
+      const mdContent = hasOverride
+        ? overrides[postPath]
+        : [
+            '---',
+            `title: "${post.title.replace(/"/g, '\\"')}"`,
+            `slug: "${post.slug}"`,
+            `status: "${post.status}"`,
+            `author: "${post.authorName}"`,
+            '---',
+            '',
+            post.content,
+          ].join('\n');
       pushFile({
-        path: `content/posts/${slug}.md`,
+        path: postPath,
         language: 'markdown',
         origin: 'blog_post',
         content: mdContent,
         readOnly: false,
-        isModified: false,
+        isModified: hasOverride,
         postId: post.id,
       });
     });
@@ -436,32 +464,37 @@ export function buildSiteVirtualFileTree(
   if (site.service === 'business' && site.products.length > 0) {
     site.products.slice(0, 12).forEach((prod) => {
       const safeSku = prod.sku.toLowerCase().replace(/[^a-z0-9-_]/g, '-').slice(0, 32) || prod.id;
+      const prodPath = `content/products/${safeSku}.jsonl.txt`;
+      builtInPaths.add(prodPath);
+      const hasOverride = typeof overrides[prodPath] === 'string';
+      const defaultProductText = JSON.stringify(
+        {
+          id: prod.id,
+          sku: prod.sku,
+          name: prod.name,
+          category: prod.category,
+          priceIdr: prod.priceIdr,
+          stock: prod.stock,
+          status: prod.status,
+          summary: prod.summary,
+        },
+        null,
+        2
+      );
       pushFile({
-        path: `content/products/${safeSku}.jsonl.txt`,
+        path: prodPath,
         language: 'manifest',
         origin: 'product_item',
-        content: JSON.stringify(
-          {
-            id: prod.id,
-            sku: prod.sku,
-            name: prod.name,
-            category: prod.category,
-            priceIdr: prod.priceIdr,
-            stock: prod.stock,
-            status: prod.status,
-            summary: prod.summary,
-          },
-          null,
-          2
-        ),
-        readOnly: true,
-        isModified: false,
+        content: hasOverride ? overrides[prodPath] : defaultProductText,
+        readOnly: false,
+        isModified: hasOverride,
         productId: prod.id,
       });
     });
   }
 
-  // 7. Site Manifest (Read-only master metadata, .jsonl.txt per project convention)
+  // 7. Site Manifest (ONLY read-only internal system config file, .jsonl.txt per project convention)
+  builtInPaths.add('config/site.manifest.jsonl.txt');
   pushFile({
     path: 'config/site.manifest.jsonl.txt',
     language: 'manifest',
@@ -472,14 +505,17 @@ export function buildSiteVirtualFileTree(
   });
 
   // 8. Sparse user custom override files (stored as incremental byte overrides)
-  const overrides = code.fileOverrides ?? {};
   const overridePaths = Object.keys(overrides).sort();
+  const customOnlyOverridePaths = overridePaths.filter((p) => !builtInPaths.has(p));
   let incrementalOverrideBytes =
     utf8Bytes(code.html) + utf8Bytes(code.css) + utf8Bytes(code.js) + utf8Bytes(code.headMeta);
 
   for (const overridePath of overridePaths) {
     const content = overrides[overridePath] ?? '';
     incrementalOverrideBytes += utf8Bytes(content);
+    if (builtInPaths.has(overridePath)) {
+      continue;
+    }
     const ext = overridePath.split('.').pop()?.toLowerCase() ?? '';
     const language: VirtualFileLanguage =
       ext === 'css'
@@ -506,23 +542,25 @@ export function buildSiteVirtualFileTree(
     .filter((f) => f.origin !== 'sparse_override')
     .reduce((acc, f) => acc + f.byteSize, 0);
 
-  // Build effective sandbox preview bundle that mirrors actual page composition
-  const extraOverrideHtml = overridePaths
+  // Build effective sandbox preview bundle that mirrors actual page composition without duplicating built-ins
+  const extraOverrideHtml = customOnlyOverridePaths
     .filter((p) => p.endsWith('.html'))
     .map((p) => `<!-- ${p} -->\n${overrides[p]}`)
     .join('\n');
-  const extraOverrideCss = overridePaths
+  const extraOverrideCss = customOnlyOverridePaths
     .filter((p) => p.endsWith('.css'))
     .map((p) => overrides[p])
     .join('\n');
-  const extraOverrideJs = overridePaths
+  const extraOverrideJs = customOnlyOverridePaths
     .filter((p) => p.endsWith('.js'))
     .map((p) => overrides[p])
     .join('\n');
 
   const renderedHtml = [indexHtmlContent, extraOverrideHtml].filter(Boolean).join('\n\n');
   const renderedCss = [themeCssContent, extraOverrideCss].filter(Boolean).join('\n\n');
-  const renderedJs = [code.js, extraOverrideJs].filter(Boolean).join('\n\n');
+  const renderedJs = [hasJsOverride ? mainJsContent : code.js, extraOverrideJs]
+    .filter(Boolean)
+    .join('\n\n');
 
   return {
     editMode,
@@ -530,7 +568,7 @@ export function buildSiteVirtualFileTree(
     folders,
     masterBytes,
     incrementalOverrideBytes,
-    overrideFileCount: overridePaths.length,
+    overrideFileCount: customOnlyOverridePaths.length,
     renderedHtml,
     renderedCss,
     renderedJs,
@@ -548,11 +586,16 @@ export function applyVirtualFileEditToSite(
   nextContent: string
 ): SiteProject {
   const cleanPath = filePath.trim().replace(/^\/+/, '');
+  if (!cleanPath || cleanPath === 'config/site.manifest.jsonl.txt') {
+    return site;
+  }
+
   const nowIso = new Date().toISOString();
   const prevCode = sanitizeCustomCode(site.customCode, DEFAULT_CUSTOM_CODE);
   const editMode = resolveSiteCodeEditMode(site);
+  const baseOverrides = { ...(prevCode.fileOverrides ?? {}) };
 
-  // 1. Block section file -> 2-way sync directly into matching SiteBlock!
+  // 1. Block section file -> 2-way sync into SiteBlock + preserve exact raw text verbatim!
   if (cleanPath.startsWith('src/blocks/')) {
     const idCommentMatch = /@vz-block:id=([^\s]+)/.exec(nextContent);
     const attrMatch = /data-vz-block-id=["']([^"']+)["']/.exec(nextContent);
@@ -571,13 +614,21 @@ export function applyVirtualFileEditToSite(
     return {
       ...site,
       blocks: updatedBlocks,
+      customCode: {
+        ...prevCode,
+        fileOverrides: {
+          ...baseOverrides,
+          [cleanPath]: nextContent.slice(0, 30_000),
+        },
+      },
       updatedAt: nowIso,
     };
   }
 
-  // 2. Primary index page -> handles both Pure Code DIY and Hybrid 2-way sync!
+  // 2. Primary index page -> handles both Pure Code DIY and Hybrid 2-way sync without discarding characters!
   if (cleanPath === 'src/pages/index.html') {
     if (editMode === 'pure_code') {
+      delete baseOverrides['src/pages/index.html'];
       return {
         ...site,
         creationMode: 'scratch_code',
@@ -587,12 +638,13 @@ export function applyVirtualFileEditToSite(
           fullPageMode: true,
           editMode: 'pure_code',
           html: nextContent.slice(0, 30_000),
+          fileOverrides: baseOverrides,
         },
         updatedAt: nowIso,
       };
     }
 
-    // Sync any inline edited blocks back into site.blocks
+    // Non-destructively sync any inline edited blocks back into site.blocks
     let nextBlocks = site.blocks;
     const sectionRegex =
       /<section[^>]*data-vz-block-id=["']([^"']+)["'][^>]*>[\s\S]*?<\/section>/gi;
@@ -623,11 +675,16 @@ export function applyVirtualFileEditToSite(
       nextCustomHtml = nextContent.slice(0, 30_000);
     }
 
+    const nextOverrides = {
+      ...baseOverrides,
+      'src/pages/index.html': nextContent.slice(0, 30_000),
+    };
+
     const hasCustomCode = Boolean(
       nextCustomHtml.trim() ||
         prevCode.css.trim() ||
         prevCode.js.trim() ||
-        Object.keys(prevCode.fileOverrides ?? {}).length > 0
+        Object.keys(nextOverrides).length > 0
     );
 
     return {
@@ -639,12 +696,13 @@ export function applyVirtualFileEditToSite(
         fullPageMode: false,
         editMode: hasCustomCode ? 'hybrid_tree' : 'visual_blocks',
         html: nextCustomHtml,
+        fileOverrides: nextOverrides,
       },
       updatedAt: nowIso,
     };
   }
 
-  // 3. Theme CSS -> sync custom CSS section + --vz-accent token back to site.theme
+  // 3. Theme CSS -> sync custom CSS section + --vz-accent token back to site.theme + preserve exact text!
   if (cleanPath === 'src/styles/theme.css') {
     const accentMatch = /--vz-accent:\s*(#[0-9a-fA-F]{6})/.exec(nextContent);
     const customCssMatch =
@@ -670,12 +728,16 @@ export function applyVirtualFileEditToSite(
               ? 'hybrid_tree'
               : prevCode.editMode,
         css: cleanCss,
+        fileOverrides: {
+          ...baseOverrides,
+          'src/styles/theme.css': nextContent.slice(0, 20_000),
+        },
       },
       updatedAt: nowIso,
     };
   }
 
-  // 4. Sandbox JS
+  // 4. Sandbox JS (preserve exact buffer including empty string while editing)
   if (cleanPath === 'src/scripts/main.js') {
     const cleanJs = nextContent.slice(0, 20_000);
     return {
@@ -685,6 +747,10 @@ export function applyVirtualFileEditToSite(
         enabled: true,
         editMode: editMode === 'pure_code' ? 'pure_code' : 'hybrid_tree',
         js: cleanJs,
+        fileOverrides: {
+          ...baseOverrides,
+          'src/scripts/main.js': cleanJs,
+        },
       },
       updatedAt: nowIso,
     };
@@ -692,17 +758,22 @@ export function applyVirtualFileEditToSite(
 
   // 5. Head Meta & JSON-LD
   if (cleanPath === 'src/head/meta-jsonld.html') {
+    const cleanHead = nextContent.slice(0, 10_000);
     return {
       ...site,
       customCode: {
         ...prevCode,
-        headMeta: nextContent.slice(0, 10_000),
+        headMeta: cleanHead,
+        fileOverrides: {
+          ...baseOverrides,
+          'src/head/meta-jsonld.html': cleanHead,
+        },
       },
       updatedAt: nowIso,
     };
   }
 
-  // 6. Blog Post Markdown 2-way sync
+  // 6. Blog Post Markdown 2-way sync + exact text buffer preservation
   if (cleanPath.startsWith('content/posts/') && cleanPath.endsWith('.md')) {
     const slugFromPath = cleanPath.replace(/^content\/posts\//, '').replace(/\.md$/, '');
     const frontmatterMatch = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/.exec(nextContent);
@@ -727,6 +798,80 @@ export function applyVirtualFileEditToSite(
     return {
       ...site,
       posts: updatedPosts,
+      customCode: {
+        ...prevCode,
+        fileOverrides: {
+          ...baseOverrides,
+          [cleanPath]: nextContent.slice(0, 20_000),
+        },
+      },
+      updatedAt: nowIso,
+    };
+  }
+
+  // 6b. Marketplace Product JSONL (.jsonl.txt) 2-way sync + exact buffer preservation while editing
+  if (cleanPath.startsWith('content/products/') && cleanPath.endsWith('.jsonl.txt')) {
+    const skuSlug = cleanPath.replace(/^content\/products\//, '').replace(/\.jsonl\.txt$/, '');
+    let nextProducts = site.products;
+    try {
+      const parsed = JSON.parse(nextContent) as Partial<SiteProject['products'][number]>;
+      if (parsed && typeof parsed === 'object') {
+        nextProducts = site.products.map((prod) => {
+          const safeSku =
+            prod.sku.toLowerCase().replace(/[^a-z0-9-_]/g, '-').slice(0, 32) || prod.id;
+          if (safeSku === skuSlug || (typeof parsed.id === 'string' && parsed.id === prod.id)) {
+            return {
+              ...prod,
+              sku:
+                typeof parsed.sku === 'string' && parsed.sku.trim()
+                  ? parsed.sku.trim().slice(0, 40)
+                  : prod.sku,
+              name:
+                typeof parsed.name === 'string' && parsed.name.trim()
+                  ? parsed.name.trim().slice(0, 120)
+                  : prod.name,
+              category:
+                typeof parsed.category === 'string' && parsed.category.trim()
+                  ? parsed.category.trim().slice(0, 60)
+                  : prod.category,
+              priceIdr:
+                typeof parsed.priceIdr === 'number' && Number.isFinite(parsed.priceIdr) && parsed.priceIdr >= 0
+                  ? Math.floor(parsed.priceIdr)
+                  : prod.priceIdr,
+              stock:
+                typeof parsed.stock === 'number' && Number.isFinite(parsed.stock) && parsed.stock >= 0
+                  ? Math.floor(parsed.stock)
+                  : prod.stock,
+              status:
+                parsed.status === 'active' ||
+                parsed.status === 'scheduled' ||
+                parsed.status === 'archived' ||
+                parsed.status === 'sold_out'
+                  ? parsed.status
+                  : prod.status,
+              summary:
+                typeof parsed.summary === 'string'
+                  ? parsed.summary.slice(0, 500)
+                  : prod.summary,
+            };
+          }
+          return prod;
+        });
+      }
+    } catch {
+      // Partial JSON while user is typing: keep raw draft buffer cleanly in fileOverrides
+    }
+
+    return {
+      ...site,
+      products: nextProducts,
+      customCode: {
+        ...prevCode,
+        fileOverrides: {
+          ...baseOverrides,
+          [cleanPath]: nextContent.slice(0, 20_000),
+        },
+      },
       updatedAt: nowIso,
     };
   }
@@ -741,7 +886,7 @@ export function applyVirtualFileEditToSite(
   }
 
   const nextOverrides = {
-    ...(prevCode.fileOverrides ?? {}),
+    ...baseOverrides,
     [safeOverridePath]: nextContent.slice(0, 20_000),
   };
 
@@ -784,6 +929,8 @@ export function switchSiteCodeEditMode(
 ): SiteProject {
   const nowIso = new Date().toISOString();
   const prevCode = sanitizeCustomCode(site.customCode, DEFAULT_CUSTOM_CODE);
+  const cleanedOverrides = { ...(prevCode.fileOverrides ?? {}) };
+  delete cleanedOverrides['src/pages/index.html'];
 
   if (targetMode === 'pure_code') {
     const detached = detachTemplateToScratch(site, 'scratch_code', {
@@ -793,6 +940,10 @@ export function switchSiteCodeEditMode(
     const starterHtml =
       prevCode.html.trim() ||
       `<main class="vz-diy-page">\n  <h1>${escapeHtmlBody(site.name)}</h1>\n  <p>Halaman Pure Code DIY untuk ${escapeHtmlBody(site.hostname)}. Seluruh blok template telah dibersihkan.</p>\n</main>`;
+    const detachedOverrides = {
+      ...(sanitizeCustomCode(detached.customCode, DEFAULT_CUSTOM_CODE).fileOverrides ?? {}),
+    };
+    delete detachedOverrides['src/pages/index.html'];
     return {
       ...detached,
       customCode: {
@@ -801,6 +952,7 @@ export function switchSiteCodeEditMode(
         fullPageMode: true,
         editMode: 'pure_code',
         html: starterHtml,
+        fileOverrides: detachedOverrides,
       },
       updatedAt: nowIso,
     };
@@ -815,6 +967,7 @@ export function switchSiteCodeEditMode(
         enabled: true,
         fullPageMode: false,
         editMode: 'hybrid_tree',
+        fileOverrides: cleanedOverrides,
       },
       updatedAt: nowIso,
     };
@@ -828,6 +981,7 @@ export function switchSiteCodeEditMode(
       ...prevCode,
       fullPageMode: false,
       editMode: 'visual_blocks',
+      fileOverrides: cleanedOverrides,
     },
     updatedAt: nowIso,
   };

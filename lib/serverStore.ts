@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { getActiveCloudflareEnv } from './cloudflareContext';
+import { cleanupSiteCloudflareCustomHostnames } from './customDomains';
 import {
   DEFAULT_BLOG_DAILY_FAIR_USE_LIMIT,
   DEFAULT_BLOG_FIXED_CAP_FALLBACK,
@@ -791,9 +792,10 @@ export async function syncSiteToCloudflareEdge(
         );
       }
 
-      // Sync verified custom domain routes
+      // Sync verified custom domain routes immediately after DoH verification
+      // without waiting for Cloudflare Custom Hostname SSL status to reach 'active'
       for (const cd of site.customDomains ?? []) {
-        if (cd.status === 'verified' && site.status === 'published' && !site.deletedAt) {
+        if (cd.status === 'verified' && !site.deletedAt) {
           await kv.put(`custom_domain:${cd.hostname.toLowerCase()}`, host);
         } else {
           await kv.delete(`custom_domain:${cd.hostname.toLowerCase()}`);
@@ -1002,11 +1004,18 @@ export async function syncSiteToCloudflareEdge(
  */
 export async function removeSiteFromCloudflareEdge(
   site: SiteProject
-): Promise<{ kvDeleted: boolean; d1Deleted: boolean }> {
+): Promise<{ kvDeleted: boolean; d1Deleted: boolean; customHostnamesDeleted: number }> {
   const { kv, db } = await getCloudflareBindings();
   let kvDeleted = false;
   let d1Deleted = false;
+  let customHostnamesDeleted = 0;
   const host = site.hostname.trim().toLowerCase();
+
+  try {
+    customHostnamesDeleted = await cleanupSiteCloudflareCustomHostnames(site.customDomains);
+  } catch {
+    // non-fatal if Cloudflare SaaS API is unreachable
+  }
 
   if (kv) {
     try {
@@ -1033,7 +1042,7 @@ export async function removeSiteFromCloudflareEdge(
     }
   }
 
-  return { kvDeleted, d1Deleted };
+  return { kvDeleted, d1Deleted, customHostnamesDeleted };
 }
 
 function assembleMediaFromD1Row(row: Record<string, unknown>): SiteMediaAsset | null {
@@ -1368,13 +1377,34 @@ export async function listAllClaimedHostnames(
 
   if (db) {
     try {
-      const rows = await db
-        .prepare('SELECT id, hostname FROM sites')
-        .all<{ id: string; hostname: string }>();
-      for (const row of rows.results) {
+      await ensureCloudflareSitesColumns(db);
+      let rows: Array<{
+        id: string;
+        hostname: string;
+        status?: string | null;
+        deleted_at?: string | null;
+      }> = [];
+      try {
+        const res = await db
+          .prepare('SELECT id, hostname, status, deleted_at FROM sites')
+          .all<{ id: string; hostname: string; status?: string | null; deleted_at?: string | null }>();
+        rows = res.results;
+      } catch {
+        const res = await db
+          .prepare('SELECT id, hostname FROM sites')
+          .all<{ id: string; hostname: string }>();
+        rows = res.results;
+      }
+      for (const row of rows) {
         if (excludeSiteId && row.id === excludeSiteId) continue;
         const h = String(row.hostname || '').trim().toLowerCase();
-        if (h && !recycledSet.has(h)) activeSet.add(h);
+        if (!h) continue;
+        if (row.deleted_at) {
+          recycledSet.add(h);
+        } else {
+          // Both 'published' AND 'draft' sites strictly lock their subdomain!
+          activeSet.add(h);
+        }
       }
     } catch {
       // ignore
@@ -1385,6 +1415,69 @@ export async function listAllClaimedHostnames(
     activeHostnames: Array.from(activeSet),
     recycledHostnames: Array.from(recycledSet),
   };
+}
+
+/**
+ * Resolves whether a hostname is already claimed in Private Draft mode or Recycle Bin hold
+ * across Cloudflare D1, KV (`site_claimed:<hostname>`), and local workspace store.
+ * Prevents draft or unpublished sites from ever showing as "Unclaimed / Available".
+ */
+export async function findClaimedTenantStatusFromEdge(
+  hostname: string
+): Promise<'published' | 'draft' | 'recycled' | null> {
+  const normalized = hostname.trim().toLowerCase();
+  if (!normalized) return null;
+
+  const { kv, db } = await getCloudflareBindings();
+
+  if (db) {
+    try {
+      await ensureCloudflareSitesColumns(db);
+      let row: { status?: string | null; deleted_at?: string | null } | null = null;
+      try {
+        row = await db
+          .prepare('SELECT status, deleted_at FROM sites WHERE hostname = ?')
+          .bind(normalized)
+          .first<{ status?: string | null; deleted_at?: string | null }>();
+      } catch {
+        row = await db
+          .prepare('SELECT status FROM sites WHERE hostname = ?')
+          .bind(normalized)
+          .first<{ status?: string | null }>();
+      }
+      if (row) {
+        if (row.deleted_at) return 'recycled';
+        return row.status === 'published' ? 'published' : 'draft';
+      }
+    } catch {
+      // Fall through to KV / local store
+    }
+  }
+
+  if (kv) {
+    try {
+      const claim = (await kv.get(`site_claimed:${normalized}`, 'json')) as {
+        status?: string;
+      } | null;
+      if (claim) {
+        if (claim.status === 'recycled') return 'recycled';
+        if (claim.status === 'published') return 'published';
+        return 'draft';
+      }
+      const live = await kv.get(`site:${normalized}`, 'text');
+      if (live) return 'published';
+    } catch {
+      // Fall through to local store
+    }
+  }
+
+  const store = readWorkspaceStore();
+  const localMatch = store.sites.find(
+    (s) => s.hostname.trim().toLowerCase() === normalized
+  );
+  if (!localMatch) return null;
+  if (localMatch.deletedAt) return 'recycled';
+  return localMatch.status === 'published' ? 'published' : 'draft';
 }
 
 /**

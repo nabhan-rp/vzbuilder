@@ -51,7 +51,7 @@ export interface RawHttpProbe {
   titlePreview: string | null;
   redirectLocation: string | null;
   serverHeader: string | null;
-  vzTenantStatus?: 'unclaimed' | 'active' | null;
+  vzTenantStatus?: 'unclaimed' | 'active' | 'claimed-draft' | 'claimed-recycled' | null;
   isVzUnclaimedPage?: boolean;
   retried?: boolean;
   fingerprint: string;
@@ -281,6 +281,44 @@ function extractTitlePreview(html: string): string | null {
   return match[1].replace(/\s+/g, ' ').trim();
 }
 
+export function detectVzClaimedPrivateResponse(params: {
+  vzTenantStatusHeader: string | null;
+  rawHtml: string;
+}): 'claimed-draft' | 'claimed-recycled' | null {
+  const normalizedHeader = params.vzTenantStatusHeader?.trim().toLowerCase() ?? '';
+  if (normalizedHeader === 'claimed-draft') return 'claimed-draft';
+  if (normalizedHeader === 'claimed-recycled') return 'claimed-recycled';
+
+  const lowerHtml = params.rawHtml.toLowerCase();
+  if (
+    /<meta[^>]+name=["']vz-tenant-status["'][^>]+content=["']claimed-draft["']/i.test(
+      params.rawHtml
+    ) ||
+    /<meta[^>]+content=["']claimed-draft["'][^>]+name=["']vz-tenant-status["']/i.test(
+      params.rawHtml
+    ) ||
+    lowerHtml.includes('data-vz-tenant-status="claimed-draft"') ||
+    lowerHtml.includes("data-vz-tenant-status='claimed-draft'") ||
+    lowerHtml.includes('"vz-tenant-status","content":"claimed-draft"')
+  ) {
+    return 'claimed-draft';
+  }
+  if (
+    /<meta[^>]+name=["']vz-tenant-status["'][^>]+content=["']claimed-recycled["']/i.test(
+      params.rawHtml
+    ) ||
+    /<meta[^>]+content=["']claimed-recycled["'][^>]+name=["']vz-tenant-status["']/i.test(
+      params.rawHtml
+    ) ||
+    lowerHtml.includes('data-vz-tenant-status="claimed-recycled"') ||
+    lowerHtml.includes("data-vz-tenant-status='claimed-recycled'") ||
+    lowerHtml.includes('"vz-tenant-status","content":"claimed-recycled"')
+  ) {
+    return 'claimed-recycled';
+  }
+  return null;
+}
+
 export function detectVzUnclaimedResponse(params: {
   statusCode: number;
   vzTenantStatusHeader: string | null;
@@ -288,6 +326,9 @@ export function detectVzUnclaimedResponse(params: {
   titlePreview: string | null;
   rawHtml: string;
 }): boolean {
+  if (detectVzClaimedPrivateResponse(params) !== null) {
+    return false;
+  }
   const normalizedHeader = params.vzTenantStatusHeader?.trim().toLowerCase() ?? '';
   if (normalizedHeader === 'unclaimed') {
     return true;
@@ -429,12 +470,16 @@ async function runSingleHttpAttempt(
     const serverHeader = getRes.headers.get('server')?.slice(0, 64) ?? null;
     const rawLocation = getRes.headers.get('location')?.slice(0, 200) ?? null;
     const rawVzStatus = getRes.headers.get('x-vz-tenant-status')?.trim().toLowerCase() ?? null;
-    const vzTenantStatus: 'unclaimed' | 'active' | null =
+    const vzTenantStatus: 'unclaimed' | 'active' | 'claimed-draft' | 'claimed-recycled' | null =
       rawVzStatus === 'unclaimed'
         ? 'unclaimed'
         : rawVzStatus === 'active'
           ? 'active'
-          : null;
+          : rawVzStatus === 'claimed-draft'
+            ? 'claimed-draft'
+            : rawVzStatus === 'claimed-recycled'
+              ? 'claimed-recycled'
+              : null;
     const openNextHeader = getRes.headers.get('x-opennext');
 
     // Treat transient 502/503/504/520-524 gateway responses as retryable failures
@@ -478,6 +523,26 @@ async function runSingleHttpAttempt(
       };
     }
 
+    // Fast path: explicit X-VZ-Tenant-Status: claimed-draft / claimed-recycled prevents draft takeover
+    if (vzTenantStatus === 'claimed-draft' || vzTenantStatus === 'claimed-recycled') {
+      const latencyMs = Math.max(1, Date.now() - started);
+      return {
+        ok: true,
+        timedOut: false,
+        statusCode,
+        hasContent: true,
+        bodyBytes: 0,
+        titlePreview: null,
+        redirectLocation: rawLocation,
+        serverHeader,
+        vzTenantStatus,
+        isVzUnclaimedPage: false,
+        retried: false,
+        fingerprint: `vz-${vzTenantStatus}|${statusCode}`,
+        latencyMs,
+      };
+    }
+
     // Fast path: explicit X-VZ-Tenant-Status: unclaimed header on 404/200 avoids full body dependency
     if (vzTenantStatus === 'unclaimed') {
       const latencyMs = Math.max(1, Date.now() - started);
@@ -501,13 +566,19 @@ async function runSingleHttpAttempt(
     const { text, bytes } = await readBoundedText(getRes);
     const trimmed = text.trim();
     const titlePreview = extractTitlePreview(trimmed);
-    const isVzUnclaimedPage = detectVzUnclaimedResponse({
-      statusCode,
+    const claimedPrivateStatus = detectVzClaimedPrivateResponse({
       vzTenantStatusHeader: rawVzStatus,
-      openNextHeader,
-      titlePreview,
       rawHtml: trimmed,
     });
+    const isVzUnclaimedPage =
+      claimedPrivateStatus === null &&
+      detectVzUnclaimedResponse({
+        statusCode,
+        vzTenantStatusHeader: rawVzStatus,
+        openNextHeader,
+        titlePreview,
+        rawHtml: trimmed,
+      });
     const normalizedSnippet = normalizeTextForFingerprint(trimmed, hostname, slug);
     const normTitle = (titlePreview ?? '')
       .toLowerCase()
@@ -526,12 +597,14 @@ async function runSingleHttpAttempt(
       titlePreview,
       redirectLocation: rawLocation,
       serverHeader,
-      vzTenantStatus: isVzUnclaimedPage ? 'unclaimed' : vzTenantStatus,
+      vzTenantStatus: claimedPrivateStatus ?? (isVzUnclaimedPage ? 'unclaimed' : vzTenantStatus),
       isVzUnclaimedPage,
       retried: false,
-      fingerprint: isVzUnclaimedPage
-        ? `vz-unclaimed|${statusCode}`
-        : `${statusCode}|loc:${normLoc ?? ''}|title:${normTitle}|body:${normalizedSnippet.slice(0, 140)}`,
+      fingerprint: claimedPrivateStatus
+        ? `vz-${claimedPrivateStatus}|${statusCode}`
+        : isVzUnclaimedPage
+          ? `vz-unclaimed|${statusCode}`
+          : `${statusCode}|loc:${normLoc ?? ''}|title:${normTitle}|body:${normalizedSnippet.slice(0, 140)}`,
       latencyMs,
     };
   } catch (err) {
@@ -788,6 +861,32 @@ export function evaluateSubdomainSignals(params: {
       reasonCode: 'TAKEN_LIVE_DNS',
       message: `Subdomain "${hostname}" sudah memiliki record DNS aktif tersendiri (${primaryRecord}).`,
       internalTaken: false,
+      wildcardDetected,
+      dns: dnsSummary,
+      http: httpSummary,
+      suggestions,
+      checkedAt,
+    };
+  }
+
+  // 1b. Explicit VZ Builder Claimed Private Draft or Recycle Bin hold -> TAKEN (anti-takeover lock)
+  if (
+    params.http.ok &&
+    (params.http.vzTenantStatus === 'claimed-draft' ||
+      params.http.vzTenantStatus === 'claimed-recycled')
+  ) {
+    const isRecycled = params.http.vzTenantStatus === 'claimed-recycled';
+    return {
+      hostname,
+      normalizedSlug,
+      rootDomain: params.rootDomain,
+      status: 'taken',
+      canProceed: false,
+      reasonCode: isRecycled ? 'HELD_IN_RECYCLE_BIN' : 'TAKEN_INTERNAL_STORE',
+      message: isRecycled
+        ? `Subdomain "${hostname}" sedang ditahan di Recycle Bin (masa pemulihan 14 hari) dan tidak dapat diklaim ulang.`
+        : `Subdomain "${hostname}" sudah diklaim oleh pemiliknya (Mode Draf Privat) — tidak dapat diambil ulang.`,
+      internalTaken: true,
       wildcardDetected,
       dns: dnsSummary,
       http: httpSummary,

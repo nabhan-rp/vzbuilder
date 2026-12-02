@@ -174,9 +174,28 @@ export function CodeStudioPanel({
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
+  // Local editor draft buffer + cursor stability guard:
+  // Keeps active typing 100% responsive and prevents React state round-trips
+  // from overwriting textarea.value or resetting selectionStart/selectionEnd to EOF.
+  // Tracks `baseContent` so any external change (Undo/Redo, Visual Canvas, remote collab)
+  // supersedes the draft purely during render with zero cascading useEffect renders.
+  const [localDraft, setLocalDraft] = useState<{
+    path: string;
+    content: string;
+    baseContent: string;
+  } | null>(null);
+
   const activeFile: SiteVirtualFileNode =
     virtualFs.files.find((f) => f.path === selectedPath) ??
     virtualFs.files[0];
+
+  const isLocalDraftCurrent =
+    localDraft !== null &&
+    localDraft.path === activeFile.path &&
+    (activeFile.content === localDraft.content ||
+      activeFile.content === localDraft.baseContent);
+
+  const editorValue = isLocalDraftCurrent ? localDraft.content : activeFile.content;
 
   const code: CustomCodeConfig = useMemo(
     () => ({
@@ -207,13 +226,13 @@ export function CodeStudioPanel({
   const fileMatches = useMemo(
     () =>
       findQuery
-        ? findMatchesInText(activeFile.content, findQuery, {
+        ? findMatchesInText(editorValue, findQuery, {
             caseSensitive,
             wholeWord,
             useRegex,
           })
         : [],
-    [activeFile.content, findQuery, caseSensitive, wholeWord, useRegex]
+    [editorValue, findQuery, caseSensitive, wholeWord, useRegex]
   );
 
   const treeMatches = useMemo(
@@ -228,7 +247,7 @@ export function CodeStudioPanel({
     [virtualFs.files, findQuery, searchScope, caseSensitive, wholeWord, useRegex]
   );
 
-  const lineCount = Math.max(14, activeFile.content.split('\n').length + 1);
+  const lineCount = Math.max(14, editorValue.split('\n').length + 1);
   const sandboxHeightPx = code.sandboxHeightPx ?? 420;
 
   const srcDoc = useMemo(
@@ -326,11 +345,72 @@ export function CodeStudioPanel({
 
   const handleFileContentChange = (nextContent: string) => {
     if (activeFile.readOnly) return;
+    setLocalDraft({
+      path: activeFile.path,
+      content: nextContent,
+      baseContent: activeFile.content,
+    });
     const nextSite = applyVirtualFileEditToSite(site, activeFile.path, nextContent);
     commitSiteChange(nextSite);
   };
 
+  const handleTextareaChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    if (activeFile.readOnly) return;
+    const el = e.currentTarget;
+    const nextVal = el.value;
+    const caretStart = el.selectionStart;
+    const caretEnd = el.selectionEnd;
+    const prevScrollTop = el.scrollTop;
+    const prevScrollLeft = el.scrollLeft;
+
+    handleFileContentChange(nextVal);
+
+    if (typeof window !== 'undefined') {
+      window.requestAnimationFrame(() => {
+        const ta = textareaRef.current;
+        if (!ta || document.activeElement !== ta) return;
+        if (ta.selectionStart !== caretStart || ta.selectionEnd !== caretEnd) {
+          try {
+            ta.setSelectionRange(caretStart, caretEnd);
+          } catch {
+            // ignore non-selectable state
+          }
+        }
+        ta.scrollTop = prevScrollTop;
+        ta.scrollLeft = prevScrollLeft;
+      });
+    }
+  };
+
+  const handleTextareaKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (activeFile.readOnly) return;
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      const el = e.currentTarget;
+      const start = el.selectionStart;
+      const end = el.selectionEnd;
+      const current = editorValue;
+      const nextVal = `${current.slice(0, start)}  ${current.slice(end)}`;
+      const nextCaret = start + 2;
+      const prevScrollTop = el.scrollTop;
+      handleFileContentChange(nextVal);
+      if (typeof window !== 'undefined') {
+        window.requestAnimationFrame(() => {
+          const ta = textareaRef.current;
+          if (!ta) return;
+          try {
+            ta.setSelectionRange(nextCaret, nextCaret);
+          } catch {
+            // ignore
+          }
+          ta.scrollTop = prevScrollTop;
+        });
+      }
+    }
+  };
+
   const handleModeSwitch = (targetMode: SiteCodeEditMode) => {
+    setLocalDraft(null);
     const nextSite = switchSiteCodeEditMode(site, targetMode);
     const labelMap: Record<SiteCodeEditMode, string> = {
       visual_blocks:
@@ -401,7 +481,7 @@ export function CodeStudioPanel({
   const handleReplaceOne = () => {
     if (activeFile.readOnly || !findQuery) return;
     const { nextContent, replacedCount } = replaceInText(
-      activeFile.content,
+      editorValue,
       findQuery,
       replaceQuery,
       {
@@ -420,7 +500,7 @@ export function CodeStudioPanel({
   const handleReplaceAllInFile = () => {
     if (activeFile.readOnly || !findQuery) return;
     const { nextContent, replacedCount } = replaceInText(
-      activeFile.content,
+      editorValue,
       findQuery,
       replaceQuery,
       { caseSensitive, wholeWord, useRegex, replaceAll: true }
@@ -432,6 +512,7 @@ export function CodeStudioPanel({
 
   const handleReplaceAllInTree = () => {
     if (!findQuery) return;
+    setLocalDraft(null);
     let workingSite = site;
     let totalReplaced = 0;
     for (const node of virtualFs.files) {
@@ -632,10 +713,16 @@ export function CodeStudioPanel({
               key={sn.id}
               type="button"
               onClick={() => {
+                setLocalDraft(null);
                 const switched =
                   sn.mode === 'pure_code'
                     ? switchSiteCodeEditMode(site, 'pure_code')
                     : switchSiteCodeEditMode(site, 'hybrid_tree');
+                const nextOverrides = { ...(switched.customCode?.fileOverrides ?? {}) };
+                delete nextOverrides['src/pages/index.html'];
+                delete nextOverrides['src/styles/theme.css'];
+                delete nextOverrides['src/scripts/main.js'];
+                delete nextOverrides['src/head/meta-jsonld.html'];
                 commitSiteChange(
                   {
                     ...switched,
@@ -643,6 +730,7 @@ export function CodeStudioPanel({
                       ...DEFAULT_CUSTOM_CODE,
                       ...(switched.customCode ?? {}),
                       ...sn.patch,
+                      fileOverrides: nextOverrides,
                     },
                   },
                   `Snippet "${sn.labelId}" diterapkan.`
@@ -1021,12 +1109,15 @@ export function CodeStudioPanel({
             </div>
             <textarea
               ref={textareaRef}
+              data-testid="code-studio-textarea"
+              data-file-path={activeFile.path}
               aria-label={`Editor berkas ${activeFile.path}`}
               spellCheck={false}
               readOnly={activeFile.readOnly}
-              value={activeFile.content}
-              onChange={(e) => handleFileContentChange(e.target.value)}
-              className="flex-1 p-3 bg-transparent text-slate-100 focus:outline-none leading-6 resize-y min-h-[380px] whitespace-pre overflow-x-auto read-only:opacity-80"
+              value={editorValue}
+              onChange={handleTextareaChange}
+              onKeyDown={handleTextareaKeyDown}
+              className="flex-1 p-3 bg-transparent text-slate-100 focus:outline-none leading-6 resize-y min-h-[380px] whitespace-pre overflow-x-auto read-only:opacity-70 read-only:cursor-not-allowed"
             />
           </div>
 

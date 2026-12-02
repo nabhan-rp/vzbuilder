@@ -47,6 +47,9 @@ BREVO_MODERATION_RECIPIENTS = "abuse@imy.li,legal@vz.gay"
 SPONSOR_DOMAIN = "jajanserver.com"
 COMPANY_NAME = "PT Galeri Langkah Bahagia Yuwana"
 COMPANY_BRAND = "galbay"
+# Cloudflare for SaaS (Custom Hostnames API v4) — Isolated CNAME gateway (cname.jajanserver.web.id)
+# Primary vz.gay domain is intentionally excluded from customer CNAME targets to protect ecosystem reputation.
+CF_ZONE_ID_JAJANSERVER_WEB_ID = "9ee87e893cc3a55e50511ea0460ac680"
 
 # Production Bindings (fill IDs after running `npx wrangler d1 create` / `kv namespace create` / `r2 bucket create`):
  [[d1_databases]]
@@ -76,3 +79,5 @@ new_sqlite_classes = ["SiteCollabRoom"]
 # - AUTOPOST_WEBHOOK_SECRET
 # - BREVO_API_KEY
 # - ABUSE_OWNER_EMAIL (optional override; defaults to primary ecosystem owner)
+# - CF_SAAS_API_TOKEN (Cloudflare API Token with Zone -> SSL and Certificates -> Edit on jajanserver.web.id)
+

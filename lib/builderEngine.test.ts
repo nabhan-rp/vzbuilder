@@ -25,6 +25,7 @@ import {
   buildSubdomainSuggestions,
   checkSubdomainAvailability,
   clearWildcardBaselineCache,
+  detectVzClaimedPrivateResponse,
   detectVzUnclaimedResponse,
   evaluateSubdomainFastPathGuard,
   evaluateSubdomainSignals,
@@ -235,9 +236,16 @@ import {
 } from './codeValidator';
 import {
   ALLOWED_CUSTOM_CNAME_TARGETS,
+  cleanupSiteCloudflareCustomHostnames,
   createCustomDomainRecord,
+  DEFAULT_CF_ZONE_ID_JAJANSERVER_WEB_ID,
+  DEFAULT_CF_ZONE_ID_VZ_GAY,
   DEFAULT_CUSTOM_CNAME_TARGET,
+  deleteCloudflareCustomHostname,
+  extractCloudflareValidationErrors,
   isSubdomainHostname,
+  provisionOrSyncCloudflareCustomHostname,
+  resolveZoneIdForCnameTarget,
   sanitizeCustomCnameTarget,
   validateCustomDomainInput,
   verifyCustomDomainViaDoH,
@@ -5738,18 +5746,21 @@ test('DNS & System Infrastructure Guard blocks cname, txt, srv, caa, soa, d1, kv
   }
 });
 
-test('Custom Domains support cname.vz.gay (default) and cname.jajanserver.web.id CNAME gateways via DoH while isolating jajanserver.biz.id for CDN/R2', async () => {
-  assert.equal(DEFAULT_CUSTOM_CNAME_TARGET, 'cname.vz.gay');
+test('Custom Domains strictly isolate CNAME gateway to cname.jajanserver.web.id (protecting vz.gay apex reputation and jajanserver.biz.id CDN)', async () => {
+  assert.equal(DEFAULT_CUSTOM_CNAME_TARGET, 'cname.jajanserver.web.id');
   assert.deepEqual(ALLOWED_CUSTOM_CNAME_TARGETS, [
-    'cname.vz.gay',
     'cname.jajanserver.web.id',
   ]);
 
-  assert.equal(sanitizeCustomCnameTarget(undefined), 'cname.vz.gay');
-  assert.equal(sanitizeCustomCnameTarget('evil.attacker.com'), 'cname.vz.gay');
+  assert.equal(sanitizeCustomCnameTarget(undefined), 'cname.jajanserver.web.id');
+  assert.equal(sanitizeCustomCnameTarget('evil.attacker.com'), 'cname.jajanserver.web.id');
+  assert.equal(
+    sanitizeCustomCnameTarget('cname.vz.gay'),
+    'cname.jajanserver.web.id'
+  );
   assert.equal(
     sanitizeCustomCnameTarget('cname.jajanserver.biz.id'),
-    'cname.vz.gay'
+    'cname.jajanserver.web.id'
   );
   assert.equal(
     sanitizeCustomCnameTarget('CNAME.JAJANSERVER.WEB.ID.'),
@@ -5835,10 +5846,441 @@ test('getActiveCloudflareEnv safely avoids Miniflare proxy in Node.js while read
   assert.match(workerSource, /export\s+class\s+SiteCollabRoom\s+extends\s+DurableObject\b/);
 });
 
+test('Cloudflare for SaaS (Custom Hostnames API v4) routes isolated cname.jajanserver.web.id zone, provisions HTTP Validation DV SSL, captures ssl.validation_errors, and cleans up on delete & Recycle Bin purge', async () => {
+  // 1. Zone ID mapping strictly resolves to jajanserver.web.id (isolated SaaS gateway)
+  assert.equal(
+    resolveZoneIdForCnameTarget('cname.jajanserver.web.id'),
+    DEFAULT_CF_ZONE_ID_JAJANSERVER_WEB_ID
+  );
+  assert.equal(
+    resolveZoneIdForCnameTarget('cname.vz.gay'),
+    DEFAULT_CF_ZONE_ID_JAJANSERVER_WEB_ID
+  );
+  assert.equal(
+    DEFAULT_CF_ZONE_ID_JAJANSERVER_WEB_ID,
+    '9ee87e893cc3a55e50511ea0460ac680'
+  );
 
+  // 2. Graceful fallback when CF_SAAS_API_TOKEN is unconfigured
+  const recPrimary = createCustomDomainRecord(
+    'toko.branduser.id',
+    'aabbcc1122334455',
+    true,
+    'cname.jajanserver.web.id'
+  );
+  assert.equal(recPrimary.cnameTarget, 'cname.jajanserver.web.id');
+  const unconfigRes = await provisionOrSyncCloudflareCustomHostname(recPrimary, {
+    overrideEnv: { CF_SAAS_API_TOKEN: '' },
+  });
+  assert.equal(unconfigRes.configured, false);
+  assert.equal(unconfigRes.action, 'skipped_unconfigured');
+  assert.equal(unconfigRes.sslStatus, 'unconfigured');
 
+  // 3. Provisioning new Custom Hostname uses HTTP Validation (method: "http", type: "dv", min_tls_version: "1.2")
+  const apiCalls: Array<{ method: string; url: string; body?: string }> = [];
+  const mockCreateFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = (init?.method || 'GET').toUpperCase();
+    const body = typeof init?.body === 'string' ? init.body : undefined;
+    apiCalls.push({ method, url, body });
 
+    if (method === 'GET' && url.includes('?hostname=')) {
+      return new Response(JSON.stringify({ success: true, result: [] }), { status: 200 });
+    }
+    if (method === 'POST' && url.endsWith('/custom_hostnames')) {
+      return new Response(
+        JSON.stringify({
+          success: true,
+          result: {
+            id: 'cf_ch_11112222333344445555666677778888',
+            hostname: 'toko.branduser.id',
+            status: 'active',
+            ssl: {
+              status: 'pending_validation',
+              method: 'http',
+              type: 'dv',
+              validation_errors: [
+                { message: 'CAA record prevents issuance from Let’s Encrypt' },
+              ],
+            },
+          },
+        }),
+        { status: 201 }
+      );
+    }
+    return new Response(JSON.stringify({ success: false }), { status: 404 });
+  }) as typeof fetch;
 
+  const createdRes = await provisionOrSyncCloudflareCustomHostname(recPrimary, {
+    overrideEnv: { CF_SAAS_API_TOKEN: 'cf_test_token_123' },
+    fetchImpl: mockCreateFetch,
+  });
+  assert.equal(createdRes.configured, true);
+  assert.equal(createdRes.ok, true);
+  assert.equal(createdRes.action, 'created');
+  assert.equal(createdRes.zoneId, DEFAULT_CF_ZONE_ID_JAJANSERVER_WEB_ID);
+  assert.equal(createdRes.customHostnameId, 'cf_ch_11112222333344445555666677778888');
+  assert.equal(createdRes.hostnameStatus, 'active');
+  assert.equal(createdRes.sslStatus, 'pending_validation');
+  assert.equal(
+    createdRes.sslError,
+    'CAA record prevents issuance from Let’s Encrypt'
+  );
 
+  const postCall = apiCalls.find((c) => c.method === 'POST');
+  assert.ok(postCall, 'Expected POST /custom_hostnames call');
+  assert.ok(postCall!.url.includes(`/zones/${DEFAULT_CF_ZONE_ID_JAJANSERVER_WEB_ID}/custom_hostnames`));
+  const parsedPostBody = JSON.parse(postCall!.body || '{}');
+  assert.equal(parsedPostBody.hostname, 'toko.branduser.id');
+  assert.equal(parsedPostBody.ssl.method, 'http');
+  assert.equal(parsedPostBody.ssl.type, 'dv');
+  assert.equal(parsedPostBody.ssl.settings.min_tls_version, '1.2');
 
+  // 4. Refreshing an existing Custom Hostname on cname.jajanserver.web.id
+  const recJajan: typeof recPrimary = {
+    ...createCustomDomainRecord(
+      'katalog.umkm.co.id',
+      '9988776655443322',
+      false,
+      'cname.jajanserver.web.id'
+    ),
+    cloudflareCustomHostnameId: 'aaaa1111bbbb2222cccc3333dddd4444',
+    cloudflareZoneId: DEFAULT_CF_ZONE_ID_JAJANSERVER_WEB_ID,
+  };
 
+  const mockRefreshFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = (init?.method || 'GET').toUpperCase();
+    if (
+      method === 'GET' &&
+      url.includes(
+        `/zones/${DEFAULT_CF_ZONE_ID_JAJANSERVER_WEB_ID}/custom_hostnames/aaaa1111bbbb2222cccc3333dddd4444`
+      )
+    ) {
+      return new Response(
+        JSON.stringify({
+          success: true,
+          result: {
+            id: 'aaaa1111bbbb2222cccc3333dddd4444',
+            hostname: 'katalog.umkm.co.id',
+            status: 'active',
+            ssl: {
+              status: 'active',
+              method: 'http',
+              type: 'dv',
+            },
+          },
+        }),
+        { status: 200 }
+      );
+    }
+    return new Response(JSON.stringify({ success: false }), { status: 404 });
+  }) as typeof fetch;
+
+  const refreshedRes = await provisionOrSyncCloudflareCustomHostname(recJajan, {
+    overrideEnv: { CF_SAAS_API_TOKEN: 'cf_test_token_123' },
+    fetchImpl: mockRefreshFetch,
+  });
+  assert.equal(refreshedRes.ok, true);
+  assert.equal(refreshedRes.action, 'refreshed');
+  assert.equal(refreshedRes.zoneId, DEFAULT_CF_ZONE_ID_JAJANSERVER_WEB_ID);
+  assert.equal(refreshedRes.sslStatus, 'active');
+  assert.equal(refreshedRes.sslError, null);
+
+  // 5. extractCloudflareValidationErrors deduplicates ssl.validation_errors and verification_errors
+  assert.equal(
+    extractCloudflareValidationErrors({
+      verification_errors: ['Custom hostname does not CNAME to this zone.'],
+      ssl: {
+        validation_errors: [
+          { message: 'HTTP DCV returned 404' },
+          { message: 'HTTP DCV returned 404' },
+        ],
+      },
+    }),
+    'HTTP DCV returned 404 · Custom hostname does not CNAME to this zone.'
+  );
+
+  // 6. Single domain delete & Recycle Bin bulk cleanup call DELETE on the proper zone
+  const deletedUrls: string[] = [];
+  const mockDeleteFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = (init?.method || 'GET').toUpperCase();
+    if (method === 'GET' && url.includes('?hostname=toko.branduser.id')) {
+      return new Response(
+        JSON.stringify({
+          success: true,
+          result: [
+            {
+              id: 'cf_lookup_id_999',
+              hostname: 'toko.branduser.id',
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    }
+    if (method === 'DELETE') {
+      deletedUrls.push(url);
+      return new Response(JSON.stringify({ success: true }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ success: false }), { status: 404 });
+  }) as typeof fetch;
+
+  const singleDel = await deleteCloudflareCustomHostname(recPrimary, {
+    overrideEnv: { CF_SAAS_API_TOKEN: 'cf_test_token_123' },
+    fetchImpl: mockDeleteFetch,
+  });
+  assert.equal(singleDel.deleted, true);
+  assert.equal(singleDel.deletedId, 'cf_lookup_id_999');
+
+  const bulkDeletedCount = await cleanupSiteCloudflareCustomHostnames(
+    [recPrimary, recJajan],
+    {
+      overrideEnv: { CF_SAAS_API_TOKEN: 'cf_test_token_123' },
+      fetchImpl: mockDeleteFetch,
+    }
+  );
+  assert.equal(bulkDeletedCount, 2);
+  assert.ok(
+    deletedUrls.some((u) =>
+      u.includes(`/zones/${DEFAULT_CF_ZONE_ID_JAJANSERVER_WEB_ID}/custom_hostnames/cf_lookup_id_999`)
+    )
+  );
+  assert.ok(
+    deletedUrls.some((u) =>
+      u.includes(
+        `/zones/${DEFAULT_CF_ZONE_ID_JAJANSERVER_WEB_ID}/custom_hostnames/aaaa1111bbbb2222cccc3333dddd4444`
+      )
+    )
+  );
+});
+
+test('Anti-Takeover Draft Lock detects claimed-draft / claimed-recycled responses and NEVER marks them as available', () => {
+  // Header detection
+  assert.equal(
+    detectVzClaimedPrivateResponse({ vzTenantStatusHeader: 'claimed-draft', rawHtml: '' }),
+    'claimed-draft'
+  );
+  assert.equal(
+    detectVzClaimedPrivateResponse({ vzTenantStatusHeader: 'claimed-recycled', rawHtml: '' }),
+    'claimed-recycled'
+  );
+  // HTML meta fallback detection (Next.js /preview/[host] SSR)
+  assert.equal(
+    detectVzClaimedPrivateResponse({
+      vzTenantStatusHeader: null,
+      rawHtml:
+        '<html><head><meta name="vz-tenant-status" content="claimed-draft" /></head><body>Mode Draf Privat</body></html>',
+    }),
+    'claimed-draft'
+  );
+  // Unclaimed detector MUST explicitly reject claimed-draft / claimed-recycled
+  assert.equal(
+    detectVzUnclaimedResponse({
+      statusCode: 423,
+      vzTenantStatusHeader: 'claimed-draft',
+      openNextHeader: null,
+      titlePreview: 'Mode Draf Privat',
+      rawHtml: 'Mode Draf Privat',
+    }),
+    false
+  );
+  assert.equal(
+    detectVzUnclaimedResponse({
+      statusCode: 404,
+      vzTenantStatusHeader: 'claimed-recycled',
+      openNextHeader: null,
+      titlePreview: 'Recycle Bin',
+      rawHtml: 'Recycle Bin',
+    }),
+    false
+  );
+
+  const sharedWildcardDns = {
+    ok: true,
+    timedOut: false,
+    hasRecords: true,
+    aRecords: ['104.21.1.1'],
+    aaaaRecords: ['2606:4700::1'],
+    cnameRecords: [],
+    retried: false,
+    latencyMs: 12,
+  };
+  const wildcardBaseline = {
+    rootDomain: 'vz.gay' as const,
+    probeHostname: 'vz-wildprobe-9x7k4m2q.vz.gay',
+    dns: sharedWildcardDns,
+    http: {
+      ok: true,
+      timedOut: false,
+      statusCode: 404,
+      hasContent: true,
+      bodyBytes: 512,
+      titlePreview: 'Unclaimed',
+      redirectLocation: null,
+      serverHeader: 'cloudflare',
+      vzTenantStatus: 'unclaimed' as const,
+      isVzUnclaimedPage: true,
+      retried: false,
+      fingerprint: '404|unclaimed',
+      latencyMs: 18,
+    },
+    hasWildcardDns: true,
+    capturedAt: Date.now(),
+  };
+
+  // Full signal evaluation for a claimed draft subdomain
+  const draftEval = evaluateSubdomainSignals({
+    slug: 'draf-rahasia',
+    rootDomain: 'vz.gay',
+    dns: sharedWildcardDns,
+    baseline: wildcardBaseline,
+    http: {
+      ok: true,
+      timedOut: false,
+      statusCode: 423,
+      hasContent: true,
+      bodyBytes: 640,
+      titlePreview: 'Mode Draf Privat',
+      redirectLocation: null,
+      serverHeader: 'cloudflare',
+      vzTenantStatus: 'claimed-draft',
+      isVzUnclaimedPage: false,
+      retried: false,
+      fingerprint: '423|claimed-draft',
+      latencyMs: 14,
+    },
+  });
+  assert.equal(draftEval.status, 'taken');
+  assert.equal(draftEval.canProceed, false);
+  assert.equal(draftEval.reasonCode, 'TAKEN_INTERNAL_STORE');
+
+  // Full signal evaluation for a claimed recycled subdomain
+  const recycledEval = evaluateSubdomainSignals({
+    slug: 'arsip-lama',
+    rootDomain: 'vz.gay',
+    dns: sharedWildcardDns,
+    baseline: wildcardBaseline,
+    http: {
+      ok: true,
+      timedOut: false,
+      statusCode: 423,
+      hasContent: true,
+      bodyBytes: 640,
+      titlePreview: 'Subdomain Ditahan di Recycle Bin',
+      redirectLocation: null,
+      serverHeader: 'cloudflare',
+      vzTenantStatus: 'claimed-recycled',
+      isVzUnclaimedPage: false,
+      retried: false,
+      fingerprint: '423|claimed-recycled',
+      latencyMs: 15,
+    },
+  });
+  assert.equal(recycledEval.status, 'taken');
+  assert.equal(recycledEval.canProceed, false);
+  assert.equal(recycledEval.reasonCode, 'HELD_IN_RECYCLE_BIN');
+});
+
+test('Code Studio IDE unlocks ALL files except config/site.manifest.jsonl.txt and preserves verbatim freeform edits without stripping or duplicating files', () => {
+  const businessTemplate = getTemplatesForService('business')[0];
+  assert.ok(businessTemplate, 'Expected at least one business template');
+  const businessSite = buildTemplatePreviewSite(businessTemplate, 'id');
+  businessSite.hostname = 'warung-kopi.jajanan.online';
+  businessSite.slug = 'warung-kopi';
+  businessSite.domain = 'jajanan.online';
+  // Seed a product to verify content/products/*.jsonl.txt is editable too
+  businessSite.products = [
+    {
+      id: 'prod_1',
+      sku: 'ITEM-001',
+      name: 'Kopi Susu Gula Aren',
+      priceIdr: 22000,
+      stock: 15,
+      category: 'Minuman',
+      summary: 'Kopi susu segar',
+      status: 'active',
+    },
+  ];
+
+  const tree = buildSiteVirtualFileTree(businessSite, []);
+  const manifest = tree.files.find((f) => f.path === 'config/site.manifest.jsonl.txt');
+  assert.ok(manifest, 'Manifest file must exist');
+  assert.equal(manifest!.readOnly, true, 'ONLY site.manifest.jsonl.txt must be read-only');
+
+  const editableFiles = tree.files.filter((f) => f.path !== 'config/site.manifest.jsonl.txt');
+  assert.ok(editableFiles.length >= 6, 'Expected multiple editable files in tree');
+  for (const file of editableFiles) {
+    assert.equal(
+      file.readOnly,
+      false,
+      `Expected ${file.path} to be freely editable (readOnly: false)`
+    );
+  }
+
+  // 1. Freeform edit anywhere in src/pages/index.html (including custom comment outside blocks + heading tweak)
+  const origIndex = tree.files.find((f) => f.path === 'src/pages/index.html')!;
+  const insertedMarker = '<!-- freeform-cursor-edit-line-2 -->';
+  const editedIndexContent = `${origIndex.content.slice(0, 45)}\n${insertedMarker}\n${origIndex.content.slice(45)}`;
+  const afterIndexEdit = applyVirtualFileEditToSite(
+    businessSite,
+    'src/pages/index.html',
+    editedIndexContent
+  );
+  const treeAfterIndex = buildSiteVirtualFileTree(afterIndexEdit, []);
+  const indexMatches = treeAfterIndex.files.filter((f) => f.path === 'src/pages/index.html');
+  assert.equal(indexMatches.length, 1, 'src/pages/index.html must never duplicate in Explorer');
+  assert.equal(
+    indexMatches[0].content,
+    editedIndexContent,
+    'src/pages/index.html must preserve exact user text verbatim so cursor never jumps'
+  );
+  assert.ok(
+    treeAfterIndex.renderedHtml.includes(insertedMarker),
+    'Sandbox preview HTML must reflect freeform index.html edits'
+  );
+
+  // 2. Freeform edit in src/scripts/main.js
+  const customJs = '// Custom JS\nconst harga = 22000;\nconsole.log("OK", harga);';
+  const afterJsEdit = applyVirtualFileEditToSite(afterIndexEdit, 'src/scripts/main.js', customJs);
+  const treeAfterJs = buildSiteVirtualFileTree(afterJsEdit, []);
+  const jsFile = treeAfterJs.files.find((f) => f.path === 'src/scripts/main.js')!;
+  assert.equal(jsFile.content, customJs);
+
+  // 3. Editing content/products/item-001.jsonl.txt syncs 2-way AND preserves partial JSON while typing
+  const productPath = 'content/products/item-001.jsonl.txt';
+  const partialJson = '{\n  "id": "prod_1",\n  "name": "Kopi Susu';
+  const afterPartialProd = applyVirtualFileEditToSite(afterJsEdit, productPath, partialJson);
+  const treeAfterPartial = buildSiteVirtualFileTree(afterPartialProd, []);
+  assert.equal(
+    treeAfterPartial.files.find((f) => f.path === productPath)!.content,
+    partialJson,
+    'Partial JSON while typing must stay intact verbatim'
+  );
+
+  const validProdJson = JSON.stringify(
+    {
+      id: 'prod_1',
+      sku: 'ITEM-001',
+      name: 'Kopi Aren Spesial',
+      priceIdr: 25000,
+      stock: 30,
+      category: 'Signature',
+      status: 'active',
+    },
+    null,
+    2
+  );
+  const afterValidProd = applyVirtualFileEditToSite(afterPartialProd, productPath, validProdJson);
+  assert.equal(afterValidProd.products[0].name, 'Kopi Aren Spesial');
+  assert.equal(afterValidProd.products[0].priceIdr, 25000);
+
+  // 4. Attempting to edit config/site.manifest.jsonl.txt stays locked (no-op)
+  const afterManifestAttempt = applyVirtualFileEditToSite(
+    afterValidProd,
+    'config/site.manifest.jsonl.txt',
+    '{"hacked":true}'
+  );
+  assert.equal(afterManifestAttempt, afterValidProd);
+});

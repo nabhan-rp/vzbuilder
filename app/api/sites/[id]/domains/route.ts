@@ -3,6 +3,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { resolveRequestActor } from '@/lib/auth0ServerAuth';
 import {
   createCustomDomainRecord,
+  deleteCloudflareCustomHostname,
+  provisionOrSyncCloudflareCustomHostname,
+  resolveZoneIdForCnameTarget,
   sanitizeCustomCnameTarget,
   validateCustomDomainInput,
   verifyCustomDomainViaDoH,
@@ -139,11 +142,29 @@ export async function PATCH(
 
     if (body.action === 'set_cname_target') {
       const nextTarget = sanitizeCustomCnameTarget(body.cnameTarget);
+      const oldZoneId =
+        target.cloudflareZoneId || resolveZoneIdForCnameTarget(target.cnameTarget);
+      const newZoneId = resolveZoneIdForCnameTarget(nextTarget);
+      const zoneChanged = oldZoneId !== newZoneId;
+
+      if (zoneChanged && (target.cloudflareCustomHostnameId || target.status === 'verified')) {
+        await deleteCloudflareCustomHostname(target).catch(() => {});
+      }
+
       const nextDomains = currentDomains.map((d) =>
         d.id === target.id
           ? {
               ...d,
               cnameTarget: nextTarget,
+              ...(zoneChanged
+                ? {
+                    cloudflareCustomHostnameId: null,
+                    cloudflareZoneId: null,
+                    cloudflareHostnameStatus: null,
+                    cloudflareSslStatus: null,
+                    cloudflareSslError: null,
+                  }
+                : {}),
             }
           : d
       );
@@ -187,6 +208,28 @@ export async function PATCH(
     const verification = await verifyCustomDomainViaDoH(target);
     const nowIso = new Date().toISOString();
 
+    let cfSaasResult: Awaited<
+      ReturnType<typeof provisionOrSyncCloudflareCustomHostname>
+    > | null = null;
+
+    if (verification.verified) {
+      // Immediately write custom_domain:<hostname> -> <site.hostname> to TENANT_ROUTING_KV
+      // before waiting for Cloudflare SSL status to reach 'active'
+      try {
+        const { kv } = await getCloudflareBindings();
+        if (kv) {
+          await kv.put(
+            `custom_domain:${target.hostname.toLowerCase()}`,
+            site.hostname.trim().toLowerCase()
+          );
+        }
+      } catch {
+        // non-fatal in preview environments
+      }
+
+      cfSaasResult = await provisionOrSyncCloudflareCustomHostname(target);
+    }
+
     const nextDomains = currentDomains.map((d) =>
       d.id === target.id
         ? {
@@ -197,6 +240,15 @@ export async function PATCH(
             lastCheckedAt: nowIso,
             lastError: verification.verified ? null : verification.message,
             dnsSnapshot: verification.dnsSnapshot,
+            ...(cfSaasResult
+              ? {
+                  cloudflareCustomHostnameId: cfSaasResult.customHostnameId,
+                  cloudflareZoneId: cfSaasResult.zoneId,
+                  cloudflareHostnameStatus: cfSaasResult.hostnameStatus,
+                  cloudflareSslStatus: cfSaasResult.sslStatus,
+                  cloudflareSslError: cfSaasResult.sslError,
+                }
+              : {}),
           }
         : d
     );
@@ -212,6 +264,7 @@ export async function PATCH(
 
     return NextResponse.json({
       verification,
+      cloudflareSaas: cfSaasResult,
       domain: nextDomains.find((d) => d.id === target.id),
       site: updatedSite,
     });
@@ -261,6 +314,11 @@ export async function DELETE(
     return NextResponse.json({ error: 'Domain tidak ditemukan.' }, { status: 404 });
   }
 
+  // Automatically remove the custom hostname from Cloudflare for SaaS to free up the 100-domain quota
+  const cfDeleteResult = await deleteCloudflareCustomHostname(removedDomain).catch(
+    () => null
+  );
+
   const updatedSite = {
     ...site,
     customDomains: currentDomains.filter((d) => d.id !== domainId),
@@ -280,5 +338,10 @@ export async function DELETE(
     // non-fatal in preview environments
   }
 
-  return NextResponse.json({ deleted: true, domainId, site: updatedSite });
+  return NextResponse.json({
+    deleted: true,
+    domainId,
+    cloudflareDeleted: cfDeleteResult?.deleted ?? false,
+    site: updatedSite,
+  });
 }

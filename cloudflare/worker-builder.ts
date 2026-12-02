@@ -21,6 +21,7 @@ import {
   buildTenantSeoMetadata,
   renderSocialMetaHeadTags,
 } from '../lib/seoEngine';
+import { cleanupSiteCloudflareCustomHostnames } from '../lib/customDomains';
 import type { SiteProject } from '../lib/types';
 
 interface D1PreparedStatement {
@@ -71,6 +72,9 @@ interface WorkerEnv {
   BREVO_MODERATION_RECIPIENTS?: string;
   ABUSE_OWNER_EMAIL?: string;
   VZ_ECOSYSTEM_API_KEY?: string;
+  CF_SAAS_API_TOKEN?: string;
+  CF_ZONE_ID_VZ_GAY?: string;
+  CF_ZONE_ID_JAJANSERVER_WEB_ID?: string;
 }
 
 interface ScheduledEventLike {
@@ -469,6 +473,80 @@ async function resolveTenantFromEdge(
   return winner;
 }
 
+async function resolveTenantClaimStatusFromEdge(
+  hostname: string,
+  env: WorkerEnv
+): Promise<'draft' | 'recycled' | null> {
+  if (env.BUILDER_DB) {
+    try {
+      let row: { status?: string | null; deleted_at?: string | null } | null = null;
+      try {
+        row = await env.BUILDER_DB.prepare(
+          'SELECT status, deleted_at FROM sites WHERE hostname = ?'
+        )
+          .bind(hostname)
+          .first<{ status?: string | null; deleted_at?: string | null }>();
+      } catch {
+        row = await env.BUILDER_DB.prepare('SELECT status FROM sites WHERE hostname = ?')
+          .bind(hostname)
+          .first<{ status?: string | null }>();
+      }
+      if (row) {
+        if (row.deleted_at) return 'recycled';
+        if (row.status !== 'published') return 'draft';
+      }
+    } catch {
+      // Fall through to KV
+    }
+  }
+
+  if (env.TENANT_ROUTING_KV) {
+    try {
+      const claim = (await env.TENANT_ROUTING_KV.get(`site_claimed:${hostname}`, 'json')) as {
+        status?: string;
+      } | null;
+      if (claim) {
+        if (claim.status === 'recycled') return 'recycled';
+        if (claim.status !== 'published') return 'draft';
+      }
+    } catch {
+      // Ignore KV errors
+    }
+  }
+
+  return null;
+}
+
+function buildClaimedPrivateDraftResponse(
+  tenantHostname: string,
+  claimStatus: 'draft' | 'recycled'
+): Response {
+  const safeHostText = escapeXml(tenantHostname);
+  const statusTag = claimStatus === 'recycled' ? 'claimed-recycled' : 'claimed-draft';
+  const heading =
+    claimStatus === 'recycled'
+      ? 'Subdomain Ditahan (Recycle Bin)'
+      : 'Mode Draf Privat — Subdomain Sudah Diklaim';
+  const desc =
+    claimStatus === 'recycled'
+      ? 'Subdomain ini sedang berada dalam masa tahan pemulihan 14 hari oleh pemiliknya dan terkunci dari klaim ulang publik.'
+      : 'Subdomain ini telah diklaim dan sedang disiapkan oleh pemiliknya dalam mode Draf Privat. Subdomain terkunci aman dan tidak dapat diambil alih oleh pihak lain.';
+
+  return new Response(
+    `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex, nofollow"><meta name="vz-tenant-status" content="${statusTag}"><title>${safeHostText} — ${heading} · VZ Builder</title></head><body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:system-ui,-apple-system,sans-serif;background:#fafafa;color:#0f172a;padding:24px"><main data-vz-tenant-status="${statusTag}" style="max-width:460px;width:100%;background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:28px;text-align:center;box-shadow:0 4px 20px rgba(15,23,42,0.04)"><p style="font-family:monospace;font-size:12px;font-weight:700;color:#b45309;background:#fffbeb;border:1px solid #fde68a;display:inline-block;padding:4px 10px;border-radius:999px;margin:0 0 14px">${safeHostText}</p><h1 style="font-size:20px;line-height:1.3;margin:0 0 10px">${heading}</h1><p style="font-size:13px;line-height:1.6;color:#475569;margin:0 0 20px">${desc}</p><a href="https://builder.vz.gay" style="display:inline-block;padding:10px 18px;border-radius:8px;background:#0f172a;color:#fff;font-size:12px;font-weight:600;text-decoration:none">Masuk sebagai Pemilik di VZ Builder</a></main></body></html>`,
+    {
+      status: 423,
+      statusText: 'Locked',
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'X-VZ-Tenant-Status': statusTag,
+        'X-Robots-Tag': 'noindex, nofollow',
+      },
+    }
+  );
+}
+
 const worker = {
   async fetch(
     request: Request,
@@ -571,6 +649,13 @@ const worker = {
           return new Response(buildTenantSitemapXml(edgeSite), {
             headers: { 'Content-Type': 'application/xml; charset=utf-8' },
           });
+        }
+      } else {
+        // Anti-takeover guard: if the subdomain belongs to a Private Draft or 14-day Recycle Bin site,
+        // serve an authoritative HTTP 423 Locked page with `X-VZ-Tenant-Status: claimed-draft` (never `unclaimed`).
+        const claimStatus = await resolveTenantClaimStatusFromEdge(tenantHostname, env);
+        if (claimStatus) {
+          return buildClaimedPrivateDraftResponse(tenantHostname, claimStatus);
         }
       }
 
@@ -790,14 +875,34 @@ const worker = {
               .run();
           }
 
-          // 14-Day Recycle Bin Automatic Purge (D1 + KV + R2 real deletion)
+          // 14-Day Recycle Bin Automatic Purge (D1 + KV + R2 + Cloudflare Custom Hostnames API real deletion)
           try {
             const expiredSites = await env.BUILDER_DB!.prepare(
-              'SELECT id, hostname FROM sites WHERE deleted_at IS NOT NULL AND purge_at IS NOT NULL AND purge_at <= ? LIMIT 50'
+              'SELECT id, hostname, payload_json FROM sites WHERE deleted_at IS NOT NULL AND purge_at IS NOT NULL AND purge_at <= ? LIMIT 50'
             )
               .bind(nowIso)
-              .all<{ id: string; hostname: string }>();
+              .all<{ id: string; hostname: string; payload_json?: string | null }>();
             for (const s of expiredSites.results) {
+              let parsedCustomDomains: SiteProject['customDomains'] = [];
+              if (typeof s.payload_json === 'string' && s.payload_json.length > 2) {
+                try {
+                  const parsed = JSON.parse(s.payload_json) as Partial<SiteProject>;
+                  if (Array.isArray(parsed.customDomains)) {
+                    parsedCustomDomains = parsed.customDomains;
+                  }
+                } catch {
+                  // ignore malformed JSON
+                }
+              }
+              if (parsedCustomDomains && parsedCustomDomains.length > 0) {
+                await cleanupSiteCloudflareCustomHostnames(parsedCustomDomains, {
+                  overrideEnv: {
+                    CF_SAAS_API_TOKEN: env.CF_SAAS_API_TOKEN,
+                    CF_ZONE_ID_VZ_GAY: env.CF_ZONE_ID_VZ_GAY,
+                    CF_ZONE_ID_JAJANSERVER_WEB_ID: env.CF_ZONE_ID_JAJANSERVER_WEB_ID,
+                  },
+                }).catch(() => {});
+              }
               await env.BUILDER_DB!.prepare('DELETE FROM blog_posts WHERE site_id = ?').bind(s.id).run();
               await env.BUILDER_DB!.prepare('DELETE FROM marketplace_products WHERE site_id = ?').bind(s.id).run();
               await env.BUILDER_DB!.prepare('DELETE FROM autopost_jobs WHERE site_id = ?').bind(s.id).run();
@@ -805,6 +910,11 @@ const worker = {
               if (env.TENANT_ROUTING_KV) {
                 await env.TENANT_ROUTING_KV.delete(`site:${s.hostname}`);
                 await env.TENANT_ROUTING_KV.delete(`site_claimed:${s.hostname}`);
+                for (const cd of parsedCustomDomains ?? []) {
+                  if (cd?.hostname) {
+                    await env.TENANT_ROUTING_KV.delete(`custom_domain:${cd.hostname.toLowerCase()}`);
+                  }
+                }
               }
             }
           } catch {
