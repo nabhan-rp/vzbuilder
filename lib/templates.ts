@@ -405,6 +405,41 @@ export const DEFAULT_CUSTOM_CODE: CustomCodeConfig = {
   customHtmlPlacement: 'after_blocks',
 };
 
+/**
+ * Single Source of Truth for immutable system configuration paths.
+ * Locks the entire top-level `config/` directory (case-insensitive) and any
+ * `site.manifest.*` or `.vz-system*` manifest variants across VirtualFS,
+ * ZIP/GitHub import, manual file creation/rename, and server-side persistence.
+ */
+export function isProtectedSystemConfigPath(rawPath: string): boolean {
+  const normalized = rawPath
+    .replace(/\\/g, '/')
+    .trim()
+    .replace(/^(?:\.\/|\/)+/, '')
+    .toLowerCase();
+  if (!normalized) return false;
+
+  const segments = normalized.split('/').filter(Boolean);
+  if (segments.length === 0) return false;
+
+  // 1. Entire top-level `config/` directory (any depth, any capitalization)
+  if (segments[0] === 'config') {
+    return true;
+  }
+
+  // 2. Any system manifest file regardless of folder (`site.manifest.jsonl.txt`, `site.manifest.json`, `.vz-system*`)
+  const filename = segments[segments.length - 1];
+  if (
+    filename === 'site.manifest' ||
+    filename.startsWith('site.manifest.') ||
+    filename.startsWith('.vz-system')
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
 export function sanitizeCustomCode(
   input: Partial<CustomCodeConfig> | undefined,
   fallback: CustomCodeConfig = DEFAULT_CUSTOM_CODE
@@ -422,7 +457,9 @@ export function sanitizeCustomCode(
       .replace(/\.\.+/g, '')
       .replace(/[^a-zA-Z0-9_./-]/g, '')
       .slice(0, 96);
-    if (!cleanKey || typeof rawVal !== 'string') continue;
+    if (!cleanKey || typeof rawVal !== 'string' || isProtectedSystemConfigPath(cleanKey)) {
+      continue;
+    }
     cleanOverrides[cleanKey] = rawVal.slice(0, 30_000);
   }
   const fullPageMode =

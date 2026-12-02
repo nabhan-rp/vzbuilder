@@ -1,6 +1,7 @@
 import {
   DEFAULT_CUSTOM_CODE,
   detachTemplateToScratch,
+  isProtectedSystemConfigPath,
   sanitizeCustomCode,
 } from './templates';
 import type {
@@ -290,6 +291,8 @@ function buildManifestText(site: SiteProject, mediaCount: number): string {
   return JSON.stringify(
     {
       schema: 'vz-builder-site-manifest/v2',
+      readOnlyNotice:
+        'Dikelola otomatis oleh sistem VZ Builder (read-only). Perubahan berkas di folder config/ pada GitHub atau arsip ZIP akan diblokir otomatis saat Pull/Import.',
       siteId: site.id,
       name: site.name,
       hostname: site.hostname,
@@ -511,6 +514,9 @@ export function buildSiteVirtualFileTree(
     utf8Bytes(code.html) + utf8Bytes(code.css) + utf8Bytes(code.js) + utf8Bytes(code.headMeta);
 
   for (const overridePath of overridePaths) {
+    if (isProtectedSystemConfigPath(overridePath)) {
+      continue;
+    }
     const content = overrides[overridePath] ?? '';
     incrementalOverrideBytes += utf8Bytes(content);
     if (builtInPaths.has(overridePath)) {
@@ -586,7 +592,7 @@ export function applyVirtualFileEditToSite(
   nextContent: string
 ): SiteProject {
   const cleanPath = filePath.trim().replace(/^\/+/, '');
-  if (!cleanPath || cleanPath === 'config/site.manifest.jsonl.txt') {
+  if (!cleanPath || isProtectedSystemConfigPath(cleanPath)) {
     return site;
   }
 
@@ -881,7 +887,7 @@ export function applyVirtualFileEditToSite(
     .replace(/\.\.+/g, '')
     .replace(/[^a-zA-Z0-9_./-]/g, '')
     .slice(0, 96);
-  if (!safeOverridePath || safeOverridePath.startsWith('config/')) {
+  if (!safeOverridePath || isProtectedSystemConfigPath(safeOverridePath)) {
     return site;
   }
 
@@ -903,6 +909,7 @@ export function applyVirtualFileEditToSite(
 }
 
 export function deleteVirtualCustomFile(site: SiteProject, filePath: string): SiteProject {
+  if (isProtectedSystemConfigPath(filePath)) return site;
   const prevCode = sanitizeCustomCode(site.customCode, DEFAULT_CUSTOM_CODE);
   const overrides = { ...(prevCode.fileOverrides ?? {}) };
   if (!(filePath in overrides)) return site;

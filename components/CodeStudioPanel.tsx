@@ -66,7 +66,11 @@ import {
   switchSiteCodeEditMode,
   type SiteVirtualFileNode,
 } from '@/lib/siteVirtualFs';
-import { DEFAULT_ADVANCED_DESIGN, DEFAULT_CUSTOM_CODE } from '@/lib/templates';
+import {
+  DEFAULT_ADVANCED_DESIGN,
+  DEFAULT_CUSTOM_CODE,
+  isProtectedSystemConfigPath,
+} from '@/lib/templates';
 import type {
   AdvancedDesignConfig,
   CustomCodeConfig,
@@ -499,7 +503,15 @@ export function CodeStudioPanel({
       .replace(/^\/+/, '')
       .replace(/\.\.+/g, '')
       .replace(/[^a-zA-Z0-9_./-]/g, '');
-    if (!cleaned || cleaned.startsWith('config/')) return;
+    if (!cleaned || isProtectedSystemConfigPath(cleaned)) {
+      onUpdateSite?.(
+        site,
+        lang === 'id'
+          ? 'Folder config/ dan berkas manifest bawaan dikunci sistem — pilih jalur di bawah src/ atau content/.'
+          : 'System config/ and manifest files are locked — choose a path under src/ or content/.'
+      );
+      return;
+    }
     const starter = cleaned.endsWith('.css')
       ? `/* ${cleaned} */\n`
       : cleaned.endsWith('.js')

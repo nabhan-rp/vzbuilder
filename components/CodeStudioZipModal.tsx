@@ -15,8 +15,10 @@ import {
   History,
   Layers,
   Loader2,
+  Lock,
   Pencil,
   Server,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Upload,
@@ -27,6 +29,7 @@ import {
   applyImportPlanToSite,
   buildExportEntriesForMode,
   generateAutoNumberedPath,
+  isProtectedSystemConfigPath,
   planImportReconciliation,
   type CodeStudioExportMode,
   type ImportConflictStrategy,
@@ -377,6 +380,9 @@ export default function CodeStudioZipModal({
       const summaryMsg = [
         `Impor berhasil: ${applied.appliedCount} berkas diterapkan`,
         applied.renamedCount > 0 ? `${applied.renamedCount} di-rename baru` : '',
+        applied.blockedProtectedCount > 0
+          ? `${applied.blockedProtectedCount} berkas config/ dikunci & tetap utuh`
+          : '',
         snapshotCreated ? 'Snapshot versi CoW otomatis tersimpan' : '',
       ]
         .filter(Boolean)
@@ -395,10 +401,18 @@ export default function CodeStudioZipModal({
     }
   };
 
-  const conflictCount = reconcileItems.filter((i) => i.status === 'conflict').length;
-  const applicableCount = reconcileItems.filter(
-    (i) => !i.readOnlyBlocked && (importStrategy === 'instant_overwrite' || i.action !== 'skip')
+  const conflictCount = reconcileItems.filter(
+    (i) => !i.readOnlyBlocked && i.status === 'conflict'
   ).length;
+  const tamperedConfigItems = reconcileItems.filter((i) => i.configTampered);
+  const protectedConfigCount = reconcileItems.filter((i) => i.readOnlyBlocked).length;
+  const applicableCount = reconcileItems.filter((i) => {
+    if (i.readOnlyBlocked || isProtectedSystemConfigPath(i.normalizedPath)) return false;
+    const effectiveTarget =
+      importStrategy === 'instant_overwrite' ? i.normalizedPath : i.targetPath;
+    if (isProtectedSystemConfigPath(effectiveTarget)) return false;
+    return importStrategy === 'instant_overwrite' || i.action !== 'skip';
+  }).length;
 
   return (
     <div
@@ -836,6 +850,29 @@ export default function CodeStudioZipModal({
                 </div>
               )}
 
+              {tamperedConfigItems.length > 0 && (
+                <div
+                  data-testid="import-config-tampered-banner"
+                  className="rounded-xl border border-amber-500/45 bg-amber-500/10 px-4 py-3 text-xs text-amber-200 flex items-start gap-2.5"
+                >
+                  <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <p className="font-semibold text-amber-300">
+                      Perlindungan Config Bawaan Aktif — {tamperedConfigItems.length} berkas{' '}
+                      <code className="font-mono">config/</code> diblokir otomatis
+                    </p>
+                    <p className="text-[11px] leading-relaxed text-amber-200/90">
+                      Terdeteksi perubahan atau penambahan berkas sistem (
+                      <code className="font-mono">
+                        {tamperedConfigItems.map((i) => i.normalizedPath).slice(0, 3).join(', ')}
+                      </code>
+                      ) dari GitHub/ZIP. Berkas tersebut dikunci dan <strong>tidak akan mengubah</strong>{' '}
+                      konfigurasi asli situs Anda; berkas kode &amp; konten lainnya tetap dapat diterapkan seperti biasa.
+                    </p>
+                  </div>
+                </div>
+              )}
+
               {/* Reconciliation List */}
               {reconcileItems.length > 0 ? (
                 <div className="space-y-2.5">
@@ -844,7 +881,8 @@ export default function CodeStudioZipModal({
                       <GitBranch className="w-3.5 h-3.5 text-blue-500" />
                       <span>{importSourceLabel}</span>
                       <span className={`text-[11px] ${mutedCls}`}>
-                        ({reconcileItems.length} berkas · {conflictCount} konflik)
+                        ({reconcileItems.length} berkas · {conflictCount} konflik
+                        {protectedConfigCount > 0 ? ` · ${protectedConfigCount} terkunci sistem` : ''})
                       </span>
                     </div>
                     {conflictCount > 0 && importStrategy === 'diff_review' && (
@@ -867,24 +905,47 @@ export default function CodeStudioZipModal({
                   <div className="space-y-2 max-h-[340px] overflow-y-auto pr-1">
                     {reconcileItems.map((item) => {
                       const isExpanded = Boolean(expandedDiffIds[item.id]);
-                      const badgeCls =
-                        item.status === 'conflict'
-                          ? 'bg-amber-500/15 text-amber-400 border-amber-500/30'
-                          : item.status === 'added'
-                            ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
-                            : 'bg-slate-500/15 text-slate-400 border-slate-500/30';
-                      const statusLabel = item.readOnlyBlocked
-                        ? 'Read-Only'
-                        : item.action === 'rename_new'
-                          ? 'Rename Baru'
+                      const renameTargetsProtected =
+                        !item.readOnlyBlocked && isProtectedSystemConfigPath(item.targetPath);
+                      const badgeCls = item.configTampered
+                        ? 'bg-rose-500/15 text-rose-300 border-rose-500/40'
+                        : item.readOnlyBlocked
+                          ? 'bg-slate-500/15 text-slate-300 border-slate-500/35'
                           : item.status === 'conflict'
-                            ? 'Konflik'
+                            ? 'bg-amber-500/15 text-amber-400 border-amber-500/30'
                             : item.status === 'added'
-                              ? 'Baru'
-                              : 'Sama';
+                              ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                              : 'bg-slate-500/15 text-slate-400 border-slate-500/30';
+                      const statusLabel = item.configTampered
+                        ? 'Diblokir · Terkunci Sistem'
+                        : item.readOnlyBlocked
+                          ? 'Terkunci Sistem'
+                          : item.action === 'rename_new'
+                            ? 'Rename Baru'
+                            : item.status === 'conflict'
+                              ? 'Konflik'
+                              : item.status === 'added'
+                                ? 'Baru'
+                                : 'Sama';
 
                       return (
-                        <div key={item.id} className={`rounded-xl border overflow-hidden ${cardCls}`}>
+                        <div
+                          key={item.id}
+                          data-testid={
+                            item.configTampered
+                              ? 'import-row-locked-tampered'
+                              : item.readOnlyBlocked
+                                ? 'import-row-locked'
+                                : undefined
+                          }
+                          className={`rounded-xl border overflow-hidden ${
+                            item.configTampered
+                              ? isDark
+                                ? 'bg-[#191418] border-rose-500/35'
+                                : 'bg-rose-50/70 border-rose-300'
+                              : cardCls
+                          }`}
+                        >
                           <div className="px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
                             <div className="flex items-center gap-2 min-w-0 flex-1">
                               <button
@@ -905,8 +966,10 @@ export default function CodeStudioZipModal({
                                 )}
                               </button>
                               <span
-                                className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border shrink-0 ${badgeCls}`}
+                                className={`inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded border shrink-0 ${badgeCls}`}
+                                title={item.blockedReason}
                               >
+                                {item.readOnlyBlocked && <Lock className="w-2.5 h-2.5 shrink-0" />}
                                 {statusLabel}
                               </span>
                               <span className="font-mono text-xs truncate" title={item.normalizedPath}>
@@ -919,6 +982,18 @@ export default function CodeStudioZipModal({
                                 -{item.removedLines}
                               </span>
                             </div>
+
+                            {item.readOnlyBlocked && (
+                              <span
+                                className={`text-[10px] font-medium shrink-0 ${
+                                  item.configTampered ? 'text-rose-300' : mutedCls
+                                }`}
+                              >
+                                {item.configTampered
+                                  ? 'Perubahan diabaikan otomatis'
+                                  : 'Dipertahankan utuh'}
+                              </span>
+                            )}
 
                             {!item.readOnlyBlocked && importStrategy === 'diff_review' && (
                               <div className="flex items-center gap-1.5">
@@ -984,11 +1059,19 @@ export default function CodeStudioZipModal({
                                   }
                                   aria-label={`Rename path tujuan untuk ${item.normalizedPath}`}
                                   className={`flex-1 min-w-[200px] font-mono text-[11px] px-2 py-1 rounded border ${
-                                    isDark
-                                      ? 'bg-[#0B0D11] border-[#333B4B] text-slate-100'
-                                      : 'bg-slate-50 border-slate-300 text-slate-900'
+                                    renameTargetsProtected
+                                      ? 'bg-rose-950/40 border-rose-500 text-rose-200'
+                                      : isDark
+                                        ? 'bg-[#0B0D11] border-[#333B4B] text-slate-100'
+                                        : 'bg-slate-50 border-slate-300 text-slate-900'
                                   }`}
                                 />
+                                {renameTargetsProtected && (
+                                  <span className="w-full text-[10px] text-rose-400 flex items-center gap-1">
+                                    <Lock className="w-3 h-3 shrink-0" />
+                                    Folder config/ dan berkas manifest dikunci sistem — pilih jalur lain agar berkas dapat disimpan.
+                                  </span>
+                                )}
                               </div>
                             )}
 

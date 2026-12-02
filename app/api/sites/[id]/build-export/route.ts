@@ -5,6 +5,7 @@ import {
   type CodeStudioExportMode,
 } from '@/lib/codeStudioTransfer';
 import { hydrateWorkspaceStoreFromEdge } from '@/lib/serverStore';
+import { DEFAULT_CUSTOM_CODE, sanitizeCustomCode } from '@/lib/templates';
 import type { SiteProject } from '@/lib/types';
 import { createZipArchive } from '@/lib/zipCodec';
 
@@ -90,7 +91,12 @@ export async function POST(
             seoConfig: body.siteSnapshot.seoConfig ?? site.seoConfig,
             theme: body.siteSnapshot.theme ?? site.theme,
             advancedDesign: body.siteSnapshot.advancedDesign ?? site.advancedDesign,
-            customCode: body.siteSnapshot.customCode ?? site.customCode,
+            customCode: body.siteSnapshot.customCode
+              ? sanitizeCustomCode(
+                  body.siteSnapshot.customCode,
+                  site.customCode ?? DEFAULT_CUSTOM_CODE
+                )
+              : site.customCode,
             blocks: Array.isArray(body.siteSnapshot.blocks) ? body.siteSnapshot.blocks : site.blocks,
             posts: Array.isArray(body.siteSnapshot.posts) ? body.siteSnapshot.posts : site.posts,
             products: Array.isArray(body.siteSnapshot.products)

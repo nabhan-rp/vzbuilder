@@ -3,6 +3,7 @@ import {
   buildSiteVirtualFileTree,
   type SiteVirtualFileNode,
 } from './siteVirtualFs';
+import { isProtectedSystemConfigPath } from './templates';
 import type {
   BlogPost,
   MarketplaceProduct,
@@ -11,6 +12,8 @@ import type {
   SiteProject,
 } from './types';
 import type { ZipEntryInput } from './zipCodec';
+
+export { isProtectedSystemConfigPath };
 
 export type CodeStudioExportMode =
   | 'raw_tree'
@@ -55,6 +58,9 @@ export interface ImportReconciliationItem {
   removedLines: number;
   diff: SimpleLineDiffResult;
   readOnlyBlocked?: boolean;
+  /** True when an incoming protected config/* or site.manifest.* file was edited or injected externally */
+  configTampered?: boolean;
+  blockedReason?: string;
 }
 
 export interface ExportBuildOptions {
@@ -474,8 +480,14 @@ export function detectCommonRootPrefix(paths: readonly string[]): string | null 
   const candidate = firstParts[0];
   if (!candidate) return null;
 
-  // Never strip real Virtual File Tree roots
-  if (candidate === 'src' || candidate === 'content' || candidate === 'config' || candidate === 'dist') {
+  // Never strip real Virtual File Tree roots (case-insensitive)
+  const lowerCandidate = candidate.toLowerCase();
+  if (
+    lowerCandidate === 'src' ||
+    lowerCandidate === 'content' ||
+    lowerCandidate === 'config' ||
+    lowerCandidate === 'dist'
+  ) {
     return null;
   }
 
@@ -540,6 +552,13 @@ export function normalizeIncomingFilePath(
   // If user uploaded loose files directly (no folder prefix), place cleanly in appropriate virtual folder
   if (!mapped.includes('/')) {
     const lower = mapped.toLowerCase();
+    if (
+      lower === 'site.manifest' ||
+      lower.startsWith('site.manifest.') ||
+      lower.startsWith('.vz-system')
+    ) {
+      return `config/${lower}`;
+    }
     if (lower === 'index.html') return 'src/pages/index.html';
     if (lower === 'theme.css' || lower === 'styles.css' || lower === 'style.css') {
       return 'src/styles/theme.css';
@@ -554,7 +573,20 @@ export function normalizeIncomingFilePath(
     return `src/components/${mapped}`;
   }
 
-  return mapped.replace(/[^a-zA-Z0-9_./-]/g, '-').slice(0, 120);
+  const sanitizedPath = mapped.replace(/[^a-zA-Z0-9_./-]/g, '-').slice(0, 120);
+  // Canonicalize mixed-case `Config/...` or `CONFIG/...` to lowercase `config/...`
+  if (isProtectedSystemConfigPath(sanitizedPath)) {
+    const parts = sanitizedPath.split('/');
+    if (parts[0].toLowerCase() === 'config') {
+      parts[0] = 'config';
+      if (parts[1]?.toLowerCase() === 'site.manifest.jsonl.txt') {
+        parts[1] = 'site.manifest.jsonl.txt';
+      }
+      return parts.join('/');
+    }
+  }
+
+  return sanitizedPath;
 }
 
 /**
@@ -757,14 +789,27 @@ export function planImportReconciliation(
     seenNormalized.add(normalizedPath);
 
     const existing = existingMap.get(normalizedPath);
-    const readOnlyBlocked = normalizedPath === 'config/site.manifest.jsonl.txt' || Boolean(existing?.readOnly);
+    const protectedConfig = isProtectedSystemConfigPath(normalizedPath);
+    const readOnlyBlocked = protectedConfig || Boolean(existing?.readOnly);
     const existingContent = existing ? existing.content : null;
 
     let status: ImportFileStatus;
     let action: ImportItemAction;
+    let configTampered = false;
+    let blockedReason: string | undefined;
+
     if (readOnlyBlocked) {
+      const differsFromCanonical = existing
+        ? existing.content.trim() !== raw.content.trim()
+        : true;
+      configTampered = protectedConfig && differsFromCanonical;
       status = 'unchanged';
       action = 'skip';
+      blockedReason = configTampered
+        ? existing
+          ? 'Perubahan pada berkas config bawaan terdeteksi dan diblokir otomatis agar identitas situs tetap utuh.'
+          : 'Penambahan berkas baru di dalam folder config/ diblokir otomatis oleh perlindungan sistem.'
+        : 'Berkas konfigurasi bawaan sistem (read-only), otomatis dilewati.';
     } else if (!existing) {
       status = 'added';
       action = 'apply';
@@ -791,6 +836,8 @@ export function planImportReconciliation(
       removedLines: diff.removedCount,
       diff,
       readOnlyBlocked,
+      configTampered,
+      blockedReason,
     });
   }
 
@@ -926,18 +973,24 @@ export function applyImportPlanToSite(
   appliedCount: number;
   renamedCount: number;
   skippedCount: number;
+  blockedProtectedCount: number;
+  blockedProtectedPaths: string[];
   appliedPaths: string[];
 } {
   let current = site;
   let appliedCount = 0;
   let renamedCount = 0;
   let skippedCount = 0;
+  let blockedProtectedCount = 0;
+  const blockedProtectedPaths: string[] = [];
   const appliedPaths: string[] = [];
   const nowIso = new Date().toISOString();
 
   for (const item of items) {
-    if (item.readOnlyBlocked) {
+    if (item.readOnlyBlocked || isProtectedSystemConfigPath(item.normalizedPath)) {
       skippedCount++;
+      blockedProtectedCount++;
+      blockedProtectedPaths.push(item.normalizedPath);
       continue;
     }
 
@@ -954,8 +1007,12 @@ export function applyImportPlanToSite(
       .replace(/\.\.+/g, '')
       .trim();
 
-    if (!effectivePath || effectivePath === 'config/site.manifest.jsonl.txt') {
+    if (!effectivePath || isProtectedSystemConfigPath(effectivePath)) {
       skippedCount++;
+      if (effectivePath && isProtectedSystemConfigPath(effectivePath)) {
+        blockedProtectedCount++;
+        blockedProtectedPaths.push(effectivePath);
+      }
       continue;
     }
 
@@ -1003,6 +1060,8 @@ export function applyImportPlanToSite(
     appliedCount,
     renamedCount,
     skippedCount,
+    blockedProtectedCount,
+    blockedProtectedPaths,
     appliedPaths,
   };
 }

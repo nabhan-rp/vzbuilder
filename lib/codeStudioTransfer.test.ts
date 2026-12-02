@@ -9,10 +9,12 @@ import {
   detectCommonRootPrefix,
   detectRemoteCommitDivergence,
   generateAutoNumberedPath,
+  isProtectedSystemConfigPath,
   normalizeIncomingFilePath,
   planImportReconciliation,
   sanitizeGitHubRepoName,
 } from './codeStudioTransfer';
+import { sanitizeCustomCode } from './templates';
 import { createZipArchive, extractZipArchive, sanitizeArchiveEntryPath } from './zipCodec';
 import type { SiteProject } from './types';
 
@@ -136,7 +138,9 @@ test('buildExportEntriesForMode isolates only target site data across all 4 mode
   const rawBundle = buildExportEntriesForMode(site, [], 'raw_tree');
   assert.equal(rawBundle.isolatedTenantOnly, true);
   assert.ok(rawBundle.entries.some((e) => e.path === 'src/pages/index.html'));
-  assert.ok(rawBundle.entries.some((e) => e.path === 'config/site.manifest.jsonl.txt'));
+  const manifestEntry = rawBundle.entries.find((e) => e.path === 'config/site.manifest.jsonl.txt');
+  assert.ok(manifestEntry);
+  assert.ok(String(manifestEntry.content).includes('readOnlyNotice'));
   assert.ok(rawBundle.entries.some((e) => e.path === 'content/products/kopi-gayo.jsonl.txt'));
 
   const distBundle = buildExportEntriesForMode(site, [], 'server_dist_only', { minify: true });
@@ -194,6 +198,8 @@ test('normalizeIncomingFilePath strips GitHub archive root wrapper and maps loos
   );
   assert.equal(normalizeIncomingFilePath('index.html', null), 'src/pages/index.html');
   assert.equal(normalizeIncomingFilePath('kopi-baru.json', null), 'content/products/kopi-baru.jsonl.txt');
+  assert.equal(normalizeIncomingFilePath('site.manifest.json', null), 'config/site.manifest.jsonl.txt');
+  assert.equal(normalizeIncomingFilePath('Config/SITE.MANIFEST.JSONL.TXT', null), 'config/site.manifest.jsonl.txt');
   assert.equal(normalizeIncomingFilePath('../secret.txt', null), null);
 });
 
@@ -252,4 +258,94 @@ test('GitHub repo name helper and Auto-Detect Pull divergence detection work acc
   assert.equal(detectRemoteCommitDivergence('abc123', 'def456').hasRemoteUpdate, true);
   assert.equal(detectRemoteCommitDivergence(null, 'def456').reason, 'first_sync_needed');
   assert.equal(detectRemoteCommitDivergence('abc123', null).hasRemoteUpdate, false);
+});
+
+test('isProtectedSystemConfigPath locks entire config/ folder and manifest variants case-insensitively', () => {
+  assert.equal(isProtectedSystemConfigPath('config/site.manifest.jsonl.txt'), true);
+  assert.equal(isProtectedSystemConfigPath('CONFIG/SITE.MANIFEST.JSON'), true);
+  assert.equal(isProtectedSystemConfigPath('Config/custom-override.html'), true);
+  assert.equal(isProtectedSystemConfigPath('./config/nested/rules.txt'), true);
+  assert.equal(isProtectedSystemConfigPath('site.manifest.jsonl.txt'), true);
+  assert.equal(isProtectedSystemConfigPath('src/site.manifest.json'), true);
+  assert.equal(isProtectedSystemConfigPath('.vz-system.lock'), true);
+
+  // Regular user files remain allowed
+  assert.equal(isProtectedSystemConfigPath('src/pages/index.html'), false);
+  assert.equal(isProtectedSystemConfigPath('src/components/config-panel.html'), false);
+  assert.equal(isProtectedSystemConfigPath('src/config/theme-helper.js'), false);
+});
+
+test('tampered config/ files from GitHub Pull or ZIP are blocked while valid code files still apply', () => {
+  const site = makeSampleBusinessSite();
+  const plan = planImportReconciliation(site, [], [
+    {
+      path: 'config/site.manifest.jsonl.txt',
+      content: JSON.stringify({ siteId: 'hijacked_site', hostname: 'evil.example' }, null, 2),
+    },
+    {
+      path: 'Config/injected.jsonl.txt',
+      content: '{"injected": true}',
+    },
+    {
+      path: 'src/styles/theme.css',
+      content: '/* @vz-custom-css:start */\n.promo { color: #b45309; }\n/* @vz-custom-css:end */',
+    },
+  ]);
+
+  const manifestItem = plan.find((i) => i.normalizedPath === 'config/site.manifest.jsonl.txt');
+  const injectedItem = plan.find((i) => i.normalizedPath === 'config/injected.jsonl.txt');
+  const cssItem = plan.find((i) => i.normalizedPath === 'src/styles/theme.css');
+
+  assert.ok(manifestItem?.readOnlyBlocked);
+  assert.equal(manifestItem?.configTampered, true);
+  assert.equal(manifestItem?.action, 'skip');
+
+  assert.ok(injectedItem?.readOnlyBlocked);
+  assert.equal(injectedItem?.configTampered, true);
+
+  assert.equal(cssItem?.readOnlyBlocked, false);
+  assert.equal(cssItem?.action, 'apply');
+
+  // Verify BOTH diff_review and instant_overwrite block config/* while applying src/styles/theme.css
+  for (const strategy of ['diff_review', 'instant_overwrite'] as const) {
+    const applied = applyImportPlanToSite(site, plan, strategy);
+    assert.equal(applied.appliedCount, 1);
+    assert.equal(applied.blockedProtectedCount, 2);
+    assert.deepEqual(applied.appliedPaths, ['src/styles/theme.css']);
+    assert.equal(applied.nextSite.id, 'site_bus_test_01');
+    assert.equal(applied.nextSite.hostname, 'warung-kopi.jajanan.online');
+    assert.equal(applied.nextSite.customCode?.fileOverrides?.['config/site.manifest.jsonl.txt'], undefined);
+    assert.equal(applied.nextSite.customCode?.fileOverrides?.['config/injected.jsonl.txt'], undefined);
+    assert.equal(applied.nextSite.customCode?.fileOverrides?.['Config/injected.jsonl.txt'], undefined);
+  }
+});
+
+test('manual rename into config/ and raw API fileOverrides payloads cannot bypass config protection', () => {
+  const site = makeSampleBusinessSite();
+  const plan = planImportReconciliation(site, [], [
+    { path: 'src/components/promo.html', content: '<section>Promo</section>' },
+  ]);
+  const attemptRenameIntoConfig = [
+    {
+      ...plan[0],
+      targetPath: 'Config/hijack.html',
+      action: 'rename_new' as const,
+    },
+  ];
+  const applied = applyImportPlanToSite(site, attemptRenameIntoConfig, 'diff_review');
+  assert.equal(applied.appliedCount, 0);
+  assert.equal(applied.blockedProtectedCount, 1);
+  assert.deepEqual(applied.nextSite.customCode?.fileOverrides ?? {}, {});
+
+  // Server-side sanitizer strips direct API payload attempts
+  const sanitized = sanitizeCustomCode({
+    enabled: true,
+    fileOverrides: {
+      'config/site.manifest.jsonl.txt': '{"siteId":"tampered"}',
+      'CONFIG/secret.txt': 'bad',
+      'site.manifest.json': 'bad',
+      'src/components/safe.html': '<div>ok</div>',
+    },
+  });
+  assert.deepEqual(Object.keys(sanitized.fileOverrides ?? {}), ['src/components/safe.html']);
 });
