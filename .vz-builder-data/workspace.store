@@ -164,7 +164,7 @@
       "rssEnabled": true,
       "monthlyViews": 8910,
       "createdAt": "2026-11-12T06:00:00.000Z",
-      "updatedAt": "2026-12-02T09:41:06.832Z",
+      "updatedAt": "2026-12-02T13:02:59.876Z",
       "publishedAt": "2026-11-12T06:45:00.000Z",
       "templateId": "bld-nuxt-bento",
       "builderSettings": {
@@ -207,7 +207,29 @@
             "resolvedAt": "2026-11-30T11:40:57.920Z"
           }
         ]
-      }
+      },
+      "customDomains": [
+        {
+          "id": "dom_mx64z38k_b9b156",
+          "hostname": "uji-proxy.contohbrand.id",
+          "isSubdomain": true,
+          "status": "pending",
+          "verificationToken": "vz-site-verify=b9b1567069755d435658abce",
+          "cnameTarget": "cname.jajanserver.web.id",
+          "txtHost": "_vz-verify.uji-proxy.contohbrand.id",
+          "txtVerified": false,
+          "cnameVerified": false,
+          "isPrimary": false,
+          "lastCheckedAt": null,
+          "lastError": null,
+          "cloudflareCustomHostnameId": null,
+          "cloudflareZoneId": null,
+          "cloudflareHostnameStatus": null,
+          "cloudflareSslStatus": null,
+          "cloudflareSslError": null,
+          "createdAt": "2026-12-02T13:02:59.876Z"
+        }
+      ]
     },
     {
       "id": "site_blog_catatan",

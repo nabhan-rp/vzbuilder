@@ -2,14 +2,18 @@
 
 import { useState } from 'react';
 import {
+  AlertTriangle,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Copy,
   Globe,
   Loader2,
   Plus,
   RefreshCw,
+  ShieldCheck,
   Star,
   Trash2,
   XCircle,
@@ -18,6 +22,7 @@ import { buildAuthorizedHeaders } from '@/lib/auth0Helpers';
 import {
   CUSTOM_CNAME_TARGET_OPTIONS,
   DEFAULT_CUSTOM_CNAME_TARGET,
+  DNS_PROVIDER_GUIDES,
   type AllowedCustomCnameTarget,
 } from '@/lib/customDomains';
 import type { CustomDomainRecord, Language, SiteProject } from '@/lib/types';
@@ -46,8 +51,11 @@ export function CustomDomainsPanel({
   const [updatingTargetId, setUpdatingTargetId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [showProviderGuide, setShowProviderGuide] = useState(false);
 
   const domains = site.customDomains ?? [];
+  const proxyCapableProviders = DNS_PROVIDER_GUIDES.filter((g) => g.category === 'proxy_capable');
+  const standardRegistrars = DNS_PROVIDER_GUIDES.filter((g) => g.category === 'standard_registrar');
 
   const resolveRequestHeaders = async (includeJsonContentType = true) => {
     const authHeaders = getAuthHeaders ? await getAuthHeaders() : {};
@@ -505,6 +513,21 @@ export function CustomDomainsPanel({
                   </table>
                 </div>
 
+                {/* Crucial DNS-only / Non-Proxy Reminder directly under DNS table */}
+                <div className="p-2.5 rounded-lg border border-amber-200 dark:border-amber-900/50 bg-amber-50/70 dark:bg-amber-950/20 text-[11px] text-amber-900 dark:text-amber-200 flex items-start gap-2 leading-relaxed">
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <div>
+                    <strong className="font-semibold">
+                      {lang === 'id'
+                        ? 'Cloudflare: pilih DNS only (awan abu-abu)'
+                        : 'Cloudflare: select DNS only (grey cloud)'}
+                    </strong>{' '}
+                    {lang === 'id'
+                      ? '— jangan aktifkan mode Proxied (awan oranye) pada record CNAME di atas. Jika menggunakan penyedia DNS berfitur proxy lain (seperti Hostry, Bunny DNS, Gcore, QUIC.cloud, Alibaba ESA, atau Tencent EdgeOne), matikan opsi Proxy/CDN agar CNAME terbaca & SSL terbit otomatis (trafik tetap melewati proteksi edge kami).'
+                      : '— do not enable Proxied (orange cloud) on the CNAME record above. If you use another proxy-capable DNS host (Hostry, Bunny DNS, Gcore, QUIC.cloud, Alibaba ESA, or Tencent EdgeOne), keep Proxy/CDN disabled so CNAME verification & automated SSL succeed.'}
+                  </div>
+                </div>
+
                 {/* Live DNS Snapshot & Cloudflare for SaaS SSL Status from last DoH Check */}
                 {dom.dnsSnapshot && (
                   <div className="p-2.5 rounded-lg bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] font-mono text-[11px] text-slate-600 dark:text-slate-400 space-y-1.5 tabular-nums">
@@ -569,6 +592,106 @@ export function CustomDomainsPanel({
           })}
         </div>
       )}
+
+      {/* Multi-Provider DNS & Proxy Guide Accordion */}
+      <div className="rounded-xl border border-slate-200 dark:border-[#232732] bg-[#FAFAFA] dark:bg-[#0B0D11] overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setShowProviderGuide((prev) => !prev)}
+          aria-expanded={showProviderGuide}
+          className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-slate-100/70 dark:hover:bg-[#13161C] transition-colors cursor-pointer"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <ShieldCheck className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+            <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+              {lang === 'id'
+                ? 'Panduan Penyedia DNS & Proxy (Cloudflare, Hostry, Bunny, Rumahweb, Niagahoster, Namecheap, dll.)'
+                : 'DNS & Proxy Provider Guide (Cloudflare, Hostry, Bunny, Rumahweb, Namecheap, etc.)'}
+            </span>
+          </div>
+          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 dark:text-blue-400 shrink-0">
+            <span>
+              {showProviderGuide
+                ? lang === 'id'
+                  ? 'Tutup'
+                  : 'Hide'
+                : lang === 'id'
+                  ? 'Lihat Panduan'
+                  : 'View Guide'}
+            </span>
+            {showProviderGuide ? (
+              <ChevronUp className="w-3.5 h-3.5" />
+            ) : (
+              <ChevronDown className="w-3.5 h-3.5" />
+            )}
+          </span>
+        </button>
+
+        {showProviderGuide && (
+          <div className="px-4 pb-4 pt-2 border-t border-slate-200 dark:border-[#232732] space-y-4 text-xs">
+            <div className="space-y-2">
+              <div className="font-mono text-[11px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-400">
+                {lang === 'id'
+                  ? '1. Penyedia DNS Berfitur Proxy / CDN (Wajib Nonaktifkan Proxy)'
+                  : '1. Proxy / CDN-Capable DNS Hosts (Must Disable Proxy)'}
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                {proxyCapableProviders.map((provider) => (
+                  <div
+                    key={provider.id}
+                    className="p-3 rounded-lg border border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] space-y-1"
+                  >
+                    <div className="font-semibold text-slate-900 dark:text-white flex flex-wrap items-center justify-between gap-1.5">
+                      <span>{provider.name}</span>
+                      <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300">
+                        {lang === 'id' ? provider.toggleActionId : provider.toggleActionEn}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+                      {lang === 'id' ? provider.noteId : provider.noteEn}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="font-mono text-[11px] font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">
+                {lang === 'id'
+                  ? '2. Registrar & DNS Hosting Standar (Indonesia & Global)'
+                  : '2. Standard Registrars & DNS Hosts (Indonesia & Global)'}
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                {standardRegistrars.map((provider) => (
+                  <div
+                    key={provider.id}
+                    className="p-3 rounded-lg border border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] space-y-1"
+                  >
+                    <div className="font-semibold text-slate-900 dark:text-white">
+                      {provider.name}
+                    </div>
+                    <div className="font-mono text-[10px] text-emerald-700 dark:text-emerald-400">
+                      {lang === 'id' ? provider.toggleActionId : provider.toggleActionEn}
+                    </div>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+                      {lang === 'id' ? provider.noteId : provider.noteEn}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="p-2.5 rounded-lg bg-blue-50/70 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-900/40 text-[11px] text-blue-900 dark:text-blue-200 leading-relaxed">
+              <strong>
+                {lang === 'id' ? 'Tips SSL Pertama Kali:' : 'First-Time SSL Tip:'}
+              </strong>{' '}
+              {lang === 'id'
+                ? 'Setelah status Verifikasi DNS & Cloudflare SSL menjadi AKTIF, tunggu ±15–60 detik untuk propagasi edge sertifikat pertama kali jika browser sempat memunculkan peringatan koneksi HTTPS awal.'
+                : 'Once DNS verification & Cloudflare SSL reach ACTIVE, allow 15–60 seconds for initial edge certificate propagation if the browser shows a brief first-visit HTTPS warning.'}
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

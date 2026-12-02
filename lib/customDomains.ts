@@ -51,6 +51,85 @@ export function sanitizeCustomCnameTarget(rawTarget?: string | null): AllowedCus
 
 export const CLOUDFLARE_DOH_ENDPOINT = 'https://cloudflare-dns.com/dns-query';
 
+export interface DnsProviderGuide {
+  id: string;
+  name: string;
+  category: 'proxy_capable' | 'standard_registrar';
+  toggleActionId: string;
+  toggleActionEn: string;
+  noteId: string;
+  noteEn: string;
+}
+
+export const DNS_PROVIDER_GUIDES: ReadonlyArray<DnsProviderGuide> = [
+  {
+    id: 'cloudflare',
+    name: 'Cloudflare DNS',
+    category: 'proxy_capable',
+    toggleActionId: 'Wajib pilih DNS only (awan abu-abu)',
+    toggleActionEn: 'Must set DNS only (grey cloud)',
+    noteId:
+      'Matikan awan oranye (Proxied) pada record CNAME agar DoH membaca cname.jajanserver.web.id & SSL SaaS aktif. Trafik tetap dilindungi Cloudflare Edge gateway kami.',
+    noteEn:
+      'Turn off the orange cloud (Proxied) on your CNAME record so DoH verifies cname.jajanserver.web.id and SaaS SSL provisions cleanly. Traffic still routes through our Cloudflare Edge.',
+  },
+  {
+    id: 'hostry',
+    name: 'Hostry DNS',
+    category: 'proxy_capable',
+    toggleActionId: 'Mode DNS standar (matikan CDN/Shield Proxy)',
+    toggleActionEn: 'Standard DNS mode (disable CDN/Shield Proxy)',
+    noteId:
+      'Tambahkan CNAME & TXT di DNS Manager Hostry tanpa mengaktifkan layer CDN/Proxy pada record tersebut agar tidak terjadi double-proxy.',
+    noteEn:
+      'Add CNAME & TXT in Hostry DNS Manager without enabling their CDN/Proxy layer on this record to avoid double-proxying.',
+  },
+  {
+    id: 'bunny',
+    name: 'Bunny.net (Bunny DNS)',
+    category: 'proxy_capable',
+    toggleActionId: 'Gunakan Standard CNAME (non-accelerated)',
+    toggleActionEn: 'Use Standard CNAME (non-accelerated)',
+    noteId:
+      'Jangan aktifkan Pull Zone CDN Proxy atau Scripted CDN di baris CNAME; biarkan sebagai CNAME DNS murni.',
+    noteEn:
+      'Do not attach a Pull Zone CDN proxy or scripted acceleration flag on the CNAME row; keep it as a plain DNS CNAME.',
+  },
+  {
+    id: 'gcore_edge',
+    name: 'Gcore / QUIC.cloud / Alibaba ESA / Tencent EdgeOne',
+    category: 'proxy_capable',
+    toggleActionId: 'Pilih DNS only / Non-Proxied',
+    toggleActionEn: 'Choose DNS only / Non-Proxied',
+    noteId:
+      'Matikan fitur Proxy Acceleration / WAF proxy di sisi panel DNS penyedia tersebut supaya validasi sertifikat HTTPS kami tidak terhalang.',
+    noteEn:
+      'Disable Proxy Acceleration / WAF proxy on the provider record so automated HTTPS certificate validation succeeds.',
+  },
+  {
+    id: 'id_registrars',
+    name: 'Rumahweb · Hostinger/Niagahoster · DomaiNesia · IDCloudHost · Qwords · Jagoan Hosting',
+    category: 'standard_registrar',
+    toggleActionId: 'Input CNAME + TXT langsung (tanpa proxy)',
+    toggleActionEn: 'Direct CNAME + TXT (no proxy toggle)',
+    noteId:
+      'Buka DNS Zone Editor / DNS Manager, isi CNAME (atau ALIAS/ANAME untuk domain root @ bila didukung) dan record TXT dengan TTL Auto/300.',
+    noteEn:
+      'Open DNS Zone Editor / DNS Manager and add the CNAME (or ALIAS/ANAME for root @ if supported) and TXT records with Auto/300 TTL.',
+  },
+  {
+    id: 'global_registrars',
+    name: 'Porkbun · Namecheap · GoDaddy · Dynadot · Route 53 · dns.he.net',
+    category: 'standard_registrar',
+    toggleActionId: 'CNAME (subdomain) / ALIAS (root @)',
+    toggleActionEn: 'CNAME (subdomain) / ALIAS (root @)',
+    noteId:
+      'Untuk domain utama (@) di Porkbun atau Namecheap gunakan tipe ALIAS/ANAME ke cname.jajanserver.web.id; untuk subdomain cukup gunakan CNAME standar.',
+    noteEn:
+      'For root apex (@) on Porkbun or Namecheap use ALIAS/ANAME pointing to cname.jajanserver.web.id; for subdomains use a standard CNAME.',
+  },
+];
+
 const RESERVED_PLATFORM_SUFFIXES = [
   'vz.gay',
   'kaca.blog',
@@ -321,11 +400,15 @@ export async function verifyCustomDomainViaDoH(
   if (verified) {
     message = `DNS terverifikasi penuh! ${record.hostname} siap melayani lalu lintas HTTPS.`;
   } else if (!txtVerified && !cnameVerified) {
-    message = `Belum ditemukan record TXT (${record.txtHost}) maupun CNAME → ${record.cnameTarget}. Tunggu propagasi DNS 1–15 menit lalu uji ulang.`;
+    message = `Belum ditemukan record TXT (${record.txtHost}) maupun CNAME → ${record.cnameTarget}. Tunggu propagasi DNS 1–15 menit lalu uji ulang (pastikan Proxy/CDN dimatikan menjadi DNS only bila memakai Cloudflare/Hostry/Bunny).`;
   } else if (!txtVerified) {
     message = `CNAME sudah mengarah benar, tetapi record TXT "${record.verificationToken}" pada ${record.txtHost} belum terbaca.`;
+  } else if (record.isSubdomain && aRecords.length > 0) {
+    message = `Kepemilikan TXT terverifikasi, tetapi CNAME ${record.hostname} → ${record.cnameTarget} tertutup ${aRecords.length} A Record (indikasi Proxy aktif atau ada A record bentrok). Jika memakai Cloudflare (pilih DNS only / awan abu-abu), Hostry, Bunny DNS, Gcore, Alibaba ESA, atau Tencent EdgeOne, matikan Proxy/CDN pada record CNAME ini.`;
+  } else if (!record.isSubdomain && aRecords.length === 0) {
+    message = `Kepemilikan TXT terverifikasi, tetapi record CNAME/ALIAS pada domain root ${record.hostname} → ${record.cnameTarget} belum terbaca. Pastikan penyedia DNS mendukung CNAME Flattening / ALIAS / ANAME (atau hubungkan via subdomain seperti toko.${record.hostname}).`;
   } else {
-    message = `Kepemilikan TXT terverifikasi, tetapi record CNAME ${record.hostname} → ${record.cnameTarget} belum terbaca.`;
+    message = `Kepemilikan TXT terverifikasi, tetapi record CNAME ${record.hostname} → ${record.cnameTarget} belum terbaca. Jika memakai Cloudflare (pilih DNS only / awan abu-abu), Hostry, atau DNS dengan fitur Proxy, pastikan fitur Proxy/CDN dimatikan.`;
   }
 
   return {
