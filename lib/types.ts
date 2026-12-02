@@ -1001,6 +1001,21 @@ export interface IncomingSiteTransferSummary {
   expiresAt: string;
 }
 
+export type SiteGitHubExportMode = 'raw_tree' | 'static_dist' | 'combined_src_dist';
+
+export interface SiteGitHubSyncConfig {
+  owner: string;
+  ownerType: 'personal' | 'org';
+  repo: string;
+  branch: string;
+  exportMode: SiteGitHubExportMode;
+  autoDetectPull: boolean;
+  lastSyncedCommitSha?: string | null;
+  lastSyncedCommitMessage?: string | null;
+  lastSyncedAt?: string | null;
+  repoHtmlUrl?: string | null;
+}
+
 export interface SiteProject {
   id: string;
   name: string;
@@ -1030,6 +1045,7 @@ export interface SiteProject {
   adsConfig?: SiteAdsConfig;
   collabShare?: SiteCollabShareConfig;
   ownershipTransfer?: SiteOwnershipTransferState;
+  githubSync?: SiteGitHubSyncConfig;
   theme: SiteThemeConfig;
   blocks: SiteBlock[];
   posts: BlogPost[];

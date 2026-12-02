@@ -110,6 +110,7 @@ interface VisualBuilderProps {
   mediaSessionVersion?: number;
   onRetryMediaSession?: () => Promise<boolean>;
   getAuthHeaders?: () => Promise<Record<string, string>>;
+  onCreateCowSnapshot?: (site: SiteProject, summary: string) => Promise<boolean>;
   onOpenRecycleBin?: () => void;
   onMediaUploaded: (asset: SiteMediaAsset) => void;
   onMediaUpdated: (asset: SiteMediaAsset) => void;
@@ -432,6 +433,7 @@ export function VisualBuilder({
   mediaSessionVersion,
   onRetryMediaSession,
   getAuthHeaders,
+  onCreateCowSnapshot,
   onOpenRecycleBin,
   onMediaUploaded,
   onMediaUpdated,
@@ -1954,6 +1956,8 @@ export function VisualBuilder({
             site={site}
             media={media}
             initialFilePath={codeTargetFilePath}
+            getAuthHeaders={getAuthHeaders}
+            onCreateCowSnapshot={onCreateCowSnapshot}
             onUpdateCustomCode={(nextCode) =>
               applyGuardedSiteChange({ ...site, customCode: nextCode })
             }

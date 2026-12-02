@@ -9,13 +9,17 @@ import {
   ChevronRight,
   Code2,
   Crosshair,
+  Download,
   Eye,
   EyeOff,
   FileCode2,
   FilePlus2,
   FileText,
   Folder,
+  FolderArchive,
   FolderOpen,
+  GitBranch,
+  GitPullRequestArrow,
   Info,
   Layers,
   Lock,
@@ -33,6 +37,10 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import {
+  detectRemoteCommitDivergence,
+  type IncomingTransferFile,
+} from '@/lib/codeStudioTransfer';
 import {
   buildSandboxedCodeSrcDoc,
   validateAllCustomCode,
@@ -65,9 +73,14 @@ import type {
   Language,
   SandboxInspectedElement,
   SiteCodeEditMode,
+  SiteGitHubSyncConfig,
   SiteMediaAsset,
   SiteProject,
 } from '@/lib/types';
+import CodeStudioGitHubModal, {
+  type GitHubMemorySession,
+} from './CodeStudioGitHubModal';
+import CodeStudioZipModal from './CodeStudioZipModal';
 
 export interface SandboxConsoleEntry {
   id: string;
@@ -82,6 +95,8 @@ interface CodeStudioPanelProps {
   site: SiteProject;
   media?: SiteMediaAsset[];
   initialFilePath?: string;
+  getAuthHeaders?: () => Promise<Record<string, string>>;
+  onCreateCowSnapshot?: (site: SiteProject, summary: string) => Promise<boolean>;
   onUpdateCustomCode: (nextCode: CustomCodeConfig) => void;
   onUpdateSite?: (nextSite: SiteProject, toastMsg?: string) => void;
   onUpdateAdvancedDesign?: (nextDesign: AdvancedDesignConfig) => void;
@@ -141,6 +156,8 @@ export function CodeStudioPanel({
   site,
   media = [],
   initialFilePath,
+  getAuthHeaders,
+  onCreateCowSnapshot,
   onUpdateCustomCode,
   onUpdateSite,
   onUpdateAdvancedDesign,
@@ -194,6 +211,20 @@ export function CodeStudioPanel({
   const [fullscreenPane, setFullscreenPane] = useState<CodeStudioPaneId | null>(null);
   const [isIdeFullscreen, setIsIdeFullscreen] = useState(false);
   const [previewDevice, setPreviewDevice] = useState<CodeStudioPreviewDevice>('desktop');
+
+  // ZIP / Static Build / Import Diff & GitHub Sync Hub state
+  const [zipModalOpen, setZipModalOpen] = useState(false);
+  const [zipModalInitialTab, setZipModalInitialTab] = useState<'export' | 'import'>('export');
+  const [pendingIncomingFiles, setPendingIncomingFiles] = useState<IncomingTransferFile[] | null>(null);
+  const [pendingIncomingSource, setPendingIncomingSource] = useState<string | null>(null);
+  const [githubModalOpen, setGithubModalOpen] = useState(false);
+  const [githubSession, setGithubSession] = useState<GitHubMemorySession | null>(null);
+  const [remoteUpdateBanner, setRemoteUpdateBanner] = useState<{
+    headSha: string;
+    message: string;
+    repoLabel: string;
+  } | null>(null);
+  const [isPullingBanner, setIsPullingBanner] = useState(false);
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -496,6 +527,138 @@ export function CodeStudioPanel({
     }
   };
 
+  const handleDownloadSingleFile = (file: SiteVirtualFileNode, contentOverride?: string) => {
+    const content = contentOverride ?? file.content;
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = file.name;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 3000);
+  };
+
+  const handleUpdateGitHubSync = (nextConfig: SiteGitHubSyncConfig, statusMsg: string) => {
+    commitSiteChange(
+      {
+        ...site,
+        githubSync: nextConfig,
+        updatedAt: new Date().toISOString(),
+      },
+      statusMsg
+    );
+  };
+
+  // Auto-Detect GitHub Pull background checker when GitHub session is active in memory
+  const ghOwner = site.githubSync?.owner || '';
+  const ghRepo = site.githubSync?.repo || '';
+  const ghBranch = site.githubSync?.branch || 'main';
+  const ghLastSyncedSha = site.githubSync?.lastSyncedCommitSha || '';
+  const ghAutoDetect = Boolean(site.githubSync?.autoDetectPull);
+  const ghToken = githubSession?.token || '';
+
+  useEffect(() => {
+    if (!ghToken || !ghOwner || !ghRepo || !ghAutoDetect) {
+      return;
+    }
+
+    let cancelled = false;
+    const checkHead = async () => {
+      try {
+        const authHeaders = getAuthHeaders ? await getAuthHeaders() : {};
+        const res = await fetch('/api/github/sync', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-github-token': ghToken,
+            ...authHeaders,
+          },
+          body: JSON.stringify({
+            action: 'check_head',
+            owner: ghOwner,
+            repo: ghRepo,
+            branch: ghBranch,
+          }),
+        });
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as { headSha?: string | null; message?: string };
+        const divergence = detectRemoteCommitDivergence(ghLastSyncedSha, data.headSha);
+        if (!cancelled && divergence.hasRemoteUpdate && data.headSha) {
+          setRemoteUpdateBanner({
+            headSha: data.headSha,
+            message: data.message || 'Commit terbaru tersedia di GitHub',
+            repoLabel: `${ghOwner}/${ghRepo}@${ghBranch}`,
+          });
+        } else if (!cancelled) {
+          setRemoteUpdateBanner(null);
+        }
+      } catch {
+        // Silent background check
+      }
+    };
+
+    void checkHead();
+    const timer = window.setInterval(() => void checkHead(), 90_000);
+    const onFocus = () => void checkHead();
+    window.addEventListener('focus', onFocus);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [ghToken, ghOwner, ghRepo, ghBranch, ghLastSyncedSha, ghAutoDetect, getAuthHeaders]);
+
+  const activeRemoteUpdateBanner =
+    ghToken && ghOwner && ghRepo && ghAutoDetect ? remoteUpdateBanner : null;
+
+  const handleQuickPullFromBanner = async () => {
+    if (!ghToken || !ghOwner || !ghRepo) return;
+    setIsPullingBanner(true);
+    try {
+      const authHeaders = getAuthHeaders ? await getAuthHeaders() : {};
+      const res = await fetch('/api/github/sync', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-github-token': ghToken,
+          ...authHeaders,
+        },
+        body: JSON.stringify({
+          action: 'pull',
+          owner: ghOwner,
+          repo: ghRepo,
+          branch: ghBranch,
+        }),
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        headSha: string;
+        commitMessage?: string;
+        files: Array<{ path: string; content: string }>;
+      };
+      setPendingIncomingFiles(data.files || []);
+      setPendingIncomingSource(`GitHub Pull: ${ghOwner}/${ghRepo}@${ghBranch} (${data.headSha.slice(0, 7)})`);
+      setZipModalInitialTab('import');
+      setZipModalOpen(true);
+      setRemoteUpdateBanner(null);
+      if (site.githubSync) {
+        handleUpdateGitHubSync(
+          {
+            ...site.githubSync,
+            lastSyncedCommitSha: data.headSha,
+            lastSyncedCommitMessage: data.commitMessage || '',
+            lastSyncedAt: new Date().toISOString(),
+          },
+          `Tarik perubahan GitHub (${data.headSha.slice(0, 7)}) siap ditinjau di Diff Importer.`
+        );
+      }
+    } finally {
+      setIsPullingBanner(false);
+    }
+  };
+
   const jumpToMatch = (idx: number) => {
     if (fileMatches.length === 0) return;
     const safeIdx = ((idx % fileMatches.length) + fileMatches.length) % fileMatches.length;
@@ -733,6 +896,53 @@ export function CodeStudioPanel({
 
             <button
               type="button"
+              onClick={() => {
+                setPendingIncomingFiles(null);
+                setPendingIncomingSource(null);
+                setZipModalInitialTab('export');
+                setZipModalOpen(true);
+              }}
+              data-testid="code-studio-zip-btn"
+              title={
+                lang === 'id'
+                  ? 'Ekspor ZIP (1:1 / Static Hosting / Server Build Terisolasi) & Impor ZIP/Berkas'
+                  : 'Export ZIP (1:1 / Static Hosting / Isolated Server Build) & Import ZIP/Files'
+              }
+              className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] text-slate-700 dark:text-slate-200 hover:border-blue-500 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            >
+              <FolderArchive className="w-3.5 h-3.5 text-sky-500" />
+              <span>ZIP &amp; File</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setGithubModalOpen(true)}
+              data-testid="code-studio-github-btn"
+              title={
+                lang === 'id'
+                  ? 'GitHub Sync: Push, Buat Repo Baru, & Auto-Detect Pull'
+                  : 'GitHub Sync: Push, Create Repo, & Auto-Detect Pull'
+              }
+              className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                activeRemoteUpdateBanner
+                  ? 'border-amber-500 bg-amber-500/15 text-amber-600 dark:text-amber-300'
+                  : githubSession
+                    ? 'border-emerald-500/60 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                    : 'border-slate-200 dark:border-[#2A303E] text-slate-700 dark:text-slate-200 hover:border-blue-500'
+              }`}
+            >
+              <GitBranch className="w-3.5 h-3.5" />
+              <span>
+                {activeRemoteUpdateBanner
+                  ? 'GitHub (Update Baru!)'
+                  : site.githubSync?.repo
+                    ? `GitHub · ${site.githubSync.repo.slice(0, 14)}`
+                    : 'GitHub Sync'}
+              </span>
+            </button>
+
+            <button
+              type="button"
               onClick={onSaveNow}
               className="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
             >
@@ -740,6 +950,30 @@ export function CodeStudioPanel({
             </button>
           </div>
         </div>
+
+        {activeRemoteUpdateBanner && (
+          <div
+            data-testid="github-autodetect-pull-banner"
+            className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-800 dark:text-amber-200"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <GitPullRequestArrow className="w-4 h-4 text-amber-500 shrink-0" />
+              <span className="truncate">
+                Commit baru terdeteksi di <strong>{activeRemoteUpdateBanner.repoLabel}</strong> (
+                <code className="font-mono">{activeRemoteUpdateBanner.headSha.slice(0, 7)}</code>):{' '}
+                {activeRemoteUpdateBanner.message}
+              </span>
+            </div>
+            <button
+              type="button"
+              disabled={isPullingBanner}
+              onClick={handleQuickPullFromBanner}
+              className="px-2.5 py-1 rounded-md bg-amber-600 hover:bg-amber-500 text-white font-semibold text-[11px] shrink-0 cursor-pointer disabled:opacity-50"
+            >
+              {isPullingBanner ? 'Menarik...' : 'Tarik (Pull) ke Diff Importer'}
+            </button>
+          </div>
+        )}
 
         {/* Explicit 3-Way Mode Switcher (Fixes Block <-> Code Conflict) */}
         <div className="pt-2.5 border-t border-slate-100 dark:border-[#1E2330] flex flex-col md:flex-row md:items-center justify-between gap-2.5">
@@ -1290,6 +1524,26 @@ export function CodeStudioPanel({
                               >
                                 {formatBytesShort(file.byteSize)}
                               </span>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleDownloadSingleFile(
+                                    file,
+                                    isSelected ? editorValue : file.content
+                                  );
+                                }}
+                                aria-label={`Unduh berkas ${file.name}`}
+                                title={lang === 'id' ? `Unduh ${file.name}` : `Download ${file.name}`}
+                                data-testid="file-tree-download-btn"
+                                className={`p-0.5 rounded cursor-pointer transition-colors ${
+                                  isSelected
+                                    ? 'text-blue-100 hover:bg-white/20 hover:text-white'
+                                    : 'text-slate-400 hover:bg-blue-500/15 hover:text-blue-500 opacity-75 group-hover:opacity-100'
+                                }`}
+                              >
+                                <Download className="w-3 h-3" />
+                              </button>
                               {file.origin === 'sparse_override' && (
                                 <button
                                   type="button"
@@ -1342,6 +1596,20 @@ export function CodeStudioPanel({
               <span className="font-mono text-[10px] text-slate-500 tabular-nums shrink-0">
                 {activeFile.language.toUpperCase()} · {formatBytesShort(activeFile.byteSize)}
               </span>
+              <button
+                type="button"
+                onClick={() => handleDownloadSingleFile(activeFile, editorValue)}
+                aria-label={`Unduh file aktif ${activeFile.name}`}
+                title={
+                  lang === 'id'
+                    ? `Unduh ${activeFile.name} (1-per-1)`
+                    : `Download ${activeFile.name}`
+                }
+                data-testid="editor-download-active-file"
+                className="p-1 rounded border border-slate-200 dark:border-[#2A303E] text-slate-600 dark:text-slate-300 hover:border-blue-500 hover:text-blue-500 cursor-pointer transition-colors"
+              >
+                <Download className="w-3 h-3" />
+              </button>
               <button
                 type="button"
                 onClick={() => handleTogglePaneFullscreen('code')}
@@ -1663,6 +1931,65 @@ export function CodeStudioPanel({
         </div>
         )}
       </div>
+
+      {/* ZIP, Isolated Server Build & Diff/Rename Importer Modal */}
+      {zipModalOpen && (
+        <CodeStudioZipModal
+          open={zipModalOpen}
+          initialTab={zipModalInitialTab}
+          site={site}
+          allMedia={media}
+          isDark={
+            typeof document !== 'undefined'
+              ? document.documentElement.classList.contains('dark')
+              : true
+          }
+          getAuthHeaders={getAuthHeaders}
+          onCreateCowSnapshot={onCreateCowSnapshot}
+          onApplySite={(nextSite, statusMessage) => {
+            setLocalDraft(null);
+            commitSiteChange(nextSite, statusMessage);
+            setRunVersion((v) => v + 1);
+          }}
+          initialIncomingFiles={pendingIncomingFiles}
+          initialSourceLabel={pendingIncomingSource}
+          onImportCommitted={() => {
+            setPendingIncomingFiles(null);
+            setPendingIncomingSource(null);
+          }}
+          onClose={() => {
+            setZipModalOpen(false);
+            setPendingIncomingFiles(null);
+            setPendingIncomingSource(null);
+          }}
+        />
+      )}
+
+      {/* GitHub Sync Hub Modal (PAT + OAuth Popup, Personal & Orgs, Create Repo + Desc, Push & Auto-Detect Pull) */}
+      {githubModalOpen && (
+        <CodeStudioGitHubModal
+          open={githubModalOpen}
+          site={site}
+          allMedia={media}
+          isDark={
+            typeof document !== 'undefined'
+              ? document.documentElement.classList.contains('dark')
+              : true
+          }
+          session={githubSession}
+          onSessionChange={setGithubSession}
+          getAuthHeaders={getAuthHeaders}
+          onUpdateGitHubSync={handleUpdateGitHubSync}
+          onPulledFilesReady={(files, meta) => {
+            setGithubModalOpen(false);
+            setPendingIncomingFiles(files);
+            setPendingIncomingSource(meta.sourceLabel);
+            setZipModalInitialTab('import');
+            setZipModalOpen(true);
+          }}
+          onClose={() => setGithubModalOpen(false)}
+        />
+      )}
     </div>
   );
 }

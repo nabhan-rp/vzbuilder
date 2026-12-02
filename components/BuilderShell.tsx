@@ -1526,6 +1526,10 @@ export function BuilderShell({
               mediaSessionVersion={mediaSessionVersion}
               onRetryMediaSession={ensureMediaSessionCookie}
               getAuthHeaders={getAuthHeaders}
+              onCreateCowSnapshot={async (targetSite, summary) => {
+                await commitSiteCowSnapshot(targetSite, 'code_updated', summary, false);
+                return true;
+              }}
               onOpenRecycleBin={() => navigateView('trash')}
               onMediaUploaded={(asset) => {
                 mediaSyncEpochRef.current += 1;
