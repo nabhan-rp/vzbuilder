@@ -26,7 +26,7 @@ export async function GET(req: NextRequest) {
     status: 200,
     headers: {
       'Content-Type': 'application/manifest+json; charset=utf-8',
-      'Cache-Control': 'public, max-age=300, stale-while-revalidate=3600',
+      'Cache-Control': 'public, max-age=60, must-revalidate',
       Vary: 'Host, X-Forwarded-Host, X-VZ-Portal-Host',
     },
   });

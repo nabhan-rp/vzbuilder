@@ -21,6 +21,7 @@ import {
   upsertLegalConsentRecord,
   writeCachedLegalConsent,
 } from '@/lib/legalConsent';
+import { PORTAL_SHORT_NAMES, withPwaAssetVersion } from '@/lib/pwaManifest';
 import { computeAccountStorageUsage } from '@/lib/recycleBin';
 import {
   clearCurrentHostBrowserStorage,
@@ -496,22 +497,32 @@ export function BuilderShell({
   useEffect(() => {
     const brand = getPortalBrandMeta(activeHost);
     document.title = brand.pageTitle;
-    const iconHref = brand.pwaIcon64Path;
+    const icon64Href = withPwaAssetVersion(brand.pwaIcon64Path);
+    const icon192Href = withPwaAssetVersion(brand.pwaIcon192Path);
+    const icon512Href = withPwaAssetVersion(brand.pwaIcon512Path);
     const existingIcons = document.querySelectorAll<HTMLLinkElement>('link[rel~="icon"]');
     if (existingIcons.length > 0) {
       existingIcons.forEach((linkEl) => {
-        linkEl.href = iconHref;
+        const sizeAttr = (linkEl.getAttribute('sizes') || '').trim();
+        if (sizeAttr === '512x512') {
+          linkEl.href = icon512Href;
+        } else if (sizeAttr === '192x192') {
+          linkEl.href = icon192Href;
+        } else {
+          linkEl.href = icon64Href;
+        }
         linkEl.type = 'image/png';
       });
     } else {
       const linkEl = document.createElement('link');
       linkEl.rel = 'icon';
       linkEl.type = 'image/png';
-      linkEl.href = iconHref;
+      linkEl.sizes.value = '64x64';
+      linkEl.href = icon64Href;
       document.head.appendChild(linkEl);
     }
 
-    // Keep dynamic Web App Manifest & Apple Touch Icon aligned with active portal host
+    // Keep dynamic Web App Manifest, Apple Touch Icon & Apple Title aligned with active portal host
     const manifestHref = `/api/pwa-manifest?portal=${brand.service}`;
     const existingManifest = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
     if (existingManifest) {
@@ -523,7 +534,7 @@ export function BuilderShell({
       document.head.appendChild(manifestLink);
     }
 
-    const appleIconHref = brand.pwaIcon180Path;
+    const appleIconHref = withPwaAssetVersion(brand.pwaIcon180Path);
     const existingAppleIcon = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
     if (existingAppleIcon) {
       existingAppleIcon.href = appleIconHref;
@@ -532,6 +543,13 @@ export function BuilderShell({
       appleLink.rel = 'apple-touch-icon';
       appleLink.href = appleIconHref;
       document.head.appendChild(appleLink);
+    }
+
+    const appleTitleMeta = document.querySelector<HTMLMetaElement>(
+      'meta[name="apple-mobile-web-app-title"]'
+    );
+    if (appleTitleMeta) {
+      appleTitleMeta.content = PORTAL_SHORT_NAMES[brand.service];
     }
   }, [activeHost]);
 

@@ -17,9 +17,14 @@ test('buildPortalWebManifest builds compliant dynamic manifest for all 3 portals
     { hostHeader: 'go-blog.vz.gay', expectedShort: 'VZ Go-Blog', expectedPortal: 'blog' },
   ] as const;
 
+  const seenIds = new Set<string>();
+  const seen192 = new Set<string>();
+  const seen512 = new Set<string>();
+  const seenShortNames = new Set<string>();
+
   for (const item of cases) {
     const manifest = buildPortalWebManifest({ hostHeader: item.hostHeader });
-    assert.equal(manifest.id, '/');
+    assert.equal(manifest.id, `/?app=${item.expectedPortal}`);
     assert.equal(manifest.start_url, '/');
     assert.equal(manifest.scope, '/');
     assert.equal(manifest.display, 'standalone');
@@ -31,19 +36,38 @@ test('buildPortalWebManifest builds compliant dynamic manifest for all 3 portals
     const iconMaskable = manifest.icons.find(
       (i) => i.sizes === '512x512' && i.purpose === 'maskable'
     );
-    assert.equal(icon192?.src, `/brand/pwa/${item.expectedPortal}-192.png`);
-    assert.equal(icon512?.src, `/brand/pwa/${item.expectedPortal}-512.png`);
-    assert.equal(iconMaskable?.src, `/brand/pwa/${item.expectedPortal}-maskable-512.png`);
+    assert.equal(icon192?.src, `/brand/pwa/${item.expectedPortal}-192.png?v=3`);
+    assert.equal(icon512?.src, `/brand/pwa/${item.expectedPortal}-512.png?v=3`);
+    assert.equal(iconMaskable?.src, `/brand/pwa/${item.expectedPortal}-maskable-512.png?v=3`);
+
+    seenIds.add(manifest.id);
+    seen192.add(icon192!.src);
+    seen512.add(icon512!.src);
+    seenShortNames.add(manifest.short_name);
   }
+
+  assert.equal(seenIds.size, 3, 'Each portal must have a unique PWA id');
+  assert.equal(seen192.size, 3, 'Each portal must have a unique 192px icon');
+  assert.equal(seen512.size, 3, 'Each portal must have a unique 512px icon');
+  assert.equal(seenShortNames.size, 3, 'Each portal must have a unique short_name');
 });
 
-test('buildPortalWebManifest honors explicit portal query override', () => {
-  const manifest = buildPortalWebManifest({
+test('buildPortalWebManifest honors explicit portal query override without leaking builder icons', () => {
+  const business = buildPortalWebManifest({
     portalQuery: 'business',
     hostHeader: 'localhost:3000',
   });
-  assert.equal(manifest.short_name, 'VZ Business');
-  assert.ok(manifest.name.includes('VZ Business'));
+  assert.equal(business.short_name, 'VZ Business');
+  assert.ok(business.name.includes('VZ Business'));
+  assert.ok(business.icons.every((i) => i.src.includes('/business-') && !i.src.includes('/builder-')));
+
+  const blog = buildPortalWebManifest({
+    portalQuery: 'blog',
+    hostHeader: 'localhost:3000',
+  });
+  assert.equal(blog.short_name, 'VZ Go-Blog');
+  assert.ok(blog.name.includes('Go-Blog'));
+  assert.ok(blog.icons.every((i) => i.src.includes('/blog-') && !i.src.includes('/builder-')));
 });
 
 test('detectPwaPlatform identifies iOS, iPadOS, macOS Safari, Firefox Android, and Chromium', () => {

@@ -34,7 +34,9 @@ export interface PortalWebManifest {
   shortcuts: WebManifestShortcut[];
 }
 
-const PORTAL_SHORT_NAMES: Record<ServiceType, string> = {
+export const PWA_ASSET_VERSION = '3';
+
+export const PORTAL_SHORT_NAMES: Record<ServiceType, string> = {
   builder: 'VZ Builder',
   business: 'VZ Business',
   blog: 'VZ Go-Blog',
@@ -45,6 +47,11 @@ const PORTAL_BACKGROUND_COLORS: Record<ServiceType, string> = {
   business: '#04261E',
   blog: '#141236',
 };
+
+export function withPwaAssetVersion(path: string): string {
+  const separator = path.includes('?') ? '&' : '?';
+  return `${path}${separator}v=${PWA_ASSET_VERSION}`;
+}
 
 export function resolvePortalServiceFromQueryOrHost(
   portalQuery?: string | null,
@@ -76,22 +83,25 @@ export function buildPortalWebManifest(options: {
   const brand = getServiceBrandMeta(service);
   const shortName = PORTAL_SHORT_NAMES[service];
   const backgroundColor = PORTAL_BACKGROUND_COLORS[service];
+  const icon192 = withPwaAssetVersion(brand.pwaIcon192Path);
+  const icon512 = withPwaAssetVersion(brand.pwaIcon512Path);
+  const iconMaskable512 = withPwaAssetVersion(brand.pwaIconMaskable512Path);
 
   const icons: WebManifestIcon[] = [
     {
-      src: brand.pwaIcon192Path,
+      src: icon192,
       sizes: '192x192',
       type: 'image/png',
       purpose: 'any',
     },
     {
-      src: brand.pwaIcon512Path,
+      src: icon512,
       sizes: '512x512',
       type: 'image/png',
       purpose: 'any',
     },
     {
-      src: brand.pwaIconMaskable512Path,
+      src: iconMaskable512,
       sizes: '512x512',
       type: 'image/png',
       purpose: 'maskable',
@@ -99,7 +109,7 @@ export function buildPortalWebManifest(options: {
   ];
 
   return {
-    id: '/',
+    id: `/?app=${service}`,
     name: `${brand.brandName} — ${brand.tagline}`,
     short_name: shortName,
     description: brand.seoDescription,
@@ -121,7 +131,7 @@ export function buildPortalWebManifest(options: {
         url: '/?action=create',
         icons: [
           {
-            src: brand.pwaIcon192Path,
+            src: icon192,
             sizes: '192x192',
             type: 'image/png',
             purpose: 'any',
@@ -135,7 +145,7 @@ export function buildPortalWebManifest(options: {
         url: '/?view=assets',
         icons: [
           {
-            src: brand.pwaIcon192Path,
+            src: icon192,
             sizes: '192x192',
             type: 'image/png',
             purpose: 'any',

@@ -6,6 +6,7 @@ import {
   isLocalPreviewHost,
   verifyMediaSessionFromCookieHeader,
 } from '@/lib/auth0ServerAuth';
+import { PORTAL_SHORT_NAMES, withPwaAssetVersion } from '@/lib/pwaManifest';
 import {
   buildPortalJsonLd,
   resolvePortalBrandFromHostHeader,
@@ -64,16 +65,11 @@ export async function generateMetadata({
   const brand = resolvePortalBrandFromHostHeader(hostHeader);
   const canonicalOrigin = brand.canonicalUrl.replace(/\/+$/, '');
   const absoluteOgUrl = `${canonicalOrigin}${brand.ogImagePath}`;
-  const absolutePngIconUrl = `${canonicalOrigin}${brand.pwaIcon64Path}`;
-  const absolutePng192Url = `${canonicalOrigin}${brand.pwaIcon192Path}`;
-  const absolutePng512Url = `${canonicalOrigin}${brand.pwaIcon512Path}`;
-  const absoluteAppleIconUrl = `${canonicalOrigin}${brand.pwaIcon180Path}`;
-  const shortAppTitle =
-    brand.service === 'business'
-      ? 'VZ Business'
-      : brand.service === 'blog'
-        ? 'VZ Go-Blog'
-        : 'VZ Builder';
+  const icon64 = withPwaAssetVersion(brand.pwaIcon64Path);
+  const icon192 = withPwaAssetVersion(brand.pwaIcon192Path);
+  const icon512 = withPwaAssetVersion(brand.pwaIcon512Path);
+  const apple180 = withPwaAssetVersion(brand.pwaIcon180Path);
+  const shortAppTitle = PORTAL_SHORT_NAMES[brand.service];
 
   return {
     metadataBase: new URL(brand.canonicalUrl),
@@ -92,12 +88,12 @@ export async function generateMetadata({
     },
     icons: {
       icon: [
-        { url: absolutePngIconUrl, sizes: '64x64', type: 'image/png' },
-        { url: absolutePng192Url, sizes: '192x192', type: 'image/png' },
-        { url: absolutePng512Url, sizes: '512x512', type: 'image/png' },
+        { url: icon64, sizes: '64x64', type: 'image/png' },
+        { url: icon192, sizes: '192x192', type: 'image/png' },
+        { url: icon512, sizes: '512x512', type: 'image/png' },
       ],
-      shortcut: absolutePngIconUrl,
-      apple: [{ url: absoluteAppleIconUrl, sizes: '180x180', type: 'image/png' }],
+      shortcut: icon64,
+      apple: [{ url: apple180, sizes: '180x180', type: 'image/png' }],
     },
     openGraph: {
       title: brand.pageTitle,

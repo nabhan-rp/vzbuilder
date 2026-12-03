@@ -1,5 +1,8 @@
 import type { Metadata, Viewport } from 'next';
+import { headers } from 'next/headers';
 import { DM_Sans, JetBrains_Mono, Plus_Jakarta_Sans } from 'next/font/google';
+import { PORTAL_SHORT_NAMES, withPwaAssetVersion } from '@/lib/pwaManifest';
+import { resolvePortalBrandFromHostHeader } from '@/lib/serviceBrand';
 import './globals.css';
 
 const plusJakartaSans = Plus_Jakarta_Sans({
@@ -23,74 +26,92 @@ const jetbrainsMono = JetBrains_Mono({
   display: 'swap',
 });
 
-const APP_TITLE = 'VZ Web Builder — a-Nice web builder service';
-const APP_DESCRIPTION =
-  'VZ Web Builder (a-Nice web builder service), Go-Blog (a-Nice blogging platform), dan VZ Business (a-Nice marketplace landing page creation!) dalam ekosistem vz.gay.';
+async function resolveLayoutPortalBrand() {
+  const headerList = await headers();
+  const hostHeader =
+    headerList.get('x-vz-portal-host') ||
+    headerList.get('x-forwarded-host') ||
+    headerList.get('host') ||
+    'builder.vz.gay';
+  return resolvePortalBrandFromHostHeader(hostHeader);
+}
 
-export const viewport: Viewport = {
-  width: 'device-width',
-  initialScale: 1,
-  viewportFit: 'cover',
-  themeColor: [
-    { media: '(prefers-color-scheme: light)', color: '#FAFAFA' },
-    { media: '(prefers-color-scheme: dark)', color: '#0B0D11' },
-  ],
-};
+export async function generateViewport(): Promise<Viewport> {
+  const brand = await resolveLayoutPortalBrand();
+  return {
+    width: 'device-width',
+    initialScale: 1,
+    viewportFit: 'cover',
+    themeColor: [
+      { media: '(prefers-color-scheme: light)', color: '#FAFAFA' },
+      { media: '(prefers-color-scheme: dark)', color: brand.themeColor },
+    ],
+  };
+}
 
-export const metadata: Metadata = {
-  metadataBase: new URL(process.env.APP_URL || 'https://builder.vz.gay'),
-  title: APP_TITLE,
-  description: APP_DESCRIPTION,
-  applicationName: 'VZ Ecosystem · vz.gay',
-  manifest: '/api/pwa-manifest?portal=builder',
-  appleWebApp: {
-    capable: true,
-    statusBarStyle: 'black-translucent',
-    title: 'VZ Builder',
-  },
-  authors: [{ name: 'PT Galeri Langkah Bahagia Yuwana (galbay)', url: 'https://vz.gay' }],
-  icons: {
-    icon: [
-      { url: '/brand/pwa/builder-64.png', sizes: '64x64', type: 'image/png' },
-      { url: '/brand/pwa/builder-192.png', sizes: '192x192', type: 'image/png' },
-      { url: '/brand/pwa/builder-512.png', sizes: '512x512', type: 'image/png' },
-    ],
-    shortcut: '/brand/pwa/builder-64.png',
-    apple: [{ url: '/brand/pwa/builder-apple-180.png', sizes: '180x180', type: 'image/png' }],
-  },
-  openGraph: {
-    title: APP_TITLE,
-    description: APP_DESCRIPTION,
-    siteName: 'VZ Ecosystem · vz.gay',
-    type: 'website',
-    locale: 'id_ID',
-    alternateLocale: 'en_US',
-    images: [
-      {
-        url: '/brand/og-builder.jpg',
-        width: 1200,
-        height: 630,
-        alt: APP_TITLE,
-      },
-    ],
-  },
-  twitter: {
-    card: 'summary_large_image',
-    title: APP_TITLE,
-    description: APP_DESCRIPTION,
-    images: ['/brand/og-builder.jpg'],
-  },
-  robots: {
-    index: true,
-    follow: true,
-    googleBot: {
+export async function generateMetadata(): Promise<Metadata> {
+  const brand = await resolveLayoutPortalBrand();
+  const shortAppTitle = PORTAL_SHORT_NAMES[brand.service];
+  const icon64 = withPwaAssetVersion(brand.pwaIcon64Path);
+  const icon192 = withPwaAssetVersion(brand.pwaIcon192Path);
+  const icon512 = withPwaAssetVersion(brand.pwaIcon512Path);
+  const apple180 = withPwaAssetVersion(brand.pwaIcon180Path);
+
+  return {
+    metadataBase: new URL(brand.canonicalUrl),
+    title: brand.pageTitle,
+    description: brand.seoDescription,
+    applicationName: brand.brandName,
+    manifest: `/api/pwa-manifest?portal=${brand.service}`,
+    appleWebApp: {
+      capable: true,
+      statusBarStyle: 'black-translucent',
+      title: shortAppTitle,
+    },
+    authors: [{ name: 'PT Galeri Langkah Bahagia Yuwana (galbay)', url: 'https://vz.gay' }],
+    icons: {
+      icon: [
+        { url: icon64, sizes: '64x64', type: 'image/png' },
+        { url: icon192, sizes: '192x192', type: 'image/png' },
+        { url: icon512, sizes: '512x512', type: 'image/png' },
+      ],
+      shortcut: icon64,
+      apple: [{ url: apple180, sizes: '180x180', type: 'image/png' }],
+    },
+    openGraph: {
+      title: brand.pageTitle,
+      description: brand.seoDescription,
+      siteName: `${brand.brandName} · vz.gay`,
+      type: 'website',
+      locale: 'id_ID',
+      alternateLocale: 'en_US',
+      images: [
+        {
+          url: brand.ogImagePath,
+          width: 1200,
+          height: 630,
+          alt: brand.ogImageAlt,
+        },
+      ],
+    },
+    twitter: {
+      card: 'summary_large_image',
+      title: brand.pageTitle,
+      description: brand.seoDescription,
+      images: [brand.ogImagePath],
+    },
+    robots: {
       index: true,
       follow: true,
-      'max-image-preview': 'large',
-      'max-snippet': -1,
+      googleBot: {
+        index: true,
+        follow: true,
+        'max-image-preview': 'large',
+        'max-snippet': -1,
+      },
     },
-  },
-};
+  };
+}
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

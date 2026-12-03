@@ -1,19 +1,19 @@
 /* VZ Ecosystem Multi-Portal PWA Service Worker */
-const CACHE_NAME = 'vz-ecosystem-pwa-v2';
+const CACHE_NAME = 'vz-ecosystem-pwa-v3';
 const CORE_SHELL_ASSETS = [
   '/',
   '/brand/logo-builder.jpg',
   '/brand/logo-business.jpg',
   '/brand/logo-goblog.jpg',
-  '/brand/pwa/builder-192.png',
-  '/brand/pwa/builder-512.png',
-  '/brand/pwa/builder-maskable-512.png',
-  '/brand/pwa/business-192.png',
-  '/brand/pwa/business-512.png',
-  '/brand/pwa/business-maskable-512.png',
-  '/brand/pwa/blog-192.png',
-  '/brand/pwa/blog-512.png',
-  '/brand/pwa/blog-maskable-512.png',
+  '/brand/pwa/builder-192.png?v=3',
+  '/brand/pwa/builder-512.png?v=3',
+  '/brand/pwa/builder-maskable-512.png?v=3',
+  '/brand/pwa/business-192.png?v=3',
+  '/brand/pwa/business-512.png?v=3',
+  '/brand/pwa/business-maskable-512.png?v=3',
+  '/brand/pwa/blog-192.png?v=3',
+  '/brand/pwa/blog-512.png?v=3',
+  '/brand/pwa/blog-maskable-512.png?v=3',
 ];
 
 self.addEventListener('install', (event) => {
@@ -62,8 +62,12 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first for HTML navigations so users always get fresh SSR state, falling back to cache offline
-  if (req.mode === 'navigate') {
+  // Network-first for HTML navigations and Web App Manifests so each portal always gets fresh identity & icons
+  const isManifestRequest =
+    url.pathname.startsWith('/api/pwa-manifest') ||
+    url.pathname === '/manifest.webmanifest';
+
+  if (req.mode === 'navigate' || isManifestRequest) {
     event.respondWith(
       fetch(req)
         .then((res) => {
@@ -73,7 +77,9 @@ self.addEventListener('fetch', (event) => {
           }
           return res;
         })
-        .catch(() => caches.match(req).then((cached) => cached || caches.match('/')))
+        .catch(() =>
+          caches.match(req).then((cached) => cached || (req.mode === 'navigate' ? caches.match('/') : undefined))
+        )
     );
     return;
   }
@@ -82,8 +88,7 @@ self.addEventListener('fetch', (event) => {
   const isStaticAsset =
     url.pathname.startsWith('/_next/static/') ||
     url.pathname.startsWith('/brand/') ||
-    url.pathname.startsWith('/api/site-icon') ||
-    url.pathname.startsWith('/api/pwa-manifest');
+    url.pathname.startsWith('/api/site-icon');
 
   if (isStaticAsset) {
     event.respondWith(

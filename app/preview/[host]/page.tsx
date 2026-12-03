@@ -110,6 +110,7 @@ export async function generateMetadata(props: {
             ? 'Subdomain Ditahan (Recycle Bin)'
             : 'Mode Draf Privat — Subdomain Sudah Diklaim'
         } · VZ Builder`,
+        manifest: null,
         robots: { index: false, follow: false },
         other: {
           'vz-tenant-status': statusTag,
@@ -119,6 +120,7 @@ export async function generateMetadata(props: {
 
     return {
       title: `${decodedHost} — Subdomain Tidak Ditemukan · VZ Builder`,
+      manifest: null,
       robots: { index: false, follow: false },
       other: {
         'vz-tenant-status': 'unclaimed',
@@ -152,6 +154,7 @@ export async function generateMetadata(props: {
     description: seo.description,
     keywords: seo.keywords.length > 0 ? seo.keywords : undefined,
     applicationName: seo.siteName,
+    manifest: null,
     robots: shouldNoIndex ? { index: false, follow: false } : undefined,
     alternates: {
       canonical: seo.canonicalUrl,
