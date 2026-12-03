@@ -326,3 +326,42 @@ test('VZ Converter Tier-1 utilities accurately convert CSV, JSON, Markdown, HTML
   assert.equal(sanitizeConverterApiEndpoint('https://127.0.0.1/internal'), null);
   assert.equal(sanitizeConverterApiEndpoint('javascript:alert(1)'), null);
 });
+
+test('Resizable studio panes clamp safely and adaptive block palette covers all 19 block types with previews', async () => {
+  const {
+    BLOCK_CATALOG_DEFINITIONS,
+    clampStudioPaneWidth,
+    createSamplePreviewBlock,
+    DEFAULT_LEFT_PANE_WIDTH,
+    DEFAULT_RIGHT_PANE_WIDTH,
+    getBlockCatalogMeta,
+    resolveAdaptivePaletteGridCols,
+  } = await import('../components/BlockPreviewStudio');
+
+  // Clamping left & right pane bounds while guaranteeing >=320px center canvas
+  assert.equal(clampStudioPaneWidth(120, 'left'), 220);
+  assert.equal(clampStudioPaneWidth(800, 'left'), 560);
+  assert.equal(clampStudioPaneWidth(100, 'right'), 240);
+  assert.equal(clampStudioPaneWidth(900, 'right'), 560);
+  assert.equal(clampStudioPaneWidth(Number.NaN, 'left'), DEFAULT_LEFT_PANE_WIDTH);
+  assert.equal(clampStudioPaneWidth(Number.NaN, 'right'), DEFAULT_RIGHT_PANE_WIDTH);
+  // When container is 1000px and right pane is 350px, left pane cannot exceed 1000 - 350 - 320 = 330px
+  assert.equal(clampStudioPaneWidth(500, 'left', 350, 1000), 330);
+
+  // Adaptive palette column count based on leftPaneWidth
+  assert.equal(resolveAdaptivePaletteGridCols(250), 1);
+  assert.equal(resolveAdaptivePaletteGridCols(340), 2);
+  assert.equal(resolveAdaptivePaletteGridCols(480), 3);
+
+  // Every block type in catalog has non-empty labels, descriptions, and sample preview blocks
+  assert.equal(BLOCK_CATALOG_DEFINITIONS.length, 19);
+  for (const def of BLOCK_CATALOG_DEFINITIONS) {
+    const meta = getBlockCatalogMeta(def.type);
+    assert.ok(meta.labelId.length > 3);
+    assert.ok(meta.summaryId.length > 10);
+    const sample = createSamplePreviewBlock(def.type, 'contoh.vz.my.id');
+    assert.equal(sample.type, def.type);
+    assert.equal(sample.visible, true);
+    assert.ok((sample.heading ?? '').length > 0);
+  }
+});

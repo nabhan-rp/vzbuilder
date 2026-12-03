@@ -88,6 +88,16 @@ import { SiteAnalyticsPanel } from './SiteAnalyticsPanel';
 import { SiteOwnershipTransferPanel } from './SiteOwnershipTransferPanel';
 import { SitePaymentPanel } from './SitePaymentPanel';
 import { SubdomainAvailabilityStatus } from './SubdomainAvailabilityStatus';
+import {
+  BLOCK_CATALOG_DEFINITIONS,
+  BlockHoverPreviewPopover,
+  BlockLivePreviewModal,
+  clampStudioPaneWidth,
+  DEFAULT_LEFT_PANE_WIDTH,
+  DEFAULT_RIGHT_PANE_WIDTH,
+  getBlockCatalogMeta,
+  resolveAdaptivePaletteGridCols,
+} from './BlockPreviewStudio';
 import { PageManagerBar } from './PageManagerBar';
 import { TemplatesThemesPanel } from './TemplatesThemesPanel';
 import { TenantSiteRenderer } from './TenantSiteRenderer';
@@ -140,28 +150,6 @@ interface VisualBuilderProps {
   controlledStudioTab?: StudioTab | null;
   onStudioTabChange?: (tab: StudioTab) => void;
 }
-
-const BLOCK_TEMPLATES: Array<{ type: BlockType; label: string }> = [
-  { type: 'hero', label: 'Hero Banner' },
-  { type: 'features', label: 'Features Grid' },
-  { type: 'catalog', label: 'Product Catalog' },
-  { type: 'blog_feed', label: 'Blog Feed' },
-  { type: 'pricing', label: 'Pricing Plans' },
-  { type: 'testimonials', label: 'Testimonials' },
-  { type: 'faq', label: 'FAQ Accordion' },
-  { type: 'cta', label: 'Call to Action' },
-  { type: 'richtext', label: 'Rich Text / MD' },
-  { type: 'custom_header', label: 'Custom Header & Menu' },
-  { type: 'custom_footer', label: 'Custom Footer Kolom' },
-  { type: 'page_directory', label: 'Direktori Halaman /$page' },
-  { type: 'file_converter', label: 'VZ Converter & Utility' },
-  { type: 'flipbook', label: 'Flipbook 3D & Audio' },
-  { type: 'quiz', label: 'Kuis Interaktif' },
-  { type: 'booking', label: 'Booking & Lightbox' },
-  { type: 'calendar_downloads', label: 'Kalender & Unduhan' },
-  { type: 'member_card', label: 'Kartu Member & QR Bio' },
-  { type: 'hybrid_map', label: 'Peta Pin Hybrid & Atlas' },
-];
 
 const ACCENT_PRESETS = ['#2563EB', '#0F766E', '#4F46E5', '#B45309', '#BE123C', '#0F172A'];
 
@@ -537,6 +525,115 @@ export function VisualBuilder({
   const [consoleLogs, setConsoleLogs] = useState<SandboxConsoleEntry[]>([]);
   const [inspectedElement, setInspectedElement] = useState<SandboxInspectedElement | null>(null);
   const [codeTargetFilePath, setCodeTargetFilePath] = useState<string | undefined>(undefined);
+
+  // Resizable Left & Right Studio Panels (<-> col-resize) + Live Block Preview state
+  const [leftPaneWidth, setLeftPaneWidth] = useState<number>(() => {
+    if (typeof window === 'undefined') return DEFAULT_LEFT_PANE_WIDTH;
+    const saved = Number(window.localStorage.getItem('vz_studio_left_pane_w'));
+    return Number.isFinite(saved) && saved >= 220
+      ? clampStudioPaneWidth(saved, 'left')
+      : DEFAULT_LEFT_PANE_WIDTH;
+  });
+  const [rightPaneWidth, setRightPaneWidth] = useState<number>(() => {
+    if (typeof window === 'undefined') return DEFAULT_RIGHT_PANE_WIDTH;
+    const saved = Number(window.localStorage.getItem('vz_studio_right_pane_w'));
+    return Number.isFinite(saved) && saved >= 240
+      ? clampStudioPaneWidth(saved, 'right')
+      : DEFAULT_RIGHT_PANE_WIDTH;
+  });
+  const [resizingSide, setResizingSide] = useState<'left' | 'right' | null>(null);
+  const canvasRowRef = useRef<HTMLDivElement | null>(null);
+  const dragOriginRef = useRef<{
+    side: 'left' | 'right';
+    startX: number;
+    startLeftW: number;
+    startRightW: number;
+  } | null>(null);
+
+  const [hoveredBlockPreview, setHoveredBlockPreview] = useState<{
+    type: BlockType;
+    top: number;
+    left: number;
+  } | null>(null);
+  const hoverDismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [modalPreviewBlockType, setModalPreviewBlockType] = useState<BlockType | null>(null);
+
+  useEffect(() => {
+    if (!resizingSide) return;
+
+    const prevCursor = document.body.style.cursor;
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+
+    const handlePointerMove = (evt: PointerEvent) => {
+      const origin = dragOriginRef.current;
+      if (!origin) return;
+      const containerW = canvasRowRef.current?.getBoundingClientRect().width ?? window.innerWidth;
+      const deltaX = evt.clientX - origin.startX;
+
+      if (origin.side === 'left') {
+        const nextLeft = clampStudioPaneWidth(
+          origin.startLeftW + deltaX,
+          'left',
+          origin.startRightW,
+          containerW
+        );
+        setLeftPaneWidth(nextLeft);
+        try {
+          window.localStorage.setItem('vz_studio_left_pane_w', String(nextLeft));
+        } catch {
+          // ignore storage quota
+        }
+      } else {
+        const nextRight = clampStudioPaneWidth(
+          origin.startRightW - deltaX,
+          'right',
+          origin.startLeftW,
+          containerW
+        );
+        setRightPaneWidth(nextRight);
+        try {
+          window.localStorage.setItem('vz_studio_right_pane_w', String(nextRight));
+        } catch {
+          // ignore storage quota
+        }
+      }
+    };
+
+    const handlePointerUp = () => {
+      dragOriginRef.current = null;
+      setResizingSide(null);
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
+
+    return () => {
+      document.body.style.cursor = prevCursor;
+      document.body.style.userSelect = prevUserSelect;
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
+    };
+  }, [resizingSide]);
+
+  const scheduleHideHoverPreview = () => {
+    if (hoverDismissTimerRef.current) {
+      clearTimeout(hoverDismissTimerRef.current);
+    }
+    hoverDismissTimerRef.current = setTimeout(() => {
+      setHoveredBlockPreview(null);
+    }, 180);
+  };
+
+  const cancelHideHoverPreview = () => {
+    if (hoverDismissTimerRef.current) {
+      clearTimeout(hoverDismissTimerRef.current);
+      hoverDismissTimerRef.current = null;
+    }
+  };
 
   // Real-time Collaborative Room state (Durable Object / SSE Hub) with anti-cursor-jump refs
   const [showCollabModal, setShowCollabModal] = useState(false);
@@ -1304,319 +1401,565 @@ export function VisualBuilder({
             ))}
           </div>
 
-          <div className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden">
-            {/* Left Rail: Draggable Block List & Draggable Block Palette */}
+          <div
+            ref={canvasRowRef}
+            className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden relative"
+          >
+            {/* Left Rail: Draggable Block List & Draggable Block Palette (Resizable on Desktop) */}
             <div
+              style={{
+                ['--vz-left-pane-w' as string]: `${leftPaneWidth}px`,
+              }}
               className={`${
                 mobileCanvasPane === 'layers' ? 'flex-1 lg:flex-none block' : 'hidden lg:block'
-              } lg:w-[260px] shrink-0 lg:border-r border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] overflow-y-auto p-3.5 sm:p-4 space-y-5`}
+              } w-full lg:w-[var(--vz-left-pane-w)] shrink-0 bg-white dark:bg-[#13161C] overflow-y-auto p-3.5 sm:p-4 space-y-5`}
             >
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-xs font-semibold text-slate-900 dark:text-white truncate">
-                  {activeSubPage
-                    ? `Blok /${activeSubPage.slug} (${activeCanvasBlocks.length})`
-                    : lang === 'id'
-                      ? `Struktur Blok (${activeCanvasBlocks.length})`
-                      : `Block Layers (${activeCanvasBlocks.length})`}
-                </h3>
-                <span className="text-[10px] font-mono text-slate-400 shrink-0">Drag &amp; Drop</span>
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold text-slate-900 dark:text-white break-words">
+                    {activeSubPage
+                      ? `Blok /${activeSubPage.slug} (${activeCanvasBlocks.length})`
+                      : lang === 'id'
+                        ? `Struktur Blok (${activeCanvasBlocks.length})`
+                        : `Block Layers (${activeCanvasBlocks.length})`}
+                  </h3>
+                  <span className="text-[10px] font-mono text-slate-400 shrink-0 tabular-nums">
+                    Drag &amp; Drop · {leftPaneWidth}px
+                  </span>
+                </div>
+
+                <div className="space-y-2">
+                  {activeCanvasBlocks.map((block, index) => {
+                    const selected = selectedBlock?.id === block.id;
+                    const blockMeta = getBlockCatalogMeta(block.type);
+                    const isDropTarget =
+                      dragOverBlockIndex === index &&
+                      draggedBlockIndex !== null &&
+                      draggedBlockIndex !== index;
+
+                    return (
+                      <div
+                        key={block.id}
+                        draggable
+                        onDragStart={(e) => {
+                          setDraggedBlockIndex(index);
+                          e.dataTransfer.effectAllowed = 'move';
+                          e.dataTransfer.setData('text/plain', String(index));
+                        }}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = 'move';
+                          if (dragOverBlockIndex !== index) {
+                            setDragOverBlockIndex(index);
+                          }
+                        }}
+                        onDragLeave={() => {
+                          if (dragOverBlockIndex === index) {
+                            setDragOverBlockIndex(null);
+                          }
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          const paletteType = e.dataTransfer.getData(
+                            'application/x-vz-block-type'
+                          ) as BlockType;
+                          if (paletteType) {
+                            addBlock(paletteType, index);
+                          } else if (draggedBlockIndex !== null && draggedBlockIndex !== index) {
+                            updateBlocks(
+                              reorderBlocks(activeCanvasBlocks, draggedBlockIndex, index)
+                            );
+                          }
+                          setDraggedBlockIndex(null);
+                          setDragOverBlockIndex(null);
+                        }}
+                        onDragEnd={() => {
+                          setDraggedBlockIndex(null);
+                          setDragOverBlockIndex(null);
+                        }}
+                        className={`p-2.5 rounded-xl border transition-colors ${
+                          isDropTarget
+                            ? 'border-blue-600 ring-2 ring-blue-600/30 bg-blue-600/10'
+                            : selected
+                              ? 'border-blue-600 bg-blue-600/5 dark:bg-blue-500/10'
+                              : 'border-slate-200 dark:border-[#232732]'
+                        } ${draggedBlockIndex === index ? 'opacity-50' : ''}`}
+                      >
+                        <div className="flex items-start gap-2">
+                          <span
+                            title={lang === 'id' ? 'Seret untuk ubah urutan' : 'Drag to reorder'}
+                            className="mt-0.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-grab active:cursor-grabbing shrink-0"
+                          >
+                            <GripVertical className="w-3.5 h-3.5" />
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedBlockId(block.id)}
+                            className="text-left min-w-0 flex-1 cursor-pointer space-y-0.5"
+                          >
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-mono text-[10px] font-semibold text-blue-600 dark:text-blue-400">
+                                {lang === 'id' ? blockMeta.labelId : blockMeta.labelEn}
+                              </span>
+                              <span className="font-mono text-[10px] text-slate-400">
+                                · [{block.type}]
+                              </span>
+                            </div>
+                            <div className="text-xs font-semibold text-slate-900 dark:text-white whitespace-normal break-words leading-snug">
+                              {block.heading || (lang === 'id' ? blockMeta.labelId : blockMeta.labelEn)}
+                            </div>
+                            {block.subheading && (
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400 whitespace-normal break-words leading-snug">
+                                {block.subheading}
+                              </div>
+                            )}
+                          </button>
+                        </div>
+                        <div className="mt-2 pt-1.5 border-t border-slate-100 dark:border-[#1F2430] flex items-center justify-between lg:justify-end gap-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedBlockId(block.id);
+                              setMobileCanvasPane('inspector');
+                            }}
+                            className="lg:hidden inline-flex items-center gap-1 px-2 py-1 rounded-md bg-blue-600/10 text-blue-700 dark:text-blue-300 text-[11px] font-semibold cursor-pointer"
+                          >
+                            <Pencil className="w-3 h-3" />
+                            <span>Edit</span>
+                          </button>
+                          <div className="flex items-center gap-0.5">
+                            <button
+                              type="button"
+                              onClick={() => moveBlock(index, -1)}
+                              disabled={index === 0}
+                              aria-label={`Naikkan blok ${block.heading}`}
+                              className="p-1.5 lg:p-1 text-slate-500 hover:text-slate-900 dark:hover:text-white disabled:opacity-30 cursor-pointer"
+                            >
+                              <ArrowUp className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => moveBlock(index, 1)}
+                              disabled={index === activeCanvasBlocks.length - 1}
+                              aria-label={`Turunkan blok ${block.heading}`}
+                              className="p-1 text-slate-500 hover:text-slate-900 dark:hover:text-white disabled:opacity-30 cursor-pointer"
+                            >
+                              <ArrowDown className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDuplicateBlock(index)}
+                              aria-label={`Duplikasi blok ${block.heading}`}
+                              className="p-1 text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer"
+                            >
+                              <Copy className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateBlocks(
+                                  activeCanvasBlocks.map((b) =>
+                                    b.id === block.id ? { ...b, visible: !b.visible } : b
+                                  )
+                                )
+                              }
+                              aria-label={block.visible ? 'Sembunyikan blok' : 'Tampilkan blok'}
+                              className="p-1 text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                            >
+                              {block.visible ? (
+                                <Eye className="w-3 h-3" />
+                              ) : (
+                                <EyeOff className="w-3 h-3" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateBlocks(activeCanvasBlocks.filter((b) => b.id !== block.id))
+                              }
+                              aria-label={`Hapus blok ${block.heading}`}
+                              className="p-1.5 lg:p-1 text-red-500 hover:text-red-700 cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
 
-              <div className="space-y-1.5">
-                {activeCanvasBlocks.map((block, index) => {
-                  const selected = selectedBlock?.id === block.id;
-                  const isDropTarget =
-                    dragOverBlockIndex === index &&
-                    draggedBlockIndex !== null &&
-                    draggedBlockIndex !== index;
+              <div className="pt-4 border-t border-slate-200 dark:border-[#232732] space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <div>
+                    <h3 className="text-xs font-semibold text-slate-900 dark:text-white">
+                      {lang === 'id'
+                        ? 'Tambah Blok (Klik / Seret / Pratinjau)'
+                        : 'Add Block (Click / Drag / Preview)'}
+                    </h3>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+                      {lang === 'id'
+                        ? 'Arahkan kursor atau klik ikon mata untuk melihat pratinjau blok sebelum ditempel.'
+                        : 'Hover or click the eye icon to preview any block before inserting.'}
+                    </p>
+                  </div>
+                </div>
+                <div
+                  className={`grid gap-2 ${
+                    resolveAdaptivePaletteGridCols(leftPaneWidth) === 3
+                      ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
+                      : resolveAdaptivePaletteGridCols(leftPaneWidth) === 2
+                        ? 'grid-cols-1 sm:grid-cols-2'
+                        : 'grid-cols-1'
+                  }`}
+                >
+                  {BLOCK_CATALOG_DEFINITIONS.map((tpl) => {
+                    const label = lang === 'id' ? tpl.labelId : tpl.labelEn;
+                    const summary = lang === 'id' ? tpl.summaryId : tpl.summaryEn;
+                    const isHovered = hoveredBlockPreview?.type === tpl.type;
+                    return (
+                      <div
+                        key={tpl.type}
+                        draggable
+                        onDragStart={(e) => {
+                          setHoveredBlockPreview(null);
+                          e.dataTransfer.effectAllowed = 'copy';
+                          e.dataTransfer.setData('application/x-vz-block-type', tpl.type);
+                        }}
+                        onMouseEnter={(e) => {
+                          cancelHideHoverPreview();
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          setHoveredBlockPreview({
+                            type: tpl.type,
+                            top: rect.top,
+                            left: leftPaneWidth + 14,
+                          });
+                        }}
+                        onMouseLeave={() => {
+                          scheduleHideHoverPreview();
+                        }}
+                        className={`group rounded-xl border p-2.5 transition-all flex flex-col justify-between gap-2 ${
+                          isHovered
+                            ? 'border-blue-500 bg-blue-50/40 dark:bg-blue-950/20 shadow-xs'
+                            : 'border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0D1017] hover:border-blue-500'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setHoveredBlockPreview(null);
+                              addBlock(tpl.type);
+                              setMobileCanvasPane('inspector');
+                            }}
+                            className="text-left flex-1 min-w-0 cursor-pointer space-y-1"
+                          >
+                            <div className="flex items-start gap-1.5">
+                              <Plus className="w-3.5 h-3.5 mt-0.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                              <span className="text-xs font-semibold text-slate-900 dark:text-white whitespace-normal break-words leading-snug">
+                                {label}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400 whitespace-normal break-words leading-snug pl-5">
+                              {summary}
+                            </p>
+                          </button>
 
-                  return (
-                    <div
-                      key={block.id}
-                      draggable
-                      onDragStart={(e) => {
-                        setDraggedBlockIndex(index);
-                        e.dataTransfer.effectAllowed = 'move';
-                        e.dataTransfer.setData('text/plain', String(index));
-                      }}
-                      onDragOver={(e) => {
-                        e.preventDefault();
-                        e.dataTransfer.dropEffect = 'move';
-                        if (dragOverBlockIndex !== index) {
-                          setDragOverBlockIndex(index);
-                        }
-                      }}
-                      onDragLeave={() => {
-                        if (dragOverBlockIndex === index) {
-                          setDragOverBlockIndex(null);
-                        }
-                      }}
-                      onDrop={(e) => {
-                        e.preventDefault();
-                        const paletteType = e.dataTransfer.getData('application/x-vz-block-type') as BlockType;
-                        if (paletteType) {
-                          addBlock(paletteType, index);
-                        } else if (draggedBlockIndex !== null && draggedBlockIndex !== index) {
-                          updateBlocks(reorderBlocks(activeCanvasBlocks, draggedBlockIndex, index));
-                        }
-                        setDraggedBlockIndex(null);
-                        setDragOverBlockIndex(null);
-                      }}
-                      onDragEnd={() => {
-                        setDraggedBlockIndex(null);
-                        setDragOverBlockIndex(null);
-                      }}
-                      className={`p-2 rounded-lg border transition-colors ${
-                        isDropTarget
-                          ? 'border-blue-600 ring-2 ring-blue-600/30 bg-blue-600/10'
-                          : selected
-                            ? 'border-blue-600 bg-blue-600/5 dark:bg-blue-500/10'
-                            : 'border-slate-200 dark:border-[#232732]'
-                      } ${draggedBlockIndex === index ? 'opacity-50' : ''}`}
-                    >
-                      <div className="flex items-center gap-1.5">
-                        <span
-                          title={lang === 'id' ? 'Seret untuk ubah urutan' : 'Drag to reorder'}
-                          className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-grab active:cursor-grabbing shrink-0"
-                        >
-                          <GripVertical className="w-3.5 h-3.5" />
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedBlockId(block.id)}
-                          className="text-left min-w-0 flex-1 cursor-pointer"
-                        >
-                          <div className="font-mono text-[10px] text-blue-600 dark:text-blue-400">
-                            {block.type}
-                          </div>
-                          <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">
-                            {block.heading}
-                          </div>
-                        </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setHoveredBlockPreview(null);
+                              setModalPreviewBlockType(tpl.type);
+                            }}
+                            title={
+                              lang === 'id'
+                                ? `Pratinjau blok ${label}`
+                                : `Preview ${label} block`
+                            }
+                            aria-label={
+                              lang === 'id'
+                                ? `Pratinjau blok ${label}`
+                                : `Preview ${label} block`
+                            }
+                            className="p-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#161A23] text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 hover:border-blue-500 shrink-0 cursor-pointer transition-colors"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
-                      <div className="mt-1.5 pt-1.5 border-t border-slate-100 dark:border-[#1F2430] flex items-center justify-between lg:justify-end gap-1">
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {/* LEFT INTERACTIVE SPLITTER (<-> col-resize) */}
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label={
+                lang === 'id'
+                  ? 'Geser untuk mengubah lebar panel blok kiri (Klik ganda untuk reset)'
+                  : 'Drag to resize left block panel (Double-click to reset)'
+              }
+              aria-valuenow={leftPaneWidth}
+              aria-valuemin={220}
+              aria-valuemax={560}
+              tabIndex={0}
+              title={
+                lang === 'id'
+                  ? 'Seret ke kiri/kanan untuk ubah lebar panel blok (<->) · Klik 2x untuk reset'
+                  : 'Drag left/right to resize block panel (<->) · Double-click to reset'
+              }
+              onPointerDown={(e) => {
+                e.preventDefault();
+                setHoveredBlockPreview(null);
+                dragOriginRef.current = {
+                  side: 'left',
+                  startX: e.clientX,
+                  startLeftW: leftPaneWidth,
+                  startRightW: rightPaneWidth,
+                };
+                setResizingSide('left');
+              }}
+              onDoubleClick={() => {
+                setLeftPaneWidth(DEFAULT_LEFT_PANE_WIDTH);
+                try {
+                  window.localStorage.setItem(
+                    'vz_studio_left_pane_w',
+                    String(DEFAULT_LEFT_PANE_WIDTH)
+                  );
+                } catch {
+                  // ignore
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                  e.preventDefault();
+                  const delta = e.key === 'ArrowRight' ? 16 : -16;
+                  const next = clampStudioPaneWidth(leftPaneWidth + delta, 'left', rightPaneWidth);
+                  setLeftPaneWidth(next);
+                }
+              }}
+              className={`hidden lg:flex w-2.5 shrink-0 cursor-col-resize select-none items-center justify-center relative group transition-colors ${
+                resizingSide === 'left'
+                  ? 'bg-blue-600/20 dark:bg-blue-500/25'
+                  : 'bg-slate-200/70 dark:bg-[#1B1F2A] hover:bg-blue-500/20 dark:hover:bg-blue-500/25'
+              }`}
+            >
+              <div
+                className={`w-[2px] h-full transition-colors ${
+                  resizingSide === 'left'
+                    ? 'bg-blue-600 dark:bg-blue-400'
+                    : 'bg-slate-300 dark:bg-[#232732] group-hover:bg-blue-500 dark:group-hover:bg-blue-400'
+                }`}
+              />
+              {/* Visible <-> Grip Pill on Center of Splitter */}
+              <div
+                className={`absolute z-20 px-1 py-1.5 rounded-md border text-[9px] font-mono leading-none flex flex-col items-center gap-0.5 shadow-xs transition-all ${
+                  resizingSide === 'left'
+                    ? 'bg-blue-600 border-blue-500 text-white scale-105'
+                    : 'bg-white dark:bg-[#181C26] border-slate-300 dark:border-[#2F3647] text-slate-500 dark:text-slate-300 group-hover:border-blue-500 group-hover:text-blue-600 dark:group-hover:text-blue-400'
+                }`}
+              >
+                <span>↔</span>
+              </div>
+            </div>
+
+            {/* Center Live Preview Frame (flex-1 min-w-0 automatically resizes when left/right splitters move) */}
+            <div
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                const paletteType = e.dataTransfer.getData('application/x-vz-block-type') as BlockType;
+                if (paletteType) {
+                  e.preventDefault();
+                  addBlock(paletteType);
+                }
+              }}
+              className={`${
+                mobileCanvasPane === 'preview' ? 'flex-1 block' : 'hidden lg:block lg:flex-1'
+              } min-w-0 bg-slate-100 dark:bg-[#080A0E] overflow-y-auto p-3 sm:p-6 space-y-3 sm:space-y-4`}
+            >
+              {activeCanvasBlocks.length === 0 &&
+                !(site.customCode?.enabled && site.customCode?.fullPageMode) && (
+                  <div
+                    className={`mx-auto ${frameWidthClass} p-4 rounded-xl border border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] flex flex-col sm:flex-row sm:items-center justify-between gap-3`}
+                  >
+                    <div>
+                      <div className="text-xs font-bold text-slate-900 dark:text-white">
+                        {activeSubPage
+                          ? `Kanvas /${activeSubPage.slug} Masih Kosong (0 Blok)`
+                          : lang === 'id'
+                            ? 'Kanvas Kosong DIY (0 Blok)'
+                            : 'Blank DIY Canvas (0 Blocks)'}
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                        {lang === 'id'
+                          ? 'Mulai susun halaman bebas dari nol: tambahkan blok visual, blok VZ Converter, atau kode HTML/CSS/JS murni.'
+                          : 'Compose freely from zero: add your first visual block, VZ Converter utility, or switch to pure HTML/CSS/JS.'}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => addBlock('hero')}
+                        className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>{lang === 'id' ? 'Blok Hero' : 'Hero Block'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => addBlock('file_converter')}
+                        className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-[#2A303E] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-blue-500 whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        + VZ Converter
+                      </button>
+                      {site.service === 'blog' && (
                         <button
                           type="button"
                           onClick={() => {
-                            setSelectedBlockId(block.id);
-                            setMobileCanvasPane('inspector');
+                            addBlock('blog_feed');
+                            setStudioTab('posts');
                           }}
-                          className="lg:hidden inline-flex items-center gap-1 px-2 py-1 rounded-md bg-blue-600/10 text-blue-700 dark:text-blue-300 text-[11px] font-semibold cursor-pointer"
+                          className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-[#2A303E] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-blue-500 whitespace-nowrap shrink-0 cursor-pointer"
                         >
-                          <Pencil className="w-3 h-3" />
-                          <span>Edit</span>
+                          {lang === 'id' ? 'Tulis Artikel Pertama' : 'Write First Post'}
                         </button>
-                        <div className="flex items-center gap-0.5">
-                          <button
-                            type="button"
-                            onClick={() => moveBlock(index, -1)}
-                            disabled={index === 0}
-                            aria-label={`Naikkan blok ${block.heading}`}
-                            className="p-1.5 lg:p-1 text-slate-500 hover:text-slate-900 dark:hover:text-white disabled:opacity-30 cursor-pointer"
-                          >
-                            <ArrowUp className="w-3 h-3" />
-                          </button>
+                      )}
+                      {site.service === 'business' && (
                         <button
                           type="button"
-                          onClick={() => moveBlock(index, 1)}
-                          disabled={index === activeCanvasBlocks.length - 1}
-                          aria-label={`Turunkan blok ${block.heading}`}
-                          className="p-1 text-slate-500 hover:text-slate-900 dark:hover:text-white disabled:opacity-30 cursor-pointer"
+                          onClick={() => {
+                            addBlock('catalog');
+                            setStudioTab('products');
+                          }}
+                          className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-[#2A303E] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-blue-500 whitespace-nowrap shrink-0 cursor-pointer"
                         >
-                          <ArrowDown className="w-3 h-3" />
+                          {lang === 'id' ? 'Tambah Produk Pertama' : 'Add First Product'}
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDuplicateBlock(index)}
-                          aria-label={`Duplikasi blok ${block.heading}`}
-                          className="p-1 text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer"
-                        >
-                          <Copy className="w-3 h-3" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateBlocks(
-                              activeCanvasBlocks.map((b) =>
-                                b.id === block.id ? { ...b, visible: !b.visible } : b
-                              )
-                            )
-                          }
-                          aria-label={block.visible ? 'Sembunyikan blok' : 'Tampilkan blok'}
-                          className="p-1 text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
-                        >
-                          {block.visible ? (
-                            <Eye className="w-3 h-3" />
-                          ) : (
-                            <EyeOff className="w-3 h-3" />
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateBlocks(activeCanvasBlocks.filter((b) => b.id !== block.id))
-                          }
-                          aria-label={`Hapus blok ${block.heading}`}
-                          className="p-1.5 lg:p-1 text-red-500 hover:text-red-700 cursor-pointer"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="pt-4 border-t border-slate-200 dark:border-[#232732] space-y-2">
-              <div className="flex items-center justify-between">
-                <h3 className="text-xs font-semibold text-slate-900 dark:text-white">
-                  {lang === 'id' ? 'Tambah Blok (Klik / Seret)' : 'Add Block (Click / Drag)'}
-                </h3>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                {BLOCK_TEMPLATES.map((tpl) => (
-                  <button
-                    key={tpl.type}
-                    type="button"
-                    draggable
-                    onDragStart={(e) => {
-                      e.dataTransfer.effectAllowed = 'copy';
-                      e.dataTransfer.setData('application/x-vz-block-type', tpl.type);
-                    }}
-                    onClick={() => {
-                      addBlock(tpl.type);
-                      setMobileCanvasPane('inspector');
-                    }}
-                    className="min-h-[42px] lg:min-h-0 px-2.5 py-2 rounded-lg border border-slate-200 dark:border-[#2A303E] text-xs lg:text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:border-blue-500 hover:text-blue-600 dark:hover:text-blue-400 inline-flex items-center gap-1.5 cursor-grab active:cursor-grabbing"
-                  >
-                    <Plus className="w-3.5 h-3.5 lg:w-3 lg:h-3 shrink-0" />
-                    <span className="truncate">{tpl.label}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {/* Center Live Preview Frame (also accepts dropped blocks from palette) */}
-          <div
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => {
-              const paletteType = e.dataTransfer.getData('application/x-vz-block-type') as BlockType;
-              if (paletteType) {
-                e.preventDefault();
-                addBlock(paletteType);
-              }
-            }}
-            className={`${
-              mobileCanvasPane === 'preview' ? 'flex-1 block' : 'hidden lg:block'
-            } min-w-0 bg-slate-100 dark:bg-[#080A0E] overflow-y-auto p-3 sm:p-6 space-y-3 sm:space-y-4`}
-          >
-            {activeCanvasBlocks.length === 0 &&
-              !(site.customCode?.enabled && site.customCode?.fullPageMode) && (
-                <div
-                  className={`mx-auto ${frameWidthClass} p-4 rounded-xl border border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] flex flex-col sm:flex-row sm:items-center justify-between gap-3`}
-                >
-                  <div>
-                    <div className="text-xs font-bold text-slate-900 dark:text-white">
-                      {activeSubPage
-                        ? `Kanvas /${activeSubPage.slug} Masih Kosong (0 Blok)`
-                        : lang === 'id'
-                          ? 'Kanvas Kosong DIY (0 Blok)'
-                          : 'Blank DIY Canvas (0 Blocks)'}
-                    </div>
-                    <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
-                      {lang === 'id'
-                        ? 'Mulai susun halaman bebas dari nol: tambahkan blok visual, blok VZ Converter, atau kode HTML/CSS/JS murni.'
-                        : 'Compose freely from zero: add your first visual block, VZ Converter utility, or switch to pure HTML/CSS/JS.'}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => addBlock('hero')}
-                      className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>{lang === 'id' ? 'Blok Hero' : 'Hero Block'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => addBlock('file_converter')}
-                      className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-[#2A303E] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-blue-500 whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      + VZ Converter
-                    </button>
-                    {site.service === 'blog' && (
+                      )}
                       <button
                         type="button"
-                        onClick={() => {
-                          addBlock('blog_feed');
-                          setStudioTab('posts');
-                        }}
-                        className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-[#2A303E] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-blue-500 whitespace-nowrap shrink-0 cursor-pointer"
+                        onClick={() => setStudioTab('code')}
+                        className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-[#2A303E] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-blue-500 inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
                       >
-                        {lang === 'id' ? 'Tulis Artikel Pertama' : 'Write First Post'}
+                        <Code2 className="w-3.5 h-3.5" />
+                        <span>{lang === 'id' ? 'Editor HTML/CSS/JS' : 'Code Studio'}</span>
                       </button>
-                    )}
-                    {site.service === 'business' && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          addBlock('catalog');
-                          setStudioTab('products');
-                        }}
-                        className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-[#2A303E] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-blue-500 whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        {lang === 'id' ? 'Tambah Produk Pertama' : 'Add First Product'}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setStudioTab('code')}
-                      className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-[#2A303E] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-blue-500 inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      <Code2 className="w-3.5 h-3.5" />
-                      <span>{lang === 'id' ? 'Editor HTML/CSS/JS' : 'Code Studio'}</span>
-                    </button>
+                    </div>
                   </div>
-                </div>
-              )}
+                )}
 
-            <div
-              className={`mx-auto transition-all duration-150 ${frameWidthClass} rounded-xl border border-slate-200 dark:border-[#232732] overflow-hidden shadow-xs`}
-            >
-              <TenantSiteRenderer
-                site={site}
-                compactFrame
-                forcedViewport={viewport}
-                initialPageSlug={activeSubPage?.slug ?? null}
-                onActivePageChange={(nextSlug) => {
-                  if (!nextSlug) {
-                    setActivePageId('home');
-                    setSelectedBlockId(site.blocks[0]?.id ?? '');
-                  } else {
-                    const found = sitePages.find(
-                      (p) => p.slug.toLowerCase() === nextSlug.toLowerCase()
-                    );
-                    if (found) {
-                      setActivePageId(found.id);
-                      setSelectedBlockId(found.blocks[0]?.id ?? '');
+              <div
+                className={`mx-auto transition-all duration-150 ${frameWidthClass} rounded-xl border border-slate-200 dark:border-[#232732] overflow-hidden shadow-xs`}
+              >
+                <TenantSiteRenderer
+                  site={site}
+                  compactFrame
+                  forcedViewport={viewport}
+                  initialPageSlug={activeSubPage?.slug ?? null}
+                  onActivePageChange={(nextSlug) => {
+                    if (!nextSlug) {
+                      setActivePageId('home');
+                      setSelectedBlockId(site.blocks[0]?.id ?? '');
+                    } else {
+                      const found = sitePages.find(
+                        (p) => p.slug.toLowerCase() === nextSlug.toLowerCase()
+                      );
+                      if (found) {
+                        setActivePageId(found.id);
+                        setSelectedBlockId(found.blocks[0]?.id ?? '');
+                      }
                     }
-                  }
-                }}
-              />
+                  }}
+                />
+              </div>
             </div>
-          </div>
 
-          {/* Right Inspector Panel */}
-          <div
-            className={`${
-              mobileCanvasPane === 'inspector' ? 'flex-1 lg:flex-none block' : 'hidden lg:block'
-            } lg:w-[290px] shrink-0 lg:border-l border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] overflow-y-auto p-3.5 sm:p-4 space-y-5`}
-          >
+            {/* RIGHT INTERACTIVE SPLITTER (<-> col-resize) */}
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label={
+                lang === 'id'
+                  ? 'Geser untuk mengubah lebar panel inspektor kanan (Klik ganda untuk reset)'
+                  : 'Drag to resize right inspector panel (Double-click to reset)'
+              }
+              aria-valuenow={rightPaneWidth}
+              aria-valuemin={240}
+              aria-valuemax={560}
+              tabIndex={0}
+              title={
+                lang === 'id'
+                  ? 'Seret ke kiri/kanan untuk ubah lebar panel inspektor (<->) · Klik 2x untuk reset'
+                  : 'Drag left/right to resize inspector panel (<->) · Double-click to reset'
+              }
+              onPointerDown={(e) => {
+                e.preventDefault();
+                dragOriginRef.current = {
+                  side: 'right',
+                  startX: e.clientX,
+                  startLeftW: leftPaneWidth,
+                  startRightW: rightPaneWidth,
+                };
+                setResizingSide('right');
+              }}
+              onDoubleClick={() => {
+                setRightPaneWidth(DEFAULT_RIGHT_PANE_WIDTH);
+                try {
+                  window.localStorage.setItem(
+                    'vz_studio_right_pane_w',
+                    String(DEFAULT_RIGHT_PANE_WIDTH)
+                  );
+                } catch {
+                  // ignore
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                  e.preventDefault();
+                  const delta = e.key === 'ArrowLeft' ? 16 : -16;
+                  const next = clampStudioPaneWidth(rightPaneWidth + delta, 'right', leftPaneWidth);
+                  setRightPaneWidth(next);
+                }
+              }}
+              className={`hidden lg:flex w-2.5 shrink-0 cursor-col-resize select-none items-center justify-center relative group transition-colors ${
+                resizingSide === 'right'
+                  ? 'bg-blue-600/20 dark:bg-blue-500/25'
+                  : 'bg-slate-200/70 dark:bg-[#1B1F2A] hover:bg-blue-500/20 dark:hover:bg-blue-500/25'
+              }`}
+            >
+              <div
+                className={`w-[2px] h-full transition-colors ${
+                  resizingSide === 'right'
+                    ? 'bg-blue-600 dark:bg-blue-400'
+                    : 'bg-slate-300 dark:bg-[#232732] group-hover:bg-blue-500 dark:group-hover:bg-blue-400'
+                }`}
+              />
+              {/* Visible <-> Grip Pill on Center of Splitter */}
+              <div
+                className={`absolute z-20 px-1 py-1.5 rounded-md border text-[9px] font-mono leading-none flex flex-col items-center gap-0.5 shadow-xs transition-all ${
+                  resizingSide === 'right'
+                    ? 'bg-blue-600 border-blue-500 text-white scale-105'
+                    : 'bg-white dark:bg-[#181C26] border-slate-300 dark:border-[#2F3647] text-slate-500 dark:text-slate-300 group-hover:border-blue-500 group-hover:text-blue-600 dark:group-hover:text-blue-400'
+                }`}
+              >
+                <span>↔</span>
+              </div>
+            </div>
+
+            {/* Right Inspector Panel (Resizable on Desktop) */}
+            <div
+              style={{
+                ['--vz-right-pane-w' as string]: `${rightPaneWidth}px`,
+              }}
+              className={`${
+                mobileCanvasPane === 'inspector' ? 'flex-1 lg:flex-none block' : 'hidden lg:block'
+              } w-full lg:w-[var(--vz-right-pane-w)] shrink-0 bg-white dark:bg-[#13161C] overflow-y-auto p-3.5 sm:p-4 space-y-5`}
+            >
             {selectedBlock ? (
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
@@ -3516,6 +3859,41 @@ export function VisualBuilder({
           onClose={() => setShowCollabModal(false)}
           onCollabUpdated={(nextCollab) => {
             onChangeSite({ ...site, collabShare: nextCollab });
+          }}
+        />
+      )}
+
+      {/* FLOATING HOVER BLOCK PREVIEW POPOVER (OUTSIDE SCROLL CONTAINER) */}
+      {studioTab === 'canvas' && hoveredBlockPreview && !modalPreviewBlockType && (
+        <BlockHoverPreviewPopover
+          lang={lang}
+          type={hoveredBlockPreview.type}
+          site={site}
+          anchorTop={hoveredBlockPreview.top}
+          anchorLeft={hoveredBlockPreview.left}
+          onMouseEnter={cancelHideHoverPreview}
+          onMouseLeave={scheduleHideHoverPreview}
+          onInsertBlock={(type) => {
+            setHoveredBlockPreview(null);
+            addBlock(type);
+          }}
+          onOpenFullPreview={(type) => {
+            setHoveredBlockPreview(null);
+            setModalPreviewBlockType(type);
+          }}
+        />
+      )}
+
+      {/* FULL 1:1 LIVE BLOCK PREVIEW MODAL */}
+      {modalPreviewBlockType && (
+        <BlockLivePreviewModal
+          lang={lang}
+          initialType={modalPreviewBlockType}
+          site={site}
+          activePageLabel={activeSubPage ? `/${activeSubPage.slug}` : 'Beranda /'}
+          onClose={() => setModalPreviewBlockType(null)}
+          onInsertBlock={(type) => {
+            addBlock(type);
           }}
         />
       )}
