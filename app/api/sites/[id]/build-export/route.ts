@@ -98,6 +98,7 @@ export async function POST(
                 )
               : site.customCode,
             blocks: Array.isArray(body.siteSnapshot.blocks) ? body.siteSnapshot.blocks : site.blocks,
+            pages: Array.isArray(body.siteSnapshot.pages) ? body.siteSnapshot.pages : site.pages,
             posts: Array.isArray(body.siteSnapshot.posts) ? body.siteSnapshot.posts : site.posts,
             products: Array.isArray(body.siteSnapshot.products)
               ? body.siteSnapshot.products

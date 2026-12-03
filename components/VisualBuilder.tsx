@@ -88,6 +88,7 @@ import { SiteAnalyticsPanel } from './SiteAnalyticsPanel';
 import { SiteOwnershipTransferPanel } from './SiteOwnershipTransferPanel';
 import { SitePaymentPanel } from './SitePaymentPanel';
 import { SubdomainAvailabilityStatus } from './SubdomainAvailabilityStatus';
+import { PageManagerBar } from './PageManagerBar';
 import { TemplatesThemesPanel } from './TemplatesThemesPanel';
 import { TenantSiteRenderer } from './TenantSiteRenderer';
 
@@ -150,6 +151,10 @@ const BLOCK_TEMPLATES: Array<{ type: BlockType; label: string }> = [
   { type: 'faq', label: 'FAQ Accordion' },
   { type: 'cta', label: 'Call to Action' },
   { type: 'richtext', label: 'Rich Text / MD' },
+  { type: 'custom_header', label: 'Custom Header & Menu' },
+  { type: 'custom_footer', label: 'Custom Footer Kolom' },
+  { type: 'page_directory', label: 'Direktori Halaman /$page' },
+  { type: 'file_converter', label: 'VZ Converter & Utility' },
   { type: 'flipbook', label: 'Flipbook 3D & Audio' },
   { type: 'quiz', label: 'Kuis Interaktif' },
   { type: 'booking', label: 'Booking & Lightbox' },
@@ -349,6 +354,58 @@ function createNewSiteBlock(type: BlockType, hostname: string): SiteBlock {
       ],
     };
   }
+  if (type === 'custom_header') {
+    return {
+      id: `blk_${stamp}_${rand}`,
+      type: 'custom_header',
+      visible: true,
+      eyebrow: 'CUSTOM HEADER & MENU',
+      heading: hostname,
+      subheading: 'Navigasi kustom dengan Hamburger, Titik 3, dan Dropdown',
+      navStyle: 'hybrid_responsive',
+      mobileTriggerStyle: 'hamburger',
+      ctaLabel: 'Hubungi Kami',
+      ctaHref: '#cta',
+    };
+  }
+  if (type === 'custom_footer') {
+    return {
+      id: `blk_${stamp}_${rand}`,
+      type: 'custom_footer',
+      visible: true,
+      eyebrow: 'CUSTOM FOOTER',
+      heading: hostname,
+      subheading: 'Footer multi-kolom dengan tautan cepat ke seluruh halaman /$page.',
+      body: `© ${new Date().getFullYear()} ${hostname}`,
+    };
+  }
+  if (type === 'page_directory') {
+    return {
+      id: `blk_${stamp}_${rand}`,
+      type: 'page_directory',
+      visible: true,
+      eyebrow: 'DIREKTORI HALAMAN',
+      heading: 'Jelajahi Semua Halaman & Layanan',
+      subheading:
+        'Akses cepat ke seluruh halaman multi-slug /$page yang tersedia di situs ini.',
+    };
+  }
+  if (type === 'file_converter') {
+    return {
+      id: `blk_${stamp}_${rand}`,
+      type: 'file_converter',
+      visible: true,
+      eyebrow: 'VZ CONVERTER · UTILITY BLOCK',
+      heading: 'Konverter Berkas & Utilitas Instan',
+      subheading:
+        'Konversi Gambar (PNG/JPG/WEBP), CSV↔JSON, Markdown→HTML, Base64, dan SHA-256 langsung di browser atau sambungkan ke Worker VZ Converter.',
+      converterMode: 'auto_hybrid',
+      converterSourceFormat: 'PNG',
+      converterTargetFormat: 'WEBP',
+      converterLockPreset: false,
+      converterMaxFileMb: 25,
+    };
+  }
   return {
     id: `blk_${stamp}_${rand}`,
     type,
@@ -471,6 +528,7 @@ export function VisualBuilder({
     onStudioTabChange?.(next);
   };
   const [initialSavedHostname] = useState<string>(site.hostname);
+  const [activePageId, setActivePageId] = useState<'home' | string>('home');
   const [selectedBlockId, setSelectedBlockId] = useState<string>(site.blocks[0]?.id ?? '');
   const [viewport, setViewport] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
   const [mobileCanvasPane, setMobileCanvasPane] = useState<'preview' | 'layers' | 'inspector'>(
@@ -695,8 +753,17 @@ export function VisualBuilder({
     });
   };
 
+  const sitePages = site.pages ?? [];
+  const activeSubPage =
+    activePageId === 'home'
+      ? null
+      : sitePages.find((p) => p.id === activePageId) ?? null;
+  const activeCanvasBlocks = activeSubPage ? activeSubPage.blocks : site.blocks;
+
   const selectedBlock =
-    site.blocks.find((b) => b.id === selectedBlockId) ?? site.blocks[0] ?? null;
+    activeCanvasBlocks.find((b) => b.id === selectedBlockId) ??
+    activeCanvasBlocks[0] ??
+    null;
 
   const domainRules = getAllowedDomainsForService(site.service, site.accountMode);
   const blogLimitCfg = getEffectiveBlogLimitConfig(site);
@@ -716,6 +783,15 @@ export function VisualBuilder({
   };
 
   const updateBlocks = (nextBlocks: SiteBlock[]) => {
+    if (activeSubPage) {
+      const nextPages = sitePages.map((pg) =>
+        pg.id === activeSubPage.id
+          ? { ...pg, blocks: nextBlocks, updatedAt: new Date().toISOString() }
+          : pg
+      );
+      applyGuardedSiteChange({ ...site, pages: nextPages });
+      return;
+    }
     applyGuardedSiteChange({ ...site, blocks: nextBlocks });
   };
 
@@ -725,7 +801,7 @@ export function VisualBuilder({
       return;
     }
     const newBlock = createNewSiteBlock(type, site.hostname);
-    const nextBlocks = [...site.blocks];
+    const nextBlocks = [...activeCanvasBlocks];
     if (typeof insertAt === 'number' && insertAt >= 0 && insertAt <= nextBlocks.length) {
       nextBlocks.splice(insertAt, 0, newBlock);
     } else {
@@ -737,12 +813,12 @@ export function VisualBuilder({
 
   const moveBlock = (index: number, delta: -1 | 1) => {
     const target = index + delta;
-    if (target < 0 || target >= site.blocks.length) return;
-    updateBlocks(reorderBlocks(site.blocks, index, target));
+    if (target < 0 || target >= activeCanvasBlocks.length) return;
+    updateBlocks(reorderBlocks(activeCanvasBlocks, index, target));
   };
 
   const handleDuplicateBlock = (index: number) => {
-    const res = duplicateBlockAt(site.blocks, index);
+    const res = duplicateBlockAt(activeCanvasBlocks, index);
     updateBlocks(res.blocks);
     if (res.duplicatedId) {
       setSelectedBlockId(res.duplicatedId);
@@ -752,7 +828,7 @@ export function VisualBuilder({
   const updateSelectedBlock = (patch: Partial<SiteBlock>) => {
     if (!selectedBlock) return;
     updateBlocks(
-      site.blocks.map((b) => (b.id === selectedBlock.id ? { ...b, ...patch } : b))
+      activeCanvasBlocks.map((b) => (b.id === selectedBlock.id ? { ...b, ...patch } : b))
     );
   };
 
@@ -1179,6 +1255,24 @@ export function VisualBuilder({
       {/* STUDIO TAB 1: VISUAL CANVAS WITH DRAG-AND-DROP (MOBILE 3-PANE SWITCHER + DESKTOP 3-COLUMN) */}
       {studioTab === 'canvas' && (
         <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+          {/* Multi-Page /$page Manager Bar (Switch active canvas between Beranda / and any /$page) */}
+          <PageManagerBar
+            lang={lang}
+            site={site}
+            activePageId={activeSubPage ? activeSubPage.id : 'home'}
+            onSelectPageId={(nextId) => {
+              setActivePageId(nextId);
+              const nextBlocks =
+                nextId === 'home'
+                  ? site.blocks
+                  : sitePages.find((p) => p.id === nextId)?.blocks ?? [];
+              setSelectedBlockId(nextBlocks[0]?.id ?? '');
+            }}
+            onChangePages={(nextPages) => applyGuardedSiteChange({ ...site, pages: nextPages })}
+            onNotify={onNotify}
+            readOnly={readOnly}
+          />
+
           {/* Mobile / Tablet Pane Switcher so Preview, Block Layers, and Inspector each get 100% canvas area */}
           <div
             role="tablist"
@@ -1188,7 +1282,7 @@ export function VisualBuilder({
             {(
               [
                 ['preview', Eye, lang === 'id' ? 'Kanvas' : 'Canvas'],
-                ['layers', Layers, `${lang === 'id' ? 'Blok' : 'Blocks'} (${site.blocks.length})`],
+                ['layers', Layers, `${lang === 'id' ? 'Blok' : 'Blocks'} (${activeCanvasBlocks.length})`],
                 ['inspector', SlidersHorizontal, lang === 'id' ? 'Edit & Tema' : 'Edit & Theme'],
               ] as const
             ).map(([paneKey, Icon, label]) => (
@@ -1219,16 +1313,18 @@ export function VisualBuilder({
             >
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="text-xs font-semibold text-slate-900 dark:text-white">
-                  {lang === 'id'
-                    ? `Struktur Blok (${site.blocks.length})`
-                    : `Block Layers (${site.blocks.length})`}
+                <h3 className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                  {activeSubPage
+                    ? `Blok /${activeSubPage.slug} (${activeCanvasBlocks.length})`
+                    : lang === 'id'
+                      ? `Struktur Blok (${activeCanvasBlocks.length})`
+                      : `Block Layers (${activeCanvasBlocks.length})`}
                 </h3>
-                <span className="text-[10px] font-mono text-slate-400">Drag &amp; Drop</span>
+                <span className="text-[10px] font-mono text-slate-400 shrink-0">Drag &amp; Drop</span>
               </div>
 
               <div className="space-y-1.5">
-                {site.blocks.map((block, index) => {
+                {activeCanvasBlocks.map((block, index) => {
                   const selected = selectedBlock?.id === block.id;
                   const isDropTarget =
                     dragOverBlockIndex === index &&
@@ -1262,7 +1358,7 @@ export function VisualBuilder({
                         if (paletteType) {
                           addBlock(paletteType, index);
                         } else if (draggedBlockIndex !== null && draggedBlockIndex !== index) {
-                          updateBlocks(reorderBlocks(site.blocks, draggedBlockIndex, index));
+                          updateBlocks(reorderBlocks(activeCanvasBlocks, draggedBlockIndex, index));
                         }
                         setDraggedBlockIndex(null);
                         setDragOverBlockIndex(null);
@@ -1324,7 +1420,7 @@ export function VisualBuilder({
                         <button
                           type="button"
                           onClick={() => moveBlock(index, 1)}
-                          disabled={index === site.blocks.length - 1}
+                          disabled={index === activeCanvasBlocks.length - 1}
                           aria-label={`Turunkan blok ${block.heading}`}
                           className="p-1 text-slate-500 hover:text-slate-900 dark:hover:text-white disabled:opacity-30 cursor-pointer"
                         >
@@ -1342,7 +1438,7 @@ export function VisualBuilder({
                           type="button"
                           onClick={() =>
                             updateBlocks(
-                              site.blocks.map((b) =>
+                              activeCanvasBlocks.map((b) =>
                                 b.id === block.id ? { ...b, visible: !b.visible } : b
                               )
                             )
@@ -1359,7 +1455,7 @@ export function VisualBuilder({
                         <button
                           type="button"
                           onClick={() =>
-                            updateBlocks(site.blocks.filter((b) => b.id !== block.id))
+                            updateBlocks(activeCanvasBlocks.filter((b) => b.id !== block.id))
                           }
                           aria-label={`Hapus blok ${block.heading}`}
                           className="p-1.5 lg:p-1 text-red-500 hover:text-red-700 cursor-pointer"
@@ -1418,21 +1514,23 @@ export function VisualBuilder({
               mobileCanvasPane === 'preview' ? 'flex-1 block' : 'hidden lg:block'
             } min-w-0 bg-slate-100 dark:bg-[#080A0E] overflow-y-auto p-3 sm:p-6 space-y-3 sm:space-y-4`}
           >
-            {site.blocks.length === 0 &&
+            {activeCanvasBlocks.length === 0 &&
               !(site.customCode?.enabled && site.customCode?.fullPageMode) && (
                 <div
                   className={`mx-auto ${frameWidthClass} p-4 rounded-xl border border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] flex flex-col sm:flex-row sm:items-center justify-between gap-3`}
                 >
                   <div>
                     <div className="text-xs font-bold text-slate-900 dark:text-white">
-                      {lang === 'id'
-                        ? 'Kanvas Kosong DIY (0 Blok)'
-                        : 'Blank DIY Canvas (0 Blocks)'}
+                      {activeSubPage
+                        ? `Kanvas /${activeSubPage.slug} Masih Kosong (0 Blok)`
+                        : lang === 'id'
+                          ? 'Kanvas Kosong DIY (0 Blok)'
+                          : 'Blank DIY Canvas (0 Blocks)'}
                     </div>
                     <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
                       {lang === 'id'
-                        ? 'Mulai susun halaman bebas dari nol: tambahkan blok visual, tulis kode HTML/CSS/JS murni, atau tambah konten perdana.'
-                        : 'Compose freely from zero: add your first visual block, switch to pure HTML/CSS/JS, or publish your first item.'}
+                        ? 'Mulai susun halaman bebas dari nol: tambahkan blok visual, blok VZ Converter, atau kode HTML/CSS/JS murni.'
+                        : 'Compose freely from zero: add your first visual block, VZ Converter utility, or switch to pure HTML/CSS/JS.'}
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1443,6 +1541,13 @@ export function VisualBuilder({
                     >
                       <Plus className="w-3.5 h-3.5" />
                       <span>{lang === 'id' ? 'Blok Hero' : 'Hero Block'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => addBlock('file_converter')}
+                      className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-[#2A303E] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-blue-500 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      + VZ Converter
                     </button>
                     {site.service === 'blog' && (
                       <button
@@ -1483,7 +1588,26 @@ export function VisualBuilder({
             <div
               className={`mx-auto transition-all duration-150 ${frameWidthClass} rounded-xl border border-slate-200 dark:border-[#232732] overflow-hidden shadow-xs`}
             >
-              <TenantSiteRenderer site={site} compactFrame />
+              <TenantSiteRenderer
+                site={site}
+                compactFrame
+                forcedViewport={viewport}
+                initialPageSlug={activeSubPage?.slug ?? null}
+                onActivePageChange={(nextSlug) => {
+                  if (!nextSlug) {
+                    setActivePageId('home');
+                    setSelectedBlockId(site.blocks[0]?.id ?? '');
+                  } else {
+                    const found = sitePages.find(
+                      (p) => p.slug.toLowerCase() === nextSlug.toLowerCase()
+                    );
+                    if (found) {
+                      setActivePageId(found.id);
+                      setSelectedBlockId(found.blocks[0]?.id ?? '');
+                    }
+                  }
+                }}
+              />
             </div>
           </div>
 
@@ -1583,7 +1707,9 @@ export function VisualBuilder({
                   </div>
                 )}
 
-                {(selectedBlock.type === 'hero' || selectedBlock.type === 'cta') && (
+                {(selectedBlock.type === 'hero' ||
+                  selectedBlock.type === 'cta' ||
+                  selectedBlock.type === 'custom_header') && (
                   <div className="grid grid-cols-2 gap-2">
                     <div>
                       <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
@@ -1604,6 +1730,144 @@ export function VisualBuilder({
                         type="text"
                         value={selectedBlock.ctaHref ?? ''}
                         onChange={(e) => updateSelectedBlock({ ctaHref: e.target.value })}
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-xs text-slate-900 dark:text-white"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {selectedBlock.type === 'custom_header' && (
+                  <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-[#232732]">
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                        Gaya Menu Navigasi Blok
+                      </label>
+                      <select
+                        value={selectedBlock.navStyle ?? 'hybrid_responsive'}
+                        onChange={(e) =>
+                          updateSelectedBlock({
+                            navStyle: e.target.value as
+                              | 'hybrid_responsive'
+                              | 'inline_dropdown'
+                              | 'hamburger'
+                              | 'kebab_dots',
+                          })
+                        }
+                        className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
+                      >
+                        <option value="hybrid_responsive">Hibrida (Baris Desktop + Mobile)</option>
+                        <option value="inline_dropdown">Baris &amp; Dropdown Bertingkat</option>
+                        <option value="hamburger">Hamburger (Garis 3)</option>
+                        <option value="kebab_dots">Kebab (Titik 3)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                        Tombol Pemicu Mobile
+                      </label>
+                      <select
+                        value={selectedBlock.mobileTriggerStyle ?? 'hamburger'}
+                        onChange={(e) =>
+                          updateSelectedBlock({
+                            mobileTriggerStyle: e.target.value as
+                              | 'hamburger'
+                              | 'kebab_dots'
+                              | 'both',
+                          })
+                        }
+                        className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
+                      >
+                        <option value="hamburger">Hamburger (Garis 3)</option>
+                        <option value="kebab_dots">Kebab (Titik 3)</option>
+                        <option value="both">Keduanya (Garis 3 + Titik 3)</option>
+                      </select>
+                    </div>
+                  </div>
+                )}
+
+                {selectedBlock.type === 'custom_footer' && (
+                  <div className="pt-2 border-t border-slate-200 dark:border-[#232732]">
+                    <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                      Teks Hak Cipta / Baris Bawah Footer
+                    </label>
+                    <input
+                      type="text"
+                      value={selectedBlock.body ?? ''}
+                      onChange={(e) => updateSelectedBlock({ body: e.target.value })}
+                      placeholder="© 2026 Nama Brand Anda"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
+                    />
+                  </div>
+                )}
+
+                {selectedBlock.type === 'file_converter' && (
+                  <div className="space-y-2.5 pt-2 border-t border-slate-200 dark:border-[#232732]">
+                    <div className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                      Konfigurasi VZ Converter &amp; Utility
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                          Format Asal Default
+                        </label>
+                        <select
+                          value={selectedBlock.converterSourceFormat ?? 'PNG'}
+                          onChange={(e) =>
+                            updateSelectedBlock({ converterSourceFormat: e.target.value })
+                          }
+                          className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-xs"
+                        >
+                          {['PNG', 'JPG', 'WEBP', 'CSV', 'JSON', 'MARKDOWN', 'HTML', 'BASE64', 'DOCX', 'PDF', 'MP4'].map(
+                            (fmt) => (
+                              <option key={fmt} value={fmt}>
+                                {fmt}
+                              </option>
+                            )
+                          )}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                          Format Tujuan Default
+                        </label>
+                        <select
+                          value={selectedBlock.converterTargetFormat ?? 'WEBP'}
+                          onChange={(e) =>
+                            updateSelectedBlock({ converterTargetFormat: e.target.value })
+                          }
+                          className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-xs"
+                        >
+                          {['WEBP', 'PNG', 'JPG', 'JSON', 'CSV', 'HTML', 'TXT', 'BASE64', 'SHA-256', 'PDF', 'DOCX', 'MP3'].map(
+                            (fmt) => (
+                              <option key={fmt} value={fmt}>
+                                {fmt}
+                              </option>
+                            )
+                          )}
+                        </select>
+                      </div>
+                    </div>
+                    <label className="inline-flex items-center gap-2 text-[11px] text-slate-700 dark:text-slate-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(selectedBlock.converterLockPreset)}
+                        onChange={(e) =>
+                          updateSelectedBlock({ converterLockPreset: e.target.checked })
+                        }
+                      />
+                      <span>Kunci pasangan format (untuk halaman SEO /$page spesifik)</span>
+                    </label>
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                        Endpoint Cloud Worker / Container (Opsional, Tier 2/3)
+                      </label>
+                      <input
+                        type="text"
+                        value={selectedBlock.converterApiEndpoint ?? ''}
+                        onChange={(e) =>
+                          updateSelectedBlock({ converterApiEndpoint: e.target.value })
+                        }
+                        placeholder="https://api-converter.domainanda.com/convert"
                         className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-xs text-slate-900 dark:text-white"
                       />
                     </div>

@@ -102,6 +102,11 @@ export function sanitizeSiteForPublicView(
     collabShare: undefined,
     ownershipTransfer: undefined,
     deletedBy: undefined,
+    pages: Array.isArray(site.pages)
+      ? allowDraftContent
+        ? site.pages
+        : site.pages.filter((p) => p.status === 'published')
+      : undefined,
     posts: allowDraftContent
       ? site.posts
       : site.posts.filter((p) => p.status === 'published'),

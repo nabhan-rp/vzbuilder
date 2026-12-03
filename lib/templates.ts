@@ -13,6 +13,16 @@ import {
   EXPANDED_BUSINESS_TEMPLATES,
   normalizeTemplateCategory,
 } from './expandedTemplates';
+import {
+  DEFAULT_HEADER_CTA,
+  DEFAULT_MOBILE_BOTTOM_DECK,
+  sanitizeFooterColumns,
+  sanitizeHeaderCta,
+  sanitizeHeaderNavStyle,
+  sanitizeMobileBottomDeck,
+  sanitizeMobileTriggerStyle,
+  sanitizeNavLinks,
+} from './sitePagesEngine';
 import type {
   AdvancedDesignConfig,
   BlogLayoutStyle,
@@ -250,6 +260,11 @@ export const DEFAULT_ADVANCED_DESIGN: AdvancedDesignConfig = {
   faviconUrl: '',
   ogImageUrl: '',
   customNavLinks: [],
+  headerNavStyle: 'hybrid_responsive',
+  mobileTriggerStyle: 'hamburger',
+  headerCta: { ...DEFAULT_HEADER_CTA },
+  mobileBottomDeck: { ...DEFAULT_MOBILE_BOTTOM_DECK },
+  footerColumns: [],
   showSiteHeader: true,
   showSiteFooter: true,
 };
@@ -284,18 +299,7 @@ export function sanitizeAdvancedDesign(
 ): AdvancedDesignConfig {
   if (!input) return { ...fallback };
   const rawLinks = Array.isArray(input.customNavLinks)
-    ? input.customNavLinks
-        .filter((l) => l && typeof l.label === 'string' && typeof l.href === 'string')
-        .slice(0, 6)
-        .map((l, idx) => ({
-          id:
-            typeof l.id === 'string' && l.id.trim()
-              ? l.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32)
-              : `nav_${idx + 1}`,
-          label: l.label.trim().slice(0, 32),
-          href: sanitizeSafeAssetOrHref(l.href, true) || '#',
-        }))
-        .filter((l) => l.label.length > 0)
+    ? sanitizeNavLinks(input.customNavLinks, 10, 0)
     : fallback.customNavLinks;
 
   const rawSwatches = Array.isArray(input.customSwatches)
@@ -381,6 +385,29 @@ export function sanitizeAdvancedDesign(
         ? sanitizeSafeAssetOrHref(input.ogImageUrl, true)
         : fallback.ogImageUrl,
     customNavLinks: rawLinks,
+    headerNavStyle:
+      input.headerNavStyle !== undefined
+        ? sanitizeHeaderNavStyle(input.headerNavStyle, fallback.headerNavStyle ?? 'hybrid_responsive')
+        : (fallback.headerNavStyle ?? 'hybrid_responsive'),
+    mobileTriggerStyle:
+      input.mobileTriggerStyle !== undefined
+        ? sanitizeMobileTriggerStyle(input.mobileTriggerStyle, fallback.mobileTriggerStyle ?? 'hamburger')
+        : (fallback.mobileTriggerStyle ?? 'hamburger'),
+    headerCta:
+      input.headerCta !== undefined
+        ? sanitizeHeaderCta(input.headerCta, fallback.headerCta ?? DEFAULT_HEADER_CTA)
+        : (fallback.headerCta ?? { ...DEFAULT_HEADER_CTA }),
+    mobileBottomDeck:
+      input.mobileBottomDeck !== undefined
+        ? sanitizeMobileBottomDeck(
+            input.mobileBottomDeck,
+            fallback.mobileBottomDeck ?? DEFAULT_MOBILE_BOTTOM_DECK
+          )
+        : (fallback.mobileBottomDeck ?? { ...DEFAULT_MOBILE_BOTTOM_DECK }),
+    footerColumns:
+      input.footerColumns !== undefined
+        ? sanitizeFooterColumns(input.footerColumns)
+        : (fallback.footerColumns ?? []),
     showSiteHeader:
       typeof input.showSiteHeader === 'boolean'
         ? input.showSiteHeader

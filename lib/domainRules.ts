@@ -954,6 +954,14 @@ export function buildTenantSitemapXml(site: SiteProject): string {
     { loc: `${baseUrl}/`, lastmod: site.updatedAt.slice(0, 10), priority: '1.0' },
   ];
 
+  for (const page of (site.pages ?? []).filter((p) => p.status === 'published')) {
+    urls.push({
+      loc: `${baseUrl}/${encodeURIComponent(page.slug)}`,
+      lastmod: (page.updatedAt || site.updatedAt).slice(0, 10),
+      priority: '0.9',
+    });
+  }
+
   for (const post of site.posts.filter((p) => p.status === 'published')) {
     urls.push({
       loc: `${baseUrl}/post/${encodeURIComponent(post.slug)}`,

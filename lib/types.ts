@@ -32,7 +32,11 @@ export type BlockType =
   | 'booking'
   | 'calendar_downloads'
   | 'member_card'
-  | 'hybrid_map';
+  | 'hybrid_map'
+  | 'custom_header'
+  | 'custom_footer'
+  | 'page_directory'
+  | 'file_converter';
 
 export type FlipbookTransitionStyle = 'curl' | 'fade' | 'zoom' | 'slide';
 export type FlipbookSoundEffect = 'paper-crisp' | 'wood-tap' | 'chime-soft' | 'silent';
@@ -283,6 +287,18 @@ export interface SiteBlock {
   memberCardDefaultRole?: string;
   hybridMapDefaultLayer?: 'real' | 'fictional';
   mapMode?: 'hybrid' | 'store_locator' | 'community_atlas' | string;
+  // Custom Header / Footer / Navigation block options
+  navStyle?: HeaderNavStyle;
+  mobileTriggerStyle?: MobileNavTriggerStyle;
+  navLinks?: CustomNavLink[];
+  footerColumns?: SiteFooterColumn[];
+  // VZ Converter & Tool Utility block options
+  converterMode?: 'auto_hybrid' | 'image' | 'data_text' | 'document_api';
+  converterSourceFormat?: string;
+  converterTargetFormat?: string;
+  converterLockPreset?: boolean;
+  converterApiEndpoint?: string;
+  converterMaxFileMb?: number;
   items?: SiteBlockItem[];
 }
 
@@ -361,10 +377,72 @@ export interface BlogTemplateSettings {
   showRssButton: boolean;
 }
 
+export type HeaderNavStyle =
+  | 'hybrid_responsive'
+  | 'inline_dropdown'
+  | 'hamburger'
+  | 'kebab_dots';
+
+export type MobileNavTriggerStyle = 'hamburger' | 'kebab_dots' | 'both';
+
+export type MobileBottomDeckStyle = 'docked_bar' | 'floating_pill';
+
+export type NavMenuIconName =
+  | 'home'
+  | 'file'
+  | 'grid'
+  | 'sparkles'
+  | 'wand'
+  | 'layers'
+  | 'mail'
+  | 'phone'
+  | 'globe'
+  | 'book'
+  | 'bag'
+  | 'compass';
+
 export interface CustomNavLink {
   id: string;
   label: string;
   href: string;
+  iconName?: NavMenuIconName;
+  badge?: string;
+  openInNewTab?: boolean;
+  children?: CustomNavLink[];
+}
+
+export interface SiteFooterColumn {
+  id: string;
+  title: string;
+  links: CustomNavLink[];
+}
+
+export interface HeaderCtaConfig {
+  enabled: boolean;
+  label: string;
+  href: string;
+  openInNewTab?: boolean;
+}
+
+export interface MobileBottomDeckConfig {
+  enabled: boolean;
+  style: MobileBottomDeckStyle;
+  showLabels: boolean;
+  items: CustomNavLink[];
+}
+
+export interface SiteSubPage {
+  id: string;
+  slug: string;
+  title: string;
+  description?: string;
+  status: 'published' | 'draft';
+  iconName?: NavMenuIconName;
+  showInHeader?: boolean;
+  showInFooter?: boolean;
+  showInMobileBar?: boolean;
+  blocks: SiteBlock[];
+  updatedAt: string;
 }
 
 export interface AdvancedDesignConfig {
@@ -382,6 +460,11 @@ export interface AdvancedDesignConfig {
   fontScale: 'compact' | 'normal' | 'relaxed';
   sectionSpacing: 'compact' | 'comfortable' | 'airy';
   customNavLinks: CustomNavLink[];
+  headerNavStyle?: HeaderNavStyle;
+  mobileTriggerStyle?: MobileNavTriggerStyle;
+  headerCta?: HeaderCtaConfig;
+  mobileBottomDeck?: MobileBottomDeckConfig;
+  footerColumns?: SiteFooterColumn[];
   customFooterText: string;
   faviconUrl?: string;
   ogImageUrl?: string;
@@ -1048,6 +1131,7 @@ export interface SiteProject {
   githubSync?: SiteGitHubSyncConfig;
   theme: SiteThemeConfig;
   blocks: SiteBlock[];
+  pages?: SiteSubPage[];
   posts: BlogPost[];
   products: MarketplaceProduct[];
   webhookEnabled: boolean;

@@ -15,6 +15,7 @@ export type VirtualFileLanguage = 'html' | 'css' | 'js' | 'markdown' | 'manifest
 
 export type VirtualFileOrigin =
   | 'page_index'
+  | 'sub_page'
   | 'block_section'
   | 'theme_styles'
   | 'custom_script'
@@ -35,6 +36,7 @@ export interface SiteVirtualFileNode {
   isModified: boolean;
   byteSize: number;
   blockId?: string;
+  pageId?: string;
   postId?: string;
   productId?: string;
 }
@@ -302,6 +304,7 @@ function buildManifestText(site: SiteProject, mediaCount: number): string {
       editMode: resolveSiteCodeEditMode(site),
       counts: {
         blocks: site.blocks.length,
+        pages: (site.pages ?? []).length,
         posts: site.posts.length,
         products: site.products.length,
         media: mediaCount,
@@ -362,6 +365,33 @@ export function buildSiteVirtualFileTree(
       code.html.trim() || typeof overrides['src/pages/index.html'] === 'string'
     ),
   });
+
+  // 1b. Standalone Multi-Page Sub-Pages (`src/pages/$slug.html`)
+  for (const subPage of site.pages ?? []) {
+    const cleanPageSlug =
+      subPage.slug.toLowerCase().replace(/[^a-z0-9-_]/g, '-').slice(0, 60) || subPage.id;
+    if (cleanPageSlug === 'index') continue;
+    const subPath = `src/pages/${cleanPageSlug}.html`;
+    builtInPaths.add(subPath);
+    const hasOverride = typeof overrides[subPath] === 'string';
+    const synthesizedSubHtml = [
+      `<!-- @vz-subpage:id=${subPage.id} slug=${cleanPageSlug} status=${subPage.status} -->`,
+      `<main data-vz-page-slug="${escapeHtmlAttr(cleanPageSlug)}" data-vz-page-title="${escapeHtmlAttr(subPage.title)}">`,
+      subPage.blocks.length > 0
+        ? subPage.blocks.map((blk, bIdx) => serializeBlockToVirtualHtml(blk, bIdx)).join('\n\n')
+        : `  <section class="vz-section"><h1 class="vz-heading">${escapeHtmlBody(subPage.title)}</h1><p class="vz-subheading">${escapeHtmlBody(subPage.description || '')}</p></section>`,
+      '</main>',
+    ].join('\n');
+    pushFile({
+      path: subPath,
+      language: 'html',
+      origin: 'sub_page',
+      content: hasOverride ? overrides[subPath] : synthesizedSubHtml,
+      readOnly: false,
+      isModified: hasOverride,
+      pageId: subPage.id,
+    });
+  }
 
   // 2. Live Block Component Files (visible in visual_blocks & hybrid_tree modes)
   if (editMode !== 'pure_code') {
@@ -703,6 +733,61 @@ export function applyVirtualFileEditToSite(
         editMode: hasCustomCode ? 'hybrid_tree' : 'visual_blocks',
         html: nextCustomHtml,
         fileOverrides: nextOverrides,
+      },
+      updatedAt: nowIso,
+    };
+  }
+
+  // 2b. Standalone Multi-Page Sub-Page (`src/pages/$slug.html`) -> 2-way sync into site.pages
+  if (
+    cleanPath.startsWith('src/pages/') &&
+    cleanPath.endsWith('.html') &&
+    cleanPath !== 'src/pages/index.html'
+  ) {
+    const slugFromPath = cleanPath
+      .replace(/^src\/pages\//, '')
+      .replace(/\.html$/, '')
+      .toLowerCase();
+
+    const sectionRegex =
+      /<section[^>]*data-vz-block-id=["']([^"']+)["'][^>]*>[\s\S]*?<\/section>/gi;
+    let secMatch: RegExpExecArray | null;
+    const patchedById = new Map<string, string>();
+    while ((secMatch = sectionRegex.exec(nextContent)) !== null) {
+      patchedById.set(secMatch[1], secMatch[0]);
+    }
+    const titleAttrMatch = /data-vz-page-title=["']([^"']+)["']/i.exec(nextContent);
+
+    const existingPages = site.pages ?? [];
+    const matchedIdx = existingPages.findIndex((p) => p.slug.toLowerCase() === slugFromPath);
+    const nextPages =
+      matchedIdx >= 0
+        ? existingPages.map((page, i) => {
+            if (i !== matchedIdx) return page;
+            return {
+              ...page,
+              title: titleAttrMatch ? unescapeHtmlBody(titleAttrMatch[1].trim()) : page.title,
+              blocks:
+                patchedById.size > 0
+                  ? page.blocks.map((blk) => {
+                      const frag = patchedById.get(blk.id);
+                      return frag ? applyHtmlFragmentToBlock(blk, frag) : blk;
+                    })
+                  : page.blocks,
+              updatedAt: nowIso,
+            };
+          })
+        : existingPages;
+
+    return {
+      ...site,
+      pages: nextPages,
+      customCode: {
+        ...prevCode,
+        fileOverrides: {
+          ...baseOverrides,
+          [cleanPath]: nextContent.slice(0, 30_000),
+        },
       },
       updatedAt: nowIso,
     };

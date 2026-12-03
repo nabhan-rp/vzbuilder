@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type MouseEvent } from 'react';
 import {
   ArrowLeft,
   BookOpen,
@@ -26,6 +26,11 @@ import {
   type InlineMarkdownToken,
 } from '@/lib/safeMarkdown';
 import {
+  DEFAULT_MOBILE_BOTTOM_DECK,
+  resolveEffectiveHeaderNavLinks,
+  resolveInternalPageNavigationTarget,
+} from '@/lib/sitePagesEngine';
+import {
   DEFAULT_ADVANCED_DESIGN,
   resolveBlogSettings,
   resolveBuilderSettings,
@@ -43,6 +48,14 @@ import {
   renderOptionalInteractiveBlock,
   SitePublicOptInWidgets,
 } from './SiteInteractiveAddonsRenderer';
+import {
+  CustomHeaderBlockView,
+  FileConverterBlockView,
+  PageDirectoryBlockView,
+  SiteCustomFooterView,
+  SiteMobileBottomDeck,
+  SiteNavigationHeader,
+} from './SiteNavigationAndConverterBlocks';
 import type {
   AdSlotPlacement,
   AnalyticsEventRecord,
@@ -64,6 +77,9 @@ interface TenantSiteRendererProps {
   site: SiteProject;
   compactFrame?: boolean;
   initialPostSlug?: string;
+  initialPageSlug?: string | null;
+  forcedViewport?: 'desktop' | 'tablet' | 'mobile';
+  onActivePageChange?: (slug: string | null) => void;
   onExitPreview?: () => void;
 }
 
@@ -268,10 +284,14 @@ export function TenantSiteRenderer({
   site,
   compactFrame = false,
   initialPostSlug,
+  initialPageSlug,
+  forcedViewport,
+  onActivePageChange,
   onExitPreview,
 }: TenantSiteRendererProps) {
   const publishedPosts = site.posts.filter((p) => p.status === 'published');
   const activeProducts = site.products.filter((p) => p.status === 'active');
+  const allSitePages = site.pages ?? [];
 
   const [activePost, setActivePost] = useState<BlogPost | null>(() => {
     if (!initialPostSlug) return null;
@@ -283,6 +303,23 @@ export function TenantSiteRenderer({
       ) ?? null
     );
   });
+  const [internalPageSlug, setInternalPageSlug] = useState<string | null>(
+    () => (initialPageSlug ? initialPageSlug.trim().replace(/^\/+|\/+$/g, '') : null)
+  );
+  const [prevInitialPageSlug, setPrevInitialPageSlug] = useState<string | null | undefined>(
+    initialPageSlug
+  );
+  if (initialPageSlug !== prevInitialPageSlug) {
+    setPrevInitialPageSlug(initialPageSlug);
+    setInternalPageSlug(
+      initialPageSlug ? initialPageSlug.trim().replace(/^\/+|\/+$/g, '') : null
+    );
+  }
+  const activePageSlug = internalPageSlug;
+  const activeSubPage = activePageSlug
+    ? allSitePages.find((p) => p.slug.toLowerCase() === activePageSlug.toLowerCase()) ?? null
+    : null;
+
   const [selectedFilter, setSelectedFilter] = useState<string>('all');
   const [cart, setCart] = useState<
     Array<{ product: MarketplaceProduct; qty: number }>
@@ -611,10 +648,47 @@ export function TenantSiteRenderer({
     0
   );
   const cartCount = cart.reduce((sum, item) => sum + item.qty, 0);
-  const visibleBlocks = site.blocks.filter((b) => b.visible);
+  const activeCanvasBlocks = activeSubPage ? activeSubPage.blocks : site.blocks;
+  const visibleBlocks = activeCanvasBlocks.filter((b) => b.visible);
   const primaryDisplayHost =
     site.customDomains?.find((d) => d.isPrimary && d.status === 'verified')
       ?.hostname ?? site.hostname;
+
+  const navigateToPageSlug = (slug: string | null) => {
+    setActivePost(null);
+    setInternalPageSlug(slug);
+    onActivePageChange?.(slug);
+    trackFirstParty('pageview', slug ? `/${slug}` : '/');
+
+    if (!compactFrame && typeof window !== 'undefined') {
+      try {
+        const currentPath = window.location.pathname;
+        if (currentPath.startsWith('/preview/')) {
+          const basePreview = `/preview/${encodeURIComponent(site.hostname)}`;
+          const nextUrl = slug ? `${basePreview}/${encodeURIComponent(slug)}` : basePreview;
+          window.history.pushState({ pageSlug: slug }, '', nextUrl);
+        } else {
+          const nextUrl = slug ? `/${encodeURIComponent(slug)}` : '/';
+          window.history.pushState({ pageSlug: slug }, '', nextUrl);
+        }
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      } catch {
+        // ignore sandboxed history restrictions
+      }
+    }
+  };
+
+  const handleNavigateHref = (href: string, e: MouseEvent<HTMLAnchorElement>) => {
+    const target = resolveInternalPageNavigationTarget(href, allSitePages);
+    if (target) {
+      e.preventDefault();
+      navigateToPageSlug(target.kind === 'home' ? null : target.slug);
+    }
+  };
+
+  const effectiveHeaderLinks = resolveEffectiveHeaderNavLinks(site);
+  const mobileDeckCfg = advDesign.mobileBottomDeck ?? DEFAULT_MOBILE_BOTTOM_DECK;
+  const hasMobileDeckActive = Boolean(mobileDeckCfg.enabled && forcedViewport !== 'desktop');
 
   const openPost = (post: BlogPost) => {
     setActivePost(post);
@@ -1510,6 +1584,77 @@ export function TenantSiteRenderer({
       });
     }
 
+    // 6C. MULTI-PAGE & NAVIGATION + VZ CONVERTER UTILITY BLOCKS
+    if (block.type === 'custom_header') {
+      return (
+        <CustomHeaderBlockView
+          key={block.id}
+          block={block}
+          site={site}
+          activePageSlug={activePageSlug}
+          primaryDisplayHost={primaryDisplayHost}
+          accent={accent}
+          accentTextColor={accentTextColor}
+          isDark={isDark}
+          radiusClass={radiusClass}
+          forcedViewport={forcedViewport}
+          onNavigateHref={handleNavigateHref}
+        />
+      );
+    }
+
+    if (block.type === 'custom_footer') {
+      return (
+        <SiteCustomFooterView
+          key={block.id}
+          site={site}
+          columns={block.footerColumns ?? advDesign.footerColumns ?? []}
+          customFooterText={block.body || advDesign.customFooterText}
+          heading={block.heading}
+          subheading={block.subheading}
+          accent={accent}
+          isDark={isDark}
+          isEditorialPaper={isEditorialPaper}
+          containerWidthClass="w-full"
+          customSurface={customSurface}
+          onNavigateHref={handleNavigateHref}
+          isInlineBlock
+        />
+      );
+    }
+
+    if (block.type === 'page_directory') {
+      return (
+        <PageDirectoryBlockView
+          key={block.id}
+          block={block}
+          site={site}
+          accent={accent}
+          radiusClass={radiusClass}
+          cardSurfaceClass={cardSurfaceClass}
+          mutedTextClass={mutedTextClass}
+          customSurface={customSurface}
+          onNavigateHref={handleNavigateHref}
+        />
+      );
+    }
+
+    if (block.type === 'file_converter') {
+      return (
+        <FileConverterBlockView
+          key={block.id}
+          block={block}
+          accent={accent}
+          accentTextColor={accentTextColor}
+          isDark={isDark}
+          radiusClass={radiusClass}
+          cardSurfaceClass={cardSurfaceClass}
+          mutedTextClass={mutedTextClass}
+          customSurface={customSurface}
+        />
+      );
+    }
+
     // 7. RICHTEXT
     return (
       <section
@@ -1920,104 +2065,84 @@ export function TenantSiteRenderer({
   );
 
   // ===========================================================================
-  // HEADER RENDERER
+  // HEADER RENDERER (Supports Hamburger 3-bars, Kebab 3-dots, Dropdown & Hybrid)
   // ===========================================================================
   const renderStandardHeader = () => {
     if (!showSiteHeader) return null;
-    return (
-      <header
-      style={customHeaderBg ? { backgroundColor: customHeaderBg } : undefined}
-      className={`${
-        isNuxt
-          ? 'sticky top-0 z-30 border-b border-white/10 bg-[#090D16]/80 backdrop-blur-md'
-          : isNeoBrutalist
-            ? isDark
-              ? 'border-b-2 border-slate-100 bg-[#12151E]'
-              : 'border-b-2 border-slate-950 bg-white'
-            : isBroadsheet
-              ? 'border-b-2 border-stone-900 dark:border-stone-200 bg-[#FBF9F5] dark:bg-[#12110F]'
-              : isEditorialPaper
-                ? 'border-b border-stone-300 dark:border-stone-800 bg-[#FBF9F5] dark:bg-[#12110F]'
-                : isRetro
-                  ? isDark
-                    ? 'border-b border-emerald-500/40 bg-[#070B08] font-mono'
-                    : 'border-b-2 border-slate-900 bg-[#F4F4EE] font-mono'
-                  : isDark
-                    ? 'border-b border-[#232732] bg-[#13161C]'
-                    : 'border-b border-slate-200 bg-white'
-      }`}
-    >
-      <div
-        className={`${containerWidthClass} mx-auto px-5 py-3.5 flex items-center justify-between gap-4`}
-      >
-        <div className="flex items-center gap-3 min-w-0">
-          {onExitPreview && (
-            <button
-              type="button"
-              onClick={onExitPreview}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border ${radiusClass} transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                isDark
-                  ? 'border-white/15 text-slate-200 hover:bg-white/10'
-                  : 'border-slate-300 text-slate-700 hover:bg-slate-100'
-              }`}
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Studio</span>
-            </button>
-          )}
-          <span className="font-display font-bold text-base truncate">
-            {site.name}
-          </span>
-        </div>
+    const headerClassName = isNuxt
+      ? 'sticky top-0 z-30 border-b border-white/10 bg-[#090D16]/85 backdrop-blur-md'
+      : isNeoBrutalist
+        ? isDark
+          ? 'border-b-2 border-slate-100 bg-[#12151E]'
+          : 'border-b-2 border-slate-950 bg-white'
+        : isBroadsheet
+          ? 'border-b-2 border-stone-900 dark:border-stone-200 bg-[#FBF9F5] dark:bg-[#12110F]'
+          : isEditorialPaper
+            ? 'border-b border-stone-300 dark:border-stone-800 bg-[#FBF9F5] dark:bg-[#12110F]'
+            : isRetro
+              ? isDark
+                ? 'border-b border-emerald-500/40 bg-[#070B08] font-mono'
+                : 'border-b-2 border-slate-900 bg-[#F4F4EE] font-mono'
+              : isDark
+                ? 'border-b border-[#232732] bg-[#13161C]'
+                : 'border-b border-slate-200 bg-white';
 
-        <div className="flex items-center gap-4 shrink-0">
-          {advDesign.customNavLinks.length > 0 && (
-            <nav
-              aria-label="Navigasi situs"
-              className="hidden md:flex items-center gap-3 text-xs font-medium"
-            >
-              {advDesign.customNavLinks.map((lnk, idx) => (
-                <a
-                  key={lnk.id || `${lnk.label}-${idx}`}
-                  href={sanitizeHref(lnk.href)}
-                  className="hover:underline opacity-85 hover:opacity-100"
-                >
-                  {lnk.label}
-                </a>
-              ))}
-            </nav>
-          )}
-          <span
-            className="hidden sm:inline font-mono text-xs truncate max-w-[220px]"
-            style={{ color: accent }}
+    return (
+      <>
+        <SiteNavigationHeader
+          site={site}
+          activePageSlug={activePageSlug}
+          links={effectiveHeaderLinks}
+          navStyle={advDesign.headerNavStyle ?? 'hybrid_responsive'}
+          mobileTriggerStyle={advDesign.mobileTriggerStyle ?? 'hamburger'}
+          headerCta={advDesign.headerCta}
+          primaryDisplayHost={primaryDisplayHost}
+          accent={accent}
+          accentTextColor={accentTextColor}
+          isDark={isDark}
+          radiusClass={radiusClass}
+          containerWidthClass={containerWidthClass}
+          headerClassName={headerClassName}
+          customHeaderBg={customHeaderBg}
+          showHeaderRss={showHeaderRss}
+          cartCount={cartCount}
+          onOpenCart={() => setCartOpen(true)}
+          onExitPreview={onExitPreview}
+          onNavigateHref={handleNavigateHref}
+          forcedViewport={forcedViewport}
+        />
+        {activeSubPage && !activePost && (
+          <div
+            data-testid="active-subpage-breadcrumb"
+            className={`border-b text-xs ${
+              isDark
+                ? 'border-white/10 bg-white/[0.02] text-slate-300'
+                : 'border-slate-200/80 bg-slate-50/70 text-slate-600'
+            }`}
           >
-            https://{primaryDisplayHost}
-          </span>
-          {showHeaderRss && (
-            <a
-              href={`/api/tenant/${encodeURIComponent(site.hostname)}?format=rss`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 opacity-80 hover:opacity-100"
+            <div
+              className={`${containerWidthClass} mx-auto px-5 py-2 flex items-center justify-between gap-3`}
             >
-              <Rss className="w-3.5 h-3.5" />
-              <span>RSS</span>
-            </a>
-          )}
-          {site.service === 'business' && (
-            <button
-              type="button"
-              onClick={() => setCartOpen(true)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold ${radiusClass} whitespace-nowrap shrink-0 cursor-pointer`}
-              style={{ backgroundColor: accent, color: accentTextColor }}
-            >
-              <ShoppingCart className="w-3.5 h-3.5" />
-              <span className="tabular-nums">Keranjang ({cartCount})</span>
-            </button>
-          )}
-        </div>
-      </div>
-    </header>
+              <div className="flex items-center gap-1.5 min-w-0">
+                <a
+                  href="/"
+                  onClick={(e) => handleNavigateHref('/', e)}
+                  className="hover:underline font-medium shrink-0"
+                >
+                  Beranda
+                </a>
+                <ChevronRight className="w-3.5 h-3.5 opacity-50 shrink-0" />
+                <span className="font-semibold text-current truncate">
+                  {activeSubPage.title}
+                </span>
+              </div>
+              <span className="font-mono text-[11px] opacity-65 shrink-0">
+                /{activeSubPage.slug}
+              </span>
+            </div>
+          </div>
+        )}
+      </>
     );
   };
 
@@ -2488,58 +2613,34 @@ export function TenantSiteRenderer({
         </div>
       )}
 
-      {/* Tenant Footer */}
+      {/* Tenant Footer (Multi-Column Custom Footer + Sitemap & RSS) */}
       {showSiteFooter && (
-        <footer
-          style={customSurface ? { backgroundColor: customSurface } : undefined}
-          className={`border-t mt-8 ${
-            isDark
-              ? 'border-white/10 bg-[#0D1017] text-slate-400'
-              : isEditorialPaper
-                ? 'border-stone-300 bg-[#F4F0E8] text-stone-600'
-                : 'border-slate-200 bg-white text-slate-500'
-          }`}
-        >
-          <div
-            className={`${containerWidthClass} mx-auto px-5 py-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs`}
-          >
-            <div>
-              <span className="font-semibold text-current">
-                {advDesign.customFooterText || site.name}
-              </span>
-              <span className="mx-2" aria-hidden="true">
-                ·
-              </span>
-              <span className="font-mono">{site.hostname}</span>
-            </div>
-            <div className="flex flex-wrap items-center gap-3">
-              <span>Ditenagai oleh VZ Builder (vz.gay)</span>
-              <span aria-hidden="true">·</span>
-              <a
-                href={`/api/tenant/${encodeURIComponent(site.hostname)}?format=sitemap`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="hover:underline"
-              >
-                Sitemap XML
-              </a>
-              {site.rssEnabled && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <a
-                    href={`/api/tenant/${encodeURIComponent(site.hostname)}?format=rss`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="hover:underline"
-                  >
-                    RSS 2.0
-                  </a>
-                </>
-              )}
-            </div>
-          </div>
-        </footer>
+        <SiteCustomFooterView
+          site={site}
+          columns={advDesign.footerColumns ?? []}
+          customFooterText={advDesign.customFooterText}
+          accent={accent}
+          isDark={isDark}
+          isEditorialPaper={isEditorialPaper}
+          containerWidthClass={containerWidthClass}
+          customSurface={customSurface}
+          onNavigateHref={handleNavigateHref}
+          hasMobileDeckPadding={hasMobileDeckActive}
+        />
       )}
+
+      {/* PWA-Style Mobile Bottom Bar / Deck Navigation */}
+      <SiteMobileBottomDeck
+        site={site}
+        config={mobileDeckCfg}
+        activePageSlug={activePageSlug}
+        accent={accent}
+        accentTextColor={accentTextColor}
+        isDark={isDark}
+        forcedViewport={forcedViewport}
+        compactFrame={compactFrame}
+        onNavigateHref={handleNavigateHref}
+      />
 
       {/* Storefront Interactive Cart & Merchant Payment Checkout Drawer (VZ Business *.jajanan.online) */}
       {cartOpen && (

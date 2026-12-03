@@ -92,11 +92,12 @@ async function loadAuthorizedTenantForPreview(decodedHost: string): Promise<{
 
 export async function generateMetadata(props: {
   params: Promise<{ host: string }>;
-  searchParams: Promise<{ post?: string | string[] }>;
+  searchParams: Promise<{ post?: string | string[]; page?: string | string[] }>;
 }): Promise<Metadata> {
   const { host } = await props.params;
   const search = await props.searchParams;
   const postSlug = Array.isArray(search.post) ? search.post[0] : search.post;
+  const pageSlug = Array.isArray(search.page) ? search.page[0] : search.page;
   const decodedHost = decodeURIComponent(host).toLowerCase();
   const resolved = await loadAuthorizedTenantForPreview(decodedHost);
 
@@ -132,6 +133,7 @@ export async function generateMetadata(props: {
   const origin = process.env.APP_URL || `https://${site.hostname}`;
   const seo = buildTenantSeoMetadata(site, {
     postSlug,
+    pageSlug,
     origin,
     allowDraftPosts: isDraftPreview,
   });
@@ -208,11 +210,12 @@ export async function generateMetadata(props: {
 
 export default async function TenantPreviewPage(props: {
   params: Promise<{ host: string }>;
-  searchParams: Promise<{ post?: string | string[] }>;
+  searchParams: Promise<{ post?: string | string[]; page?: string | string[] }>;
 }) {
   const { host } = await props.params;
   const search = await props.searchParams;
   const postSlug = Array.isArray(search.post) ? search.post[0] : search.post;
+  const pageSlug = Array.isArray(search.page) ? search.page[0] : search.page;
   const decodedHost = decodeURIComponent(host).toLowerCase();
   const resolved = await loadAuthorizedTenantForPreview(decodedHost);
 
@@ -259,6 +262,7 @@ export default async function TenantPreviewPage(props: {
   const origin = process.env.APP_URL || `https://${site.hostname}`;
   const seo = buildTenantSeoMetadata(site, {
     postSlug,
+    pageSlug,
     origin,
     allowDraftPosts: isDraftPreview,
   });
@@ -271,7 +275,11 @@ export default async function TenantPreviewPage(props: {
           __html: JSON.stringify(seo.jsonLd).replace(/</g, '\\u003c'),
         }}
       />
-      <TenantSiteRenderer site={site} initialPostSlug={postSlug} />
+      <TenantSiteRenderer
+        site={site}
+        initialPostSlug={postSlug}
+        initialPageSlug={pageSlug}
+      />
     </>
   );
 }

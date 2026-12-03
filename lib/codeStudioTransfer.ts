@@ -10,6 +10,7 @@ import type {
   SiteGitHubExportMode,
   SiteMediaAsset,
   SiteProject,
+  SiteSubPage,
 } from './types';
 import type { ZipEntryInput } from './zipCodec';
 
@@ -260,9 +261,65 @@ function buildStaticIndexHtml(
     .join('\n');
 }
 
+function buildStaticSubPageHtml(
+  site: SiteProject,
+  page: SiteSubPage,
+  pageBodyHtml: string,
+  headMeta: string,
+  assetPrefix: string,
+  hasJs: boolean
+): string {
+  const safeTitle = escapeHtml(`${page.title} — ${site.name}`);
+  const safeDesc = escapeHtml(page.description || site.seoDescription || `${page.title} — ${site.name}`);
+  const canonicalUrl = `https://${site.hostname}/${encodeURIComponent(page.slug)}`;
+  const bgHex =
+    site.advancedDesign?.customBgHex ||
+    (site.theme.surfaceMode === 'dark' ? '#0B0D11' : '#FFFFFF');
+  const fgHex =
+    site.advancedDesign?.customTextHex ||
+    (site.theme.surfaceMode === 'dark' ? '#F1F5F9' : '#0F172A');
+
+  const navLinks = [
+    `<a href="${assetPrefix}index.html" style="color:inherit;text-decoration:none;font-weight:600;">Beranda</a>`,
+    ...(site.pages ?? [])
+      .filter((p) => p.status === 'published' && p.showInHeader !== false)
+      .map(
+        (p) =>
+          `<a href="${assetPrefix}${encodeURIComponent(p.slug)}/" style="color:inherit;text-decoration:${p.slug === page.slug ? 'underline' : 'none'};">${escapeHtml(p.title)}</a>`
+      ),
+  ].join(' · ');
+
+  return [
+    '<!DOCTYPE html>',
+    '<html lang="id">',
+    '<head>',
+    '  <meta charset="UTF-8" />',
+    '  <meta name="viewport" content="width=device-width, initial-scale=1.0" />',
+    `  <title>${safeTitle}</title>`,
+    `  <meta name="description" content="${safeDesc}" />`,
+    `  <link rel="canonical" href="${escapeHtml(canonicalUrl)}" />`,
+    headMeta ? `  ${headMeta}` : '',
+    `  <link rel="stylesheet" href="${assetPrefix}assets/theme.css" />`,
+    `  <style>body{margin:0;background:${escapeHtml(bgHex)};color:${escapeHtml(fgHex)};font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;line-height:1.6;}</style>`,
+    '</head>',
+    '<body>',
+    `  <header style="padding:14px 20px;border-bottom:1px solid rgba(148,163,184,0.25);display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;"><strong>${escapeHtml(site.name)}</strong><nav style="display:flex;flex-wrap:wrap;gap:12px;font-size:13px;">${navLinks}</nav></header>`,
+    pageBodyHtml,
+    hasJs ? `  <script src="${assetPrefix}assets/main.js" defer></script>` : '',
+    '</body>',
+    '</html>',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
 function buildSitemapXml(site: SiteProject): string {
   const base = `https://${site.hostname}`;
   const urls = [`  <url><loc>${escapeHtml(base)}/</loc></url>`];
+  for (const page of (site.pages ?? []).filter((p) => p.status === 'published')) {
+    const slug = safeSlug(page.slug, page.id, 60);
+    urls.push(`  <url><loc>${escapeHtml(base)}/${slug}/</loc></url>`);
+  }
   if (site.service === 'blog') {
     for (const post of site.posts.slice(0, 50)) {
       const slug = safeSlug(post.slug, post.id, 48);
@@ -330,6 +387,43 @@ export function buildStaticDistArchiveEntries(
 
   if (rawJs.length > 0) {
     entries.push({ path: 'assets/main.js', content: rawJs });
+  }
+
+  // Compile standalone /$page subpages into both `$slug/index.html` (clean URLs) and `$slug.html`
+  for (const page of (site.pages ?? []).filter((p) => p.status === 'published')) {
+    const slug = safeSlug(page.slug, page.id, 60);
+    if (!slug || slug === 'index') continue;
+    const virtualNode = snapshot.files.find((f) => f.path === `src/pages/${slug}.html`);
+    const bodyHtml =
+      virtualNode?.content ??
+      `<main class="vz-section"><h1 class="vz-heading">${escapeHtml(page.title)}</h1><p class="vz-subheading">${escapeHtml(page.description || '')}</p></main>`;
+
+    const dirIndexHtml = buildStaticSubPageHtml(
+      site,
+      page,
+      bodyHtml,
+      headMetaFile?.content ?? '',
+      '../',
+      rawJs.length > 0
+    );
+    const flatHtml = buildStaticSubPageHtml(
+      site,
+      page,
+      bodyHtml,
+      headMetaFile?.content ?? '',
+      './',
+      rawJs.length > 0
+    );
+    entries.push(
+      {
+        path: `${slug}/index.html`,
+        content: options.minify ? minifyHtmlLight(dirIndexHtml) : dirIndexHtml,
+      },
+      {
+        path: `${slug}.html`,
+        content: options.minify ? minifyHtmlLight(flatHtml) : flatHtml,
+      }
+    );
   }
 
   if (site.service === 'blog' && site.posts.length > 0) {

@@ -60,6 +60,7 @@ import {
   TemplatePreviewModal,
   TemplateWireframePreview,
 } from './TemplatePreviewModal';
+import { SiteNavigationDesigner } from './SiteNavigationDesigner';
 import { VzDeskDesignStudioSection } from './VzDeskDesignStudioSection';
 import type {
   AdvancedDesignConfig,
@@ -2147,81 +2148,13 @@ export function TemplatesThemesPanel({
             </div>
           </div>
 
-          {/* Custom Header Navigation Links */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                {lang === 'id'
-                  ? `Tautan Menu Header Kustom (${advDesign.customNavLinks.length}/6)`
-                  : `Custom Header Nav Links (${advDesign.customNavLinks.length}/6)`}
-              </span>
-              {advDesign.customNavLinks.length < 6 && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateAdvancedDesign(
-                      {
-                        customNavLinks: [
-                          ...advDesign.customNavLinks,
-                          {
-                            id: `nav_${advDesign.customNavLinks.length + 1}`,
-                            label: 'Kontak',
-                            href: '#cta',
-                          },
-                        ],
-                      },
-                      'Tautan menu header ditambahkan.'
-                    )
-                  }
-                  className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
-                >
-                  + {lang === 'id' ? 'Tambah Tautan' : 'Add Link'}
-                </button>
-              )}
-            </div>
-            {advDesign.customNavLinks.length > 0 && (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                {advDesign.customNavLinks.map((lnk, idx) => (
-                  <div key={lnk.id || idx} className="flex items-center gap-1.5">
-                    <input
-                      type="text"
-                      value={lnk.label}
-                      placeholder="Label"
-                      onChange={(e) => {
-                        const next = advDesign.customNavLinks.map((item, i) =>
-                          i === idx ? { ...item, label: e.target.value } : item
-                        );
-                        updateAdvancedDesign({ customNavLinks: next }, 'Menu header diperbarui.');
-                      }}
-                      className="w-28 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
-                    />
-                    <input
-                      type="text"
-                      value={lnk.href}
-                      placeholder="#features atau https://..."
-                      onChange={(e) => {
-                        const next = advDesign.customNavLinks.map((item, i) =>
-                          i === idx ? { ...item, href: e.target.value } : item
-                        );
-                        updateAdvancedDesign({ customNavLinks: next }, 'Menu header diperbarui.');
-                      }}
-                      className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-xs text-slate-900 dark:text-white"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const next = advDesign.customNavLinks.filter((_, i) => i !== idx);
-                        updateAdvancedDesign({ customNavLinks: next }, 'Tautan menu dihapus.');
-                      }}
-                      className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] text-xs text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
-                    >
-                      ×
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+          {/* Full Header Navigation, Nested Dropdowns, Mobile Bottom Deck & Multi-Column Footer Designer */}
+          <SiteNavigationDesigner
+            lang={lang}
+            site={site}
+            advDesign={advDesign}
+            onUpdateDesign={updateAdvancedDesign}
+          />
         </div>
       </section>
 

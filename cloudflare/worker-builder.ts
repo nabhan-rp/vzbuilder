@@ -636,6 +636,16 @@ const worker = {
 
       const postSlugMatch = /^\/post\/([^/]+)\/?$/.exec(url.pathname);
       const requestedPostSlug = postSlugMatch ? decodeURIComponent(postSlugMatch[1]) : undefined;
+      const cleanTenantPath = url.pathname.replace(/^\/+|\/+$/g, '');
+      const requestedPageSlug =
+        !requestedPostSlug &&
+        cleanTenantPath.length > 0 &&
+        cleanTenantPath !== 'rss.xml' &&
+        cleanTenantPath !== 'sitemap.xml' &&
+        cleanTenantPath !== 'robots.txt' &&
+        cleanTenantPath !== 'favicon.ico'
+          ? decodeURIComponent(cleanTenantPath)
+          : undefined;
 
       // Fast-path edge feeds when D1 or KV bindings are attached in production
       const edgeSite = await resolveTenantFromEdge(tenantHostname, env);
@@ -659,7 +669,7 @@ const worker = {
         }
       }
 
-      // Unified 100% parity rendering: route tenant HTML pages (and /post/<slug>)
+      // Unified 100% parity rendering: route tenant HTML pages (/, /$page, and /post/<slug>)
       // directly through OpenNext `/preview/<host>` so live subdomains render the
       // exact same multi-layout `<TenantSiteRenderer />` (Elementor, Nuxt Bento,
       // PHP 2-3 col, Koran Broadsheet, Docs Sidebar, Neo-Brutalist, Retro, Split)
@@ -677,6 +687,8 @@ const worker = {
         rewrittenUrl.pathname = `/preview/${encodeURIComponent(tenantHostname)}`;
         if (requestedPostSlug) {
           rewrittenUrl.search = `?post=${encodeURIComponent(requestedPostSlug)}`;
+        } else if (requestedPageSlug) {
+          rewrittenUrl.search = `?page=${encodeURIComponent(requestedPageSlug)}`;
         }
       }
 

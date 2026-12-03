@@ -23,6 +23,7 @@ import {
   writeWorkspaceStore,
 } from '@/lib/serverStore';
 import { checkSubdomainAvailability } from '@/lib/subdomainChecker';
+import { sanitizeSitePages } from '@/lib/sitePagesEngine';
 import {
   DEFAULT_ADS_CONFIG,
   DEFAULT_ADVANCED_DESIGN,
@@ -334,6 +335,7 @@ export async function PATCH(
         : current.adsConfig,
       theme: patch.theme ? { ...current.theme, ...patch.theme } : current.theme,
       blocks: Array.isArray(patch.blocks) ? patch.blocks : current.blocks,
+      pages: Array.isArray(patch.pages) ? sanitizeSitePages(patch.pages) : current.pages,
       posts: nextPosts,
       products: Array.isArray(patch.products) ? patch.products : current.products,
       webhookEnabled:

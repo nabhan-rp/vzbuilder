@@ -425,7 +425,7 @@ export function resolveSiteFavicon(
  */
 export function buildTenantSeoMetadata(
   site: SiteProject,
-  options: { postSlug?: string; origin?: string; allowDraftPosts?: boolean } = {}
+  options: { postSlug?: string; pageSlug?: string; origin?: string; allowDraftPosts?: boolean } = {}
 ): TenantSeoMetadata {
   const seoCfg = sanitizeSiteSeoConfig(site.seoConfig);
   const defaultOrigin = `https://${site.hostname}`;
@@ -445,37 +445,59 @@ export function buildTenantSeoMetadata(
       ) ?? null
     : null;
 
-  const firstVisibleBlock = site.blocks.find((b) => b.visible);
+  const normalizedPageSlug = !post
+    ? (options.pageSlug?.trim().replace(/^\/+|\/+$/g, '').toLowerCase() || '')
+    : '';
+  const subPage = normalizedPageSlug
+    ? (site.pages ?? []).find(
+        (p) =>
+          (options.allowDraftPosts === true || p.status === 'published') &&
+          p.slug.toLowerCase() === normalizedPageSlug
+      ) ?? null
+    : null;
+
+  const activeBlocks = subPage ? subPage.blocks : site.blocks;
+  const firstVisibleBlock = activeBlocks.find((b) => b.visible);
   const firstPublishedPost = site.posts.find((p) => p.status === 'published');
   const firstActiveProduct = site.products.find((p) => p.status === 'active');
 
   const rawTitle = post
     ? `${post.title} — ${site.name}`
-    : site.seoTitle?.trim() || `${site.name} · ${site.hostname}`;
+    : subPage
+      ? `${subPage.title} — ${site.name}`
+      : site.seoTitle?.trim() || `${site.name} · ${site.hostname}`;
 
   const fallbackSnippetSource = post
     ? post.excerpt || post.content || site.seoDescription || site.name
-    : site.seoDescription ||
-      firstVisibleBlock?.subheading ||
-      firstVisibleBlock?.body ||
-      firstPublishedPost?.excerpt ||
-      firstActiveProduct?.summary ||
-      `${site.name} — ${brand.tagline} (${site.hostname})`;
+    : subPage
+      ? subPage.description ||
+        firstVisibleBlock?.subheading ||
+        firstVisibleBlock?.body ||
+        site.seoDescription ||
+        `${subPage.title} — ${site.name}`
+      : site.seoDescription ||
+        firstVisibleBlock?.subheading ||
+        firstVisibleBlock?.body ||
+        firstPublishedPost?.excerpt ||
+        firstActiveProduct?.summary ||
+        `${site.name} — ${brand.tagline} (${site.hostname})`;
 
   const title = rawTitle.slice(0, 120);
   const description = stripMarkupForSnippet(fallbackSnippetSource, 160) || site.name;
-  const ogTitle = post
+  const ogTitle = post || subPage
     ? title
     : (seoCfg.ogTitle?.trim() || title).slice(0, 120);
-  const ogDescription = post
+  const ogDescription = post || subPage
     ? description
     : stripMarkupForSnippet(seoCfg.ogDescription || description, 200) || description;
   const siteName = seoCfg.ogSiteName?.trim() || site.name;
   const canonicalUrl = post
     ? `${canonicalOrigin}/post/${encodeURIComponent(post.slug)}`
-    : customCanonical || `${defaultOrigin}/`;
+    : subPage
+      ? `${canonicalOrigin}/${encodeURIComponent(subPage.slug)}`
+      : customCanonical || `${defaultOrigin}/`;
   const keywords = post?.tags?.length ? post.tags : parseSeoKeywords(seoCfg.keywords);
-  const ogType: SeoOgType = post ? 'article' : seoCfg.ogType || 'website';
+  const ogType: SeoOgType = post ? 'article' : subPage ? 'website' : seoCfg.ogType || 'website';
   const twitterCard: SeoTwitterCardType = seoCfg.twitterCard || 'summary_large_image';
 
   const ogImage = resolveSiteSocialImage(site, { post, origin: assetOrigin });
@@ -512,24 +534,39 @@ export function buildTenantSeoMetadata(
         },
         keywords: post.tags.join(', '),
       }
-    : {
-        ...baseJsonLd,
-        name: title,
-        description,
-        url: canonicalUrl,
-        image: ogImage.url,
-        thumbnailUrl: ogImage.url,
-        ...(keywords.length > 0 ? { keywords: keywords.join(', ') } : {}),
-        publisher: {
-          '@type': 'Organization',
-          name: siteName,
-          url: canonicalOrigin,
-          logo: {
-            '@type': 'ImageObject',
-            url: favicon.url,
+    : subPage
+      ? {
+          '@context': 'https://schema.org',
+          '@type': 'WebPage',
+          name: subPage.title,
+          description,
+          url: canonicalUrl,
+          isPartOf: {
+            '@type': 'WebSite',
+            name: siteName,
+            url: canonicalOrigin,
           },
-        },
-      };
+          dateModified: subPage.updatedAt || site.updatedAt,
+          image: ogImage.url,
+        }
+      : {
+          ...baseJsonLd,
+          name: title,
+          description,
+          url: canonicalUrl,
+          image: ogImage.url,
+          thumbnailUrl: ogImage.url,
+          ...(keywords.length > 0 ? { keywords: keywords.join(', ') } : {}),
+          publisher: {
+            '@type': 'Organization',
+            name: siteName,
+            url: canonicalOrigin,
+            logo: {
+              '@type': 'ImageObject',
+              url: favicon.url,
+            },
+          },
+        };
 
   return {
     title,
@@ -548,7 +585,7 @@ export function buildTenantSeoMetadata(
     themeColor,
     locale: 'id_ID',
     publishedTime: post?.publishedAt ?? site.publishedAt ?? undefined,
-    modifiedTime: post?.updatedAt ?? site.updatedAt,
+    modifiedTime: post?.updatedAt ?? subPage?.updatedAt ?? site.updatedAt,
     authorName: post?.authorName || siteName,
     tags: post?.tags ?? [],
     jsonLd,
