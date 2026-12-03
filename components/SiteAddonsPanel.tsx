@@ -6,6 +6,7 @@ import {
   BookOpen,
   Calendar,
   CheckCircle2,
+  Clock,
   Cloud,
   Code2,
   Copy,
@@ -24,12 +25,15 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Search,
   ShieldCheck,
   Sparkles,
   Star,
   Trash2,
   Upload,
+  Wand2,
 } from 'lucide-react';
+import { DEFAULT_ADVANCED_DESIGN } from '@/lib/templates';
 import {
   BACKUP_MODE_META,
   buildSiteRestApiV1Response,
@@ -394,7 +398,153 @@ export function SiteAddonsPanel({
         </button>
       </div>
 
-      {/* Quick Canvas Block Launcher (4 Optional Blocks for this Site) */}
+      {/* Native Ecosystem Add-on: VZ Converter (convert.vz.gay) — Coming Soon Banner (mirrors ads.vz.gay & pay.vz.gay) */}
+      <div
+        data-testid="addon-vz-converter-card"
+        className="p-5 rounded-xl border border-blue-200 dark:border-blue-900/50 bg-blue-50/50 dark:bg-blue-950/20 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+      >
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <Wand2 className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+            <span className="font-display text-sm font-bold text-slate-900 dark:text-white">
+              Add-on VZ Converter —{' '}
+              <span className="font-mono text-blue-600 dark:text-blue-400">convert.vz.gay</span>
+            </span>
+            <span className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-amber-700 dark:text-amber-400">
+              <Clock className="w-3 h-3" /> Coming Soon
+            </span>
+          </div>
+          <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed max-w-2xl">
+            {lang === 'id'
+              ? 'Integrasi plug-and-play layanan konverter berkas internal ekosistem vz.gay (dikelola langsung oleh sistem developer vz.gay untuk VZ Desk & situs publik tanpa perlu pengaturan Worker/API manual oleh pengguna). Pasang widget konverter langsung ke kanvas situs Anda atau daftar waitlist akses penuh konversi dokumen cloud.'
+              : 'Plug-and-play file converter add-on managed internally by the vz.gay ecosystem (zero manual Worker/API setup required). Attach the widget directly to your site canvas or join the waitlist for full cloud document conversion.'}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={Boolean(addons.vzConverterWaitlistEnabled)}
+            data-testid="toggle-vz-converter-waitlist"
+            onClick={() => {
+              const nextEnabled = !addons.vzConverterWaitlistEnabled;
+              updateAddons({
+                ...addons,
+                vzConverterWaitlistEnabled: nextEnabled,
+              });
+              onNotify(
+                nextEnabled
+                  ? 'Terdaftar pada waitlist integrasi penuh convert.vz.gay.'
+                  : 'Status waitlist convert.vz.gay dinonaktifkan.'
+              );
+            }}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+              addons.vzConverterWaitlistEnabled
+                ? 'bg-emerald-600 text-white'
+                : 'bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-700 text-white'
+            }`}
+          >
+            {addons.vzConverterWaitlistEnabled && <CheckCircle2 className="w-3.5 h-3.5" />}
+            <span>
+              {addons.vzConverterWaitlistEnabled
+                ? lang === 'id'
+                  ? 'Terdaftar Waitlist convert.vz.gay'
+                  : 'Joined convert.vz.gay Waitlist'
+                : lang === 'id'
+                  ? 'Ikut Waitlist convert.vz.gay'
+                  : 'Join convert.vz.gay Waitlist'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="addon-add-block-file-converter"
+            onClick={() => onAddOptionalBlock('file_converter')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-blue-300 dark:border-blue-800 bg-white dark:bg-[#13161C] hover:border-blue-500 text-xs font-semibold text-blue-700 dark:text-blue-300 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>
+              {lang === 'id'
+                ? 'Pasang Widget VZ Converter'
+                : 'Attach VZ Converter Widget'}
+            </span>
+          </button>
+        </div>
+      </div>
+
+      {/* Per-Site Internal Subdomain Search Add-on Card (Dual Independent Toggles) */}
+      <div
+        data-testid="addon-internal-search-card"
+        className="p-5 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+      >
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <Search className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+            <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
+              {lang === 'id'
+                ? `Pencarian Internal Subdomain (${site.hostname})`
+                : `Internal Subdomain Search (${site.hostname})`}
+            </h3>
+          </div>
+          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed max-w-2xl">
+            {lang === 'id'
+              ? `Widget pencarian instan khusus di bawah subdomain ${site.hostname} (mengindeks halaman /$page & blok, artikel blog, serta produk toko Anda). Anda dapat mengaktifkan Ikon Cari di Header, menempel Blok Pencarian di kanvas, atau menggunakan keduanya sekaligus.`
+              : `Scoped instant site search strictly indexing pages, blocks, blog posts, and store products under ${site.hostname}. Enable the Header Search icon, insert a Canvas Search Block, or use both independently.`}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={Boolean(site.advancedDesign?.showHeaderSearch)}
+            data-testid="toggle-header-internal-search"
+            onClick={() => {
+              const nextVal = !site.advancedDesign?.showHeaderSearch;
+              onChangeSite({
+                ...site,
+                advancedDesign: {
+                  ...DEFAULT_ADVANCED_DESIGN,
+                  ...(site.advancedDesign ?? {}),
+                  showHeaderSearch: nextVal,
+                },
+              });
+              onNotify(
+                nextVal
+                  ? `Ikon Pencarian Internal di Header ${site.hostname} diaktifkan.`
+                  : 'Ikon Pencarian Internal di Header dinonaktifkan.'
+              );
+            }}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+              site.advancedDesign?.showHeaderSearch
+                ? 'bg-emerald-600 text-white'
+                : 'border border-slate-300 dark:border-[#2A303E] text-slate-700 dark:text-slate-300 hover:border-blue-500'
+            }`}
+          >
+            <Search className="w-3.5 h-3.5" />
+            <span>
+              {site.advancedDesign?.showHeaderSearch
+                ? 'Ikon Cari di Header: ON'
+                : 'Ikon Cari di Header: OFF'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="addon-add-block-site-search"
+            onClick={() => onAddOptionalBlock('site_search')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>
+              {lang === 'id' ? 'Pasang Blok Pencarian Situs' : 'Add Site Search Block'}
+            </span>
+          </button>
+        </div>
+      </div>
+
+      {/* Quick Canvas Block Launcher (Optional Blocks for this Site) */}
       <div className="p-5 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>

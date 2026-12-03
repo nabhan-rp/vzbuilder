@@ -63,7 +63,7 @@ export function PageManagerBar({
   const [newTitle, setNewTitle] = useState('');
   const [newSlug, setNewSlug] = useState('');
   const [newDesc, setNewDesc] = useState('');
-  const [newPreset, setNewPreset] = useState<'standard' | 'about' | 'contact' | 'converter' | 'blank'>('standard');
+  const [newPreset, setNewPreset] = useState<'standard' | 'about' | 'contact' | 'blank'>('standard');
 
   const handleCreatePage = () => {
     if (readOnly) return;
@@ -253,7 +253,7 @@ export function PageManagerBar({
                   // preview auto-slug in placeholder
                 }
               }}
-              placeholder="Judul (mis. PNG ke WebP / Tentang)"
+              placeholder="Judul (mis. Tentang Kami / Layanan / Kontak)"
               className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
             />
             <div className="flex items-center rounded-lg border border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#0B0D11] px-2">
@@ -270,13 +270,12 @@ export function PageManagerBar({
               value={newPreset}
               onChange={(e) =>
                 setNewPreset(
-                  e.target.value as 'standard' | 'about' | 'contact' | 'converter' | 'blank'
+                  e.target.value as 'standard' | 'about' | 'contact' | 'blank'
                 )
               }
               className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
             >
               <option value="standard">Preset: Halaman Standar</option>
-              <option value="converter">Preset: VZ Converter &amp; FAQ</option>
               <option value="about">Preset: Profil / Tentang Kami</option>
               <option value="contact">Preset: Kontak &amp; CTA</option>
               <option value="blank">Preset: Kanvas Kosong (0 Blok)</option>

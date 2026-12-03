@@ -89,12 +89,12 @@ import { SiteOwnershipTransferPanel } from './SiteOwnershipTransferPanel';
 import { SitePaymentPanel } from './SitePaymentPanel';
 import { SubdomainAvailabilityStatus } from './SubdomainAvailabilityStatus';
 import {
-  BLOCK_CATALOG_DEFINITIONS,
   BlockHoverPreviewPopover,
   BlockLivePreviewModal,
   clampStudioPaneWidth,
   DEFAULT_LEFT_PANE_WIDTH,
   DEFAULT_RIGHT_PANE_WIDTH,
+  filterBlockCatalog,
   getBlockCatalogMeta,
   resolveAdaptivePaletteGridCols,
 } from './BlockPreviewStudio';
@@ -383,15 +383,30 @@ function createNewSiteBlock(type: BlockType, hostname: string): SiteBlock {
       id: `blk_${stamp}_${rand}`,
       type: 'file_converter',
       visible: true,
-      eyebrow: 'VZ CONVERTER · UTILITY BLOCK',
+      eyebrow: 'ADD-ON · CONVERT.VZ.GAY',
       heading: 'Konverter Berkas & Utilitas Instan',
       subheading:
-        'Konversi Gambar (PNG/JPG/WEBP), CSV↔JSON, Markdown→HTML, Base64, dan SHA-256 langsung di browser atau sambungkan ke Worker VZ Converter.',
+        'Widget plug-and-play dari add-on convert.vz.gay untuk konversi Gambar (PNG/JPG/WEBP), CSV↔JSON, Markdown→HTML, Base64, dan SHA-256 langsung di browser.',
       converterMode: 'auto_hybrid',
       converterSourceFormat: 'PNG',
       converterTargetFormat: 'WEBP',
       converterLockPreset: false,
       converterMaxFileMb: 25,
+    };
+  }
+  if (type === 'site_search') {
+    return {
+      id: `blk_${stamp}_${rand}`,
+      type: 'site_search',
+      visible: true,
+      eyebrow: 'PENCARIAN INTERNAL SITUS',
+      heading: `Cari Konten di ${hostname}`,
+      subheading:
+        'Temukan halaman, artikel blog, maupun produk toko secara instan khusus di dalam subdomain situs ini.',
+      searchPlaceholder: `Cari di ${hostname}...`,
+      searchIncludePages: true,
+      searchIncludePosts: true,
+      searchIncludeProducts: true,
     };
   }
   return {
@@ -557,6 +572,7 @@ export function VisualBuilder({
   } | null>(null);
   const hoverDismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [modalPreviewBlockType, setModalPreviewBlockType] = useState<BlockType | null>(null);
+  const [blockSearchQuery, setBlockSearchQuery] = useState<string>('');
 
   useEffect(() => {
     if (!resizingSide) return;
@@ -1605,93 +1621,145 @@ export function VisualBuilder({
                     </p>
                   </div>
                 </div>
-                <div
-                  className={`grid gap-2 ${
-                    resolveAdaptivePaletteGridCols(leftPaneWidth) === 3
-                      ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
-                      : resolveAdaptivePaletteGridCols(leftPaneWidth) === 2
-                        ? 'grid-cols-1 sm:grid-cols-2'
-                        : 'grid-cols-1'
-                  }`}
-                >
-                  {BLOCK_CATALOG_DEFINITIONS.map((tpl) => {
-                    const label = lang === 'id' ? tpl.labelId : tpl.labelEn;
-                    const summary = lang === 'id' ? tpl.summaryId : tpl.summaryEn;
-                    const isHovered = hoveredBlockPreview?.type === tpl.type;
-                    return (
-                      <div
-                        key={tpl.type}
-                        draggable
-                        onDragStart={(e) => {
-                          setHoveredBlockPreview(null);
-                          e.dataTransfer.effectAllowed = 'copy';
-                          e.dataTransfer.setData('application/x-vz-block-type', tpl.type);
-                        }}
-                        onMouseEnter={(e) => {
-                          cancelHideHoverPreview();
-                          const rect = e.currentTarget.getBoundingClientRect();
-                          setHoveredBlockPreview({
-                            type: tpl.type,
-                            top: rect.top,
-                            left: leftPaneWidth + 14,
-                          });
-                        }}
-                        onMouseLeave={() => {
-                          scheduleHideHoverPreview();
-                        }}
-                        className={`group rounded-xl border p-2.5 transition-all flex flex-col justify-between gap-2 ${
-                          isHovered
-                            ? 'border-blue-500 bg-blue-50/40 dark:bg-blue-950/20 shadow-xs'
-                            : 'border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0D1017] hover:border-blue-500'
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setHoveredBlockPreview(null);
-                              addBlock(tpl.type);
-                              setMobileCanvasPane('inspector');
-                            }}
-                            className="text-left flex-1 min-w-0 cursor-pointer space-y-1"
-                          >
-                            <div className="flex items-start gap-1.5">
-                              <Plus className="w-3.5 h-3.5 mt-0.5 text-blue-600 dark:text-blue-400 shrink-0" />
-                              <span className="text-xs font-semibold text-slate-900 dark:text-white whitespace-normal break-words leading-snug">
-                                {label}
-                              </span>
-                            </div>
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400 whitespace-normal break-words leading-snug pl-5">
-                              {summary}
-                            </p>
-                          </button>
 
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setHoveredBlockPreview(null);
-                              setModalPreviewBlockType(tpl.type);
-                            }}
-                            title={
-                              lang === 'id'
-                                ? `Pratinjau blok ${label}`
-                                : `Preview ${label} block`
-                            }
-                            aria-label={
-                              lang === 'id'
-                                ? `Pratinjau blok ${label}`
-                                : `Preview ${label} block`
-                            }
-                            className="p-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#161A23] text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 hover:border-blue-500 shrink-0 cursor-pointer transition-colors"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
+                {/* Studio Block Search Input */}
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="search"
+                    data-testid="studio-block-search-input"
+                    aria-label={lang === 'id' ? 'Cari blok berdasarkan nama atau deskripsi' : 'Search blocks by name or description'}
+                    value={blockSearchQuery}
+                    onChange={(e) => setBlockSearchQuery(e.target.value)}
+                    placeholder={
+                      lang === 'id'
+                        ? 'Cari blok (mis. pencarian, header, harga, peta)...'
+                        : 'Search blocks (e.g. search, header, pricing, map)...'
+                    }
+                    className="w-full pl-8 pr-8 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-blue-500"
+                  />
+                  {blockSearchQuery && (
+                    <button
+                      type="button"
+                      aria-label={lang === 'id' ? 'Hapus pencarian blok' : 'Clear block search'}
+                      onClick={() => setBlockSearchQuery('')}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                {(() => {
+                  const filteredBlocks = filterBlockCatalog(blockSearchQuery, lang, false);
+                  if (filteredBlocks.length === 0) {
+                    return (
+                      <div className="p-3.5 rounded-xl border border-dashed border-slate-200 dark:border-[#2A303E] text-center space-y-2">
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          {lang === 'id'
+                            ? `Tidak ada blok yang cocok dengan "${blockSearchQuery}".`
+                            : `No blocks match "${blockSearchQuery}".`}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setBlockSearchQuery('')}
+                          className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                        >
+                          {lang === 'id' ? 'Tampilkan Semua Blok' : 'Show All Blocks'}
+                        </button>
                       </div>
                     );
-                  })}
-                </div>
+                  }
+                  return (
+                    <div
+                      className={`grid gap-2 ${
+                        resolveAdaptivePaletteGridCols(leftPaneWidth) === 3
+                          ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
+                          : resolveAdaptivePaletteGridCols(leftPaneWidth) === 2
+                            ? 'grid-cols-1 sm:grid-cols-2'
+                            : 'grid-cols-1'
+                      }`}
+                    >
+                      {filteredBlocks.map((tpl) => {
+                        const label = lang === 'id' ? tpl.labelId : tpl.labelEn;
+                        const summary = lang === 'id' ? tpl.summaryId : tpl.summaryEn;
+                        const isHovered = hoveredBlockPreview?.type === tpl.type;
+                        return (
+                          <div
+                            key={tpl.type}
+                            draggable
+                            onDragStart={(e) => {
+                              setHoveredBlockPreview(null);
+                              e.dataTransfer.effectAllowed = 'copy';
+                              e.dataTransfer.setData('application/x-vz-block-type', tpl.type);
+                            }}
+                            onMouseEnter={(e) => {
+                              cancelHideHoverPreview();
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              setHoveredBlockPreview({
+                                type: tpl.type,
+                                top: rect.top,
+                                left: leftPaneWidth + 14,
+                              });
+                            }}
+                            onMouseLeave={() => {
+                              scheduleHideHoverPreview();
+                            }}
+                            className={`group rounded-xl border p-2.5 transition-all flex flex-col justify-between gap-2 ${
+                              isHovered
+                                ? 'border-blue-500 bg-blue-50/40 dark:bg-blue-950/20 shadow-xs'
+                                : 'border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0D1017] hover:border-blue-500'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setHoveredBlockPreview(null);
+                                  addBlock(tpl.type);
+                                  setMobileCanvasPane('inspector');
+                                }}
+                                className="text-left flex-1 min-w-0 cursor-pointer space-y-1"
+                              >
+                                <div className="flex items-start gap-1.5">
+                                  <Plus className="w-3.5 h-3.5 mt-0.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                                  <span className="text-xs font-semibold text-slate-900 dark:text-white whitespace-normal break-words leading-snug">
+                                    {label}
+                                  </span>
+                                </div>
+                                <p className="text-[11px] text-slate-500 dark:text-slate-400 whitespace-normal break-words leading-snug pl-5">
+                                  {summary}
+                                </p>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setHoveredBlockPreview(null);
+                                  setModalPreviewBlockType(tpl.type);
+                                }}
+                                title={
+                                  lang === 'id'
+                                    ? `Pratinjau blok ${label}`
+                                    : `Preview ${label} block`
+                                }
+                                aria-label={
+                                  lang === 'id'
+                                    ? `Pratinjau blok ${label}`
+                                    : `Preview ${label} block`
+                                }
+                                className="p-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#161A23] text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 hover:border-blue-500 shrink-0 cursor-pointer transition-colors"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
               </div>
             </div>
 
@@ -1797,8 +1865,8 @@ export function VisualBuilder({
                       </div>
                       <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
                         {lang === 'id'
-                          ? 'Mulai susun halaman bebas dari nol: tambahkan blok visual, blok VZ Converter, atau kode HTML/CSS/JS murni.'
-                          : 'Compose freely from zero: add your first visual block, VZ Converter utility, or switch to pure HTML/CSS/JS.'}
+                          ? 'Mulai susun halaman bebas dari nol: tambahkan blok visual, kotak pencarian internal situs, atau kode HTML/CSS/JS murni.'
+                          : 'Compose freely from zero: add your first visual block, internal site search box, or switch to pure HTML/CSS/JS.'}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1812,10 +1880,11 @@ export function VisualBuilder({
                       </button>
                       <button
                         type="button"
-                        onClick={() => addBlock('file_converter')}
-                        className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-[#2A303E] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-blue-500 whitespace-nowrap shrink-0 cursor-pointer"
+                        onClick={() => addBlock('site_search')}
+                        className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-[#2A303E] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-blue-500 inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
                       >
-                        + VZ Converter
+                        <Search className="w-3.5 h-3.5" />
+                        <span>{lang === 'id' ? 'Kotak Pencarian' : 'Site Search'}</span>
                       </button>
                       {site.service === 'blog' && (
                         <button
@@ -2146,7 +2215,7 @@ export function VisualBuilder({
                 {selectedBlock.type === 'file_converter' && (
                   <div className="space-y-2.5 pt-2 border-t border-slate-200 dark:border-[#232732]">
                     <div className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
-                      Konfigurasi VZ Converter &amp; Utility
+                      Pengaturan Add-on VZ Converter (<span className="font-mono text-blue-600 dark:text-blue-400">convert.vz.gay</span>)
                     </div>
                     <div className="grid grid-cols-2 gap-2">
                       <div>
@@ -2200,19 +2269,62 @@ export function VisualBuilder({
                       />
                       <span>Kunci pasangan format (untuk halaman SEO /$page spesifik)</span>
                     </label>
+                    <p className="p-2.5 rounded-lg border border-blue-200 dark:border-blue-900/50 bg-blue-50/50 dark:bg-blue-950/20 text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                      Koneksi ke API <span className="font-mono font-semibold text-blue-600 dark:text-blue-400">convert.vz.gay</span> diatur secara otomatis oleh sistem internal vz.gay (fitur konversi dokumen cloud sedang dalam tahap Coming Soon).
+                    </p>
+                  </div>
+                )}
+
+                {selectedBlock.type === 'site_search' && (
+                  <div className="space-y-2.5 pt-2 border-t border-slate-200 dark:border-[#232732]">
+                    <div className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                      Pengaturan Pencarian Internal ({site.hostname})
+                    </div>
                     <div>
                       <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
-                        Endpoint Cloud Worker / Container (Opsional, Tier 2/3)
+                        Teks Placeholder Kotak Cari
                       </label>
                       <input
                         type="text"
-                        value={selectedBlock.converterApiEndpoint ?? ''}
+                        value={selectedBlock.searchPlaceholder ?? ''}
                         onChange={(e) =>
-                          updateSelectedBlock({ converterApiEndpoint: e.target.value })
+                          updateSelectedBlock({ searchPlaceholder: e.target.value })
                         }
-                        placeholder="https://api-converter.domainanda.com/convert"
-                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] font-mono text-xs text-slate-900 dark:text-white"
+                        placeholder={`Cari di ${site.hostname}...`}
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
                       />
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="flex items-center gap-2 text-[11px] text-slate-700 dark:text-slate-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={selectedBlock.searchIncludePages !== false}
+                          onChange={(e) =>
+                            updateSelectedBlock({ searchIncludePages: e.target.checked })
+                          }
+                        />
+                        <span>Indeks Beranda &amp; Halaman /$page (+ Blok)</span>
+                      </label>
+                      <label className="flex items-center gap-2 text-[11px] text-slate-700 dark:text-slate-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={selectedBlock.searchIncludePosts !== false}
+                          onChange={(e) =>
+                            updateSelectedBlock({ searchIncludePosts: e.target.checked })
+                          }
+                        />
+                        <span>Indeks Artikel Blog Terbit</span>
+                      </label>
+                      <label className="flex items-center gap-2 text-[11px] text-slate-700 dark:text-slate-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={selectedBlock.searchIncludeProducts !== false}
+                          onChange={(e) =>
+                            updateSelectedBlock({ searchIncludeProducts: e.target.checked })
+                          }
+                        />
+                        <span>Indeks Produk Toko Aktif</span>
+                      </label>
                     </div>
                   </div>
                 )}

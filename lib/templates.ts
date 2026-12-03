@@ -265,6 +265,7 @@ export const DEFAULT_ADVANCED_DESIGN: AdvancedDesignConfig = {
   headerCta: { ...DEFAULT_HEADER_CTA },
   mobileBottomDeck: { ...DEFAULT_MOBILE_BOTTOM_DECK },
   footerColumns: [],
+  showHeaderSearch: false,
   showSiteHeader: true,
   showSiteFooter: true,
 };
@@ -408,6 +409,10 @@ export function sanitizeAdvancedDesign(
       input.footerColumns !== undefined
         ? sanitizeFooterColumns(input.footerColumns)
         : (fallback.footerColumns ?? []),
+    showHeaderSearch:
+      typeof input.showHeaderSearch === 'boolean'
+        ? input.showHeaderSearch
+        : Boolean(fallback.showHeaderSearch),
     showSiteHeader:
       typeof input.showSiteHeader === 'boolean'
         ? input.showSiteHeader

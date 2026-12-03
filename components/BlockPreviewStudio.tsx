@@ -23,6 +23,7 @@ export interface BlockCatalogMeta {
   summaryEn: string;
   structureId: string[];
   structureEn: string[];
+  addonOnly?: boolean;
 }
 
 export const DEFAULT_LEFT_PANE_WIDTH = 300;
@@ -174,13 +175,23 @@ export const BLOCK_CATALOG_DEFINITIONS: readonly BlockCatalogMeta[] = [
     structureEn: ['Auto-Synced /$page Cards', 'Clean URL Slug Path', 'One-Click Page Switch'],
   },
   {
+    type: 'site_search',
+    labelId: 'Kotak Pencarian Situs (Internal Search)',
+    labelEn: 'Site Internal Search Box',
+    summaryId: 'Widget pencarian internal seperti Blogspot yang mengindeks halaman, blok, artikel, dan produk di subdomain ini saja.',
+    summaryEn: 'Dedicated search widget indexing only pages, blocks, blog posts, and products under this subdomain.',
+    structureId: ['Kolom Cari Internal Subdomain', 'Filter Halaman / Artikel / Produk', 'Navigasi Hasil Sekali Klik'],
+    structureEn: ['Subdomain-Scoped Search Bar', 'Pages / Posts / Products Filter', 'One-Click Result Navigation'],
+  },
+  {
     type: 'file_converter',
-    labelId: 'VZ Converter & Tool Utility',
-    labelEn: 'VZ Converter & Utility',
-    summaryId: 'Alat konversi Gambar (PNG/JPG/WEBP), CSV↔JSON, Markdown→HTML, Base64 & SHA-256.',
-    summaryEn: 'In-browser image/data converter (PNG/JPG/WEBP, CSV/JSON, MD/HTML, Base64, SHA-256) + Cloud API.',
-    structureId: ['Pemilih Format Asal → Tujuan', 'Area Unggah / Input Teks', 'Unduh Hasil Instan (Tier 1 & Cloud)'],
+    labelId: 'Widget VZ Converter (Add-on convert.vz.gay)',
+    labelEn: 'VZ Converter Widget (convert.vz.gay Add-on)',
+    summaryId: 'Plugin konversi berkas instan (Gambar, CSV/JSON, Markdown, Base64) dari ekosistem convert.vz.gay.',
+    summaryEn: 'Plug-and-play file converter add-on powered by the convert.vz.gay ecosystem.',
+    structureId: ['Pemilih Format Asal → Tujuan', 'Area Unggah / Input Teks', 'Unduh Hasil Instan'],
     structureEn: ['Source → Target Format Picker', 'File Dropzone / Text Input', 'Instant Download Output'],
+    addonOnly: true,
   },
   {
     type: 'flipbook',
@@ -238,6 +249,30 @@ export const BLOCK_CATALOG_DEFINITIONS: readonly BlockCatalogMeta[] = [
   },
 ];
 
+export const PUBLIC_BLOCK_CATALOG_DEFINITIONS: readonly BlockCatalogMeta[] =
+  BLOCK_CATALOG_DEFINITIONS.filter((item) => !item.addonOnly);
+
+export function filterBlockCatalog(
+  rawQuery: string,
+  lang: Language,
+  includeAddonOnly = false
+): BlockCatalogMeta[] {
+  const pool = includeAddonOnly ? BLOCK_CATALOG_DEFINITIONS : PUBLIC_BLOCK_CATALOG_DEFINITIONS;
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) return [...pool];
+  return pool.filter((item) => {
+    const label = (lang === 'id' ? item.labelId : item.labelEn).toLowerCase();
+    const summary = (lang === 'id' ? item.summaryId : item.summaryEn).toLowerCase();
+    const altLabel = (lang === 'id' ? item.labelEn : item.labelId).toLowerCase();
+    return (
+      label.includes(q) ||
+      altLabel.includes(q) ||
+      summary.includes(q) ||
+      item.type.toLowerCase().includes(q)
+    );
+  });
+}
+
 export function getBlockCatalogMeta(type: BlockType): BlockCatalogMeta {
   return (
     BLOCK_CATALOG_DEFINITIONS.find((item) => item.type === type) ?? {
@@ -258,15 +293,30 @@ export function getBlockCatalogMeta(type: BlockType): BlockCatalogMeta {
  */
 export function createSamplePreviewBlock(type: BlockType, hostname: string): SiteBlock {
   const id = `preview_blk_${type}`;
+  if (type === 'site_search') {
+    return {
+      id,
+      type: 'site_search',
+      visible: true,
+      eyebrow: 'PENCARIAN INTERNAL SITUS',
+      heading: `Cari Konten di ${hostname}`,
+      subheading:
+        'Temukan halaman, bagian konten, artikel blog, dan produk yang tersedia di situs ini secara instan.',
+      searchPlaceholder: `Cari di ${hostname}...`,
+      searchIncludePages: true,
+      searchIncludePosts: true,
+      searchIncludeProducts: true,
+    };
+  }
   if (type === 'file_converter') {
     return {
       id,
       type: 'file_converter',
       visible: true,
-      eyebrow: 'VZ CONVERTER · UTILITY BLOCK',
+      eyebrow: 'ADD-ON VZ CONVERTER · CONVERT.VZ.GAY',
       heading: 'Konverter Berkas & Utilitas Instan',
       subheading:
-        'Konversi Gambar (PNG/JPG/WEBP), CSV↔JSON, Markdown→HTML, Base64, dan SHA-256 langsung di browser.',
+        'Konversi Gambar (PNG/JPG/WEBP), CSV↔JSON, Markdown→HTML, Base64, dan SHA-256 langsung di situs Anda.',
       converterMode: 'auto_hybrid',
       converterSourceFormat: 'PNG',
       converterTargetFormat: 'WEBP',
@@ -630,6 +680,30 @@ export function BlockWireframeSchematic({
         </div>
       )}
 
+      {type === 'site_search' && (
+        <div className="space-y-2">
+          <div className="text-xs font-bold">{sample.heading}</div>
+          <div className={`px-2.5 py-2 rounded-lg border flex items-center justify-between gap-2 ${mutedCard}`}>
+            <span className="text-[10px] opacity-65">🔍 Cari di {site.hostname}...</span>
+            <span
+              className="px-2 py-0.5 rounded text-[9px] font-semibold text-white"
+              style={{ backgroundColor: accent }}
+            >
+              Cari
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 text-[9px] opacity-75">
+            <span>Semua</span>
+            <span>·</span>
+            <span>Halaman /$page</span>
+            <span>·</span>
+            <span>Artikel</span>
+            <span>·</span>
+            <span>Produk</span>
+          </div>
+        </div>
+      )}
+
       {type === 'file_converter' && (
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
@@ -638,7 +712,7 @@ export function BlockWireframeSchematic({
               className="px-1.5 py-0.5 rounded text-[9px] font-mono font-semibold text-white"
               style={{ backgroundColor: accent }}
             >
-              PNG → WEBP
+              convert.vz.gay
             </span>
           </div>
           <div className={`p-2.5 rounded-lg border border-dashed text-center space-y-1 ${mutedCard}`}>
@@ -964,10 +1038,10 @@ export function BlockLivePreviewModal({
           <div className="w-full md:w-[250px] shrink-0 border-b md:border-b-0 md:border-r border-slate-200 dark:border-[#232732] bg-slate-50/50 dark:bg-[#0F1219] overflow-y-auto p-3 space-y-1.5 max-h-[180px] md:max-h-none">
             <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 px-1 pb-1">
               {lang === 'id'
-                ? `Semua Jenis Blok (${BLOCK_CATALOG_DEFINITIONS.length})`
-                : `All Block Types (${BLOCK_CATALOG_DEFINITIONS.length})`}
+                ? `Semua Jenis Blok (${PUBLIC_BLOCK_CATALOG_DEFINITIONS.length})`
+                : `All Block Types (${PUBLIC_BLOCK_CATALOG_DEFINITIONS.length})`}
             </div>
-            {BLOCK_CATALOG_DEFINITIONS.map((item) => {
+            {PUBLIC_BLOCK_CATALOG_DEFINITIONS.map((item) => {
               const active = item.type === selectedType;
               return (
                 <button

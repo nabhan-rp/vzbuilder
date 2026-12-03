@@ -1481,6 +1481,7 @@ export function normalizeSiteAddonsConfig(
         ? rawChat.messages
         : defaults.communityChat?.messages ?? [],
     },
+    vzConverterWaitlistEnabled: Boolean(raw.vzConverterWaitlistEnabled ?? false),
     lastBackupMeta: raw.lastBackupMeta,
   };
 }

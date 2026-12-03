@@ -225,6 +225,29 @@ export function SiteNavigationDesigner({
               </div>
             )}
           </div>
+
+          {/* Independent Header Search Icon Toggle (Subdomain Internal Search) */}
+          <div className="pt-2 border-t border-slate-200 dark:border-[#232732]">
+            <label className="inline-flex items-start gap-2 text-[11px] font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={Boolean(advDesign.showHeaderSearch)}
+                onChange={(e) =>
+                  onUpdateDesign(
+                    { showHeaderSearch: e.target.checked },
+                    e.target.checked
+                      ? `Ikon pencarian internal (${site.hostname}) diaktifkan di Header.`
+                      : 'Ikon pencarian internal di Header dinonaktifkan.'
+                  )
+                }
+                className="mt-0.5"
+              />
+              <span>
+                Tampilkan Ikon Cari di Header Situs (mengindeks halaman, artikel, &amp; produk di{' '}
+                <span className="font-mono">{site.hostname}</span>)
+              </span>
+            </label>
+          </div>
         </div>
       </div>
 

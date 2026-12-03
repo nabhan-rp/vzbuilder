@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildSiteSubdomainSearchIndex,
   convertCsvToJson,
   convertHtmlToPlainText,
   convertJsonToCsv,
@@ -18,6 +19,7 @@ import {
   sanitizeNavLinks,
   sanitizePageSlug,
   sanitizeSitePages,
+  searchSiteSubdomainContent,
 } from './sitePagesEngine';
 import { applyVirtualFileEditToSite, buildSiteVirtualFileTree } from './siteVirtualFs';
 import { buildExportEntriesForMode } from './codeStudioTransfer';
@@ -28,7 +30,7 @@ import type { SiteProject, SiteSubPage } from './types';
 
 function makeMultiPageSite(): SiteProject {
   const now = '2026-12-03T10:00:00.000Z';
-  const hostname = 'converter-studio.vz.my.id';
+  const hostname = 'converter-studio.kopi.pw';
   const aboutPage = createNewSiteSubPage({
     title: 'Tentang Kami',
     slug: 'tentang',
@@ -56,11 +58,11 @@ function makeMultiPageSite(): SiteProject {
 
   return {
     id: 'site_multipage_test_01',
-    name: 'VZ Converter Studio',
+    name: 'Studio Kopi Digital',
     service: 'builder',
     accountMode: 'personal',
     slug: 'converter-studio',
-    rootDomain: 'vz.my.id',
+    rootDomain: 'kopi.pw',
     hostname,
     status: 'published',
     ownerEmail: 'owner@example.com',
@@ -259,8 +261,8 @@ test('virtual file tree syncs src/pages/$slug.html two-way and static dist emits
   assert.ok(sitemapText.includes('/csv-ke-json/'));
 
   const tenantSitemap = buildTenantSitemapXml(site);
-  assert.ok(tenantSitemap.includes('https://converter-studio.vz.my.id/tentang'));
-  assert.ok(tenantSitemap.includes('https://converter-studio.vz.my.id/csv-ke-json'));
+  assert.ok(tenantSitemap.includes('https://converter-studio.kopi.pw/tentang'));
+  assert.ok(tenantSitemap.includes('https://converter-studio.kopi.pw/csv-ke-json'));
   assert.ok(!tenantSitemap.includes('/rahasia'));
 });
 
@@ -268,9 +270,9 @@ test('buildTenantSeoMetadata produces clean canonical URL and WebPage JSON-LD fo
   const site = makeMultiPageSite();
   const seo = buildTenantSeoMetadata(site, { pageSlug: 'csv-ke-json' });
   assert.ok(seo.title.includes('Konverter CSV ke JSON'));
-  assert.equal(seo.canonicalUrl, 'https://converter-studio.vz.my.id/csv-ke-json');
+  assert.equal(seo.canonicalUrl, 'https://converter-studio.kopi.pw/csv-ke-json');
   assert.equal(seo.jsonLd['@type'], 'WebPage');
-  assert.equal(seo.jsonLd.url, 'https://converter-studio.vz.my.id/csv-ke-json');
+  assert.equal(seo.jsonLd.url, 'https://converter-studio.kopi.pw/csv-ke-json');
 });
 
 test('sanitizeSitePages preserves converter block config and enforces sequential unique slugs', () => {
@@ -327,13 +329,15 @@ test('VZ Converter Tier-1 utilities accurately convert CSV, JSON, Markdown, HTML
   assert.equal(sanitizeConverterApiEndpoint('javascript:alert(1)'), null);
 });
 
-test('Resizable studio panes clamp safely and adaptive block palette covers all 19 block types with previews', async () => {
+test('Resizable studio panes clamp safely, hide addonOnly VZ Converter from general palette, and filter blocks by query', async () => {
   const {
     BLOCK_CATALOG_DEFINITIONS,
+    PUBLIC_BLOCK_CATALOG_DEFINITIONS,
     clampStudioPaneWidth,
     createSamplePreviewBlock,
     DEFAULT_LEFT_PANE_WIDTH,
     DEFAULT_RIGHT_PANE_WIDTH,
+    filterBlockCatalog,
     getBlockCatalogMeta,
     resolveAdaptivePaletteGridCols,
   } = await import('../components/BlockPreviewStudio');
@@ -345,7 +349,6 @@ test('Resizable studio panes clamp safely and adaptive block palette covers all 
   assert.equal(clampStudioPaneWidth(900, 'right'), 560);
   assert.equal(clampStudioPaneWidth(Number.NaN, 'left'), DEFAULT_LEFT_PANE_WIDTH);
   assert.equal(clampStudioPaneWidth(Number.NaN, 'right'), DEFAULT_RIGHT_PANE_WIDTH);
-  // When container is 1000px and right pane is 350px, left pane cannot exceed 1000 - 350 - 320 = 330px
   assert.equal(clampStudioPaneWidth(500, 'left', 350, 1000), 330);
 
   // Adaptive palette column count based on leftPaneWidth
@@ -353,15 +356,120 @@ test('Resizable studio panes clamp safely and adaptive block palette covers all 
   assert.equal(resolveAdaptivePaletteGridCols(340), 2);
   assert.equal(resolveAdaptivePaletteGridCols(480), 3);
 
-  // Every block type in catalog has non-empty labels, descriptions, and sample preview blocks
-  assert.equal(BLOCK_CATALOG_DEFINITIONS.length, 19);
+  // 20 total block definitions (including addonOnly file_converter); 19 public palette blocks (including site_search)
+  assert.equal(BLOCK_CATALOG_DEFINITIONS.length, 20);
+  assert.equal(PUBLIC_BLOCK_CATALOG_DEFINITIONS.length, 19);
+  assert.ok(!PUBLIC_BLOCK_CATALOG_DEFINITIONS.some((d) => d.type === 'file_converter'));
+  assert.ok(PUBLIC_BLOCK_CATALOG_DEFINITIONS.some((d) => d.type === 'site_search'));
+
+  // Studio Block Search filters accurately by Indonesian/English title & description while hiding file_converter
+  const searchMatches = filterBlockCatalog('pencarian', 'id', false);
+  assert.ok(searchMatches.some((d) => d.type === 'site_search'));
+  const converterPublicMatches = filterBlockCatalog('converter', 'id', false);
+  assert.equal(converterPublicMatches.length, 0);
+  const converterAllMatches = filterBlockCatalog('convert.vz.gay', 'id', true);
+  assert.ok(converterAllMatches.some((d) => d.type === 'file_converter'));
+
   for (const def of BLOCK_CATALOG_DEFINITIONS) {
     const meta = getBlockCatalogMeta(def.type);
     assert.ok(meta.labelId.length > 3);
     assert.ok(meta.summaryId.length > 10);
-    const sample = createSamplePreviewBlock(def.type, 'contoh.vz.my.id');
+    const sample = createSamplePreviewBlock(def.type, 'contoh.kopi.pw');
     assert.equal(sample.type, def.type);
     assert.equal(sample.visible, true);
     assert.ok((sample.heading ?? '').length > 0);
   }
+});
+
+test('Per-site internal subdomain search strictly indexes only active site hostname pages, blocks, published posts, and active products', () => {
+  const baseSite = makeMultiPageSite();
+  const richSite: SiteProject = {
+    ...baseSite,
+    posts: [
+      {
+        id: 'post_pub_1',
+        slug: 'tips-seduh-arabika',
+        title: 'Tips Seduh Kopi Arabika V60',
+        excerpt: 'Panduan lengkap rasio air panas dan gilingan medium untuk V60.',
+        content: 'Gunakan rasio 1:15 dengan suhu 92 derajat Celcius.',
+        authorName: 'Barista',
+        tags: ['kopi', 'manual-brew'],
+        status: 'published',
+        publishedAt: '2026-12-01T08:00:00.000Z',
+        scheduledAt: null,
+        source: 'manual',
+        updatedAt: '2026-12-01T08:00:00.000Z',
+      },
+      {
+        id: 'post_draft_1',
+        slug: 'resep-rahasia-draf',
+        title: 'Resep Rahasia Draf Internal',
+        excerpt: 'Belum terbit',
+        content: 'Rahasia draf tidak boleh muncul di indeks pencarian publik.',
+        authorName: 'Barista',
+        tags: ['rahasia'],
+        status: 'draft',
+        publishedAt: null,
+        scheduledAt: null,
+        source: 'manual',
+        updatedAt: '2026-12-01T08:00:00.000Z',
+      },
+    ],
+    products: [
+      {
+        id: 'prod_active_1',
+        sku: 'KOP-001',
+        name: 'Biji Kopi Gayo Honey 250g',
+        category: 'Single Origin',
+        priceIdr: 95000,
+        stock: 20,
+        summary: 'Aroma floral madu manis untuk filter brew.',
+        checkoutUrl: 'https://converter-studio.kopi.pw/#catalog',
+        qrisNote: 'QRIS',
+        status: 'active',
+        featured: true,
+        publishedAt: '2026-12-01T08:00:00.000Z',
+      },
+      {
+        id: 'prod_archived_1',
+        sku: 'KOP-999',
+        name: 'Produk Arsip Tersembunyi',
+        category: 'Arsip',
+        priceIdr: 50000,
+        stock: 0,
+        summary: 'Sudah tidak dijual.',
+        checkoutUrl: 'https://converter-studio.kopi.pw/#catalog',
+        qrisNote: 'QRIS',
+        status: 'archived',
+        featured: false,
+        publishedAt: '2026-12-01T08:00:00.000Z',
+      },
+    ],
+  };
+
+  const fullIndex = buildSiteSubdomainSearchIndex(richSite);
+  assert.ok(fullIndex.every((item) => item.hostname === 'converter-studio.kopi.pw'));
+  // Draft page '/rahasia', draft post, and archived product must never be indexed
+  assert.ok(!fullIndex.some((item) => item.urlPath.includes('rahasia')));
+  assert.ok(!fullIndex.some((item) => item.title.includes('Arsip Tersembunyi')));
+
+  // Search matching blog post
+  const postHits = searchSiteSubdomainContent(richSite, 'arabika v60');
+  assert.equal(postHits.length, 1);
+  assert.equal(postHits[0].kind, 'post');
+  assert.equal(postHits[0].targetPostSlug, 'tips-seduh-arabika');
+
+  // Search matching active product
+  const prodHits = searchSiteSubdomainContent(richSite, 'gayo honey');
+  assert.equal(prodHits.length, 1);
+  assert.equal(prodHits[0].kind, 'product');
+  assert.equal(prodHits[0].urlPath, '#catalog');
+
+  // Search matching published /$page
+  const pageHits = searchSiteSubdomainContent(richSite, 'tentang');
+  assert.ok(pageHits.some((h) => h.kind === 'page' && h.urlPath === '/tentang'));
+
+  // Category filter strictly restricts results
+  const onlyProducts = searchSiteSubdomainContent(richSite, 'kopi', { category: 'product' });
+  assert.ok(onlyProducts.length > 0 && onlyProducts.every((r) => r.kind === 'product'));
 });

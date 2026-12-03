@@ -9,6 +9,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Clock,
   CloudUpload,
   Compass,
   Copy,
@@ -26,6 +27,7 @@ import {
   MoreVertical,
   Phone,
   Rss,
+  Search,
   ShoppingBag,
   ShoppingCart,
   Sparkles,
@@ -43,7 +45,9 @@ import {
   encodeBase64Utf8,
   resolveEffectiveHeaderNavLinks,
   resolveEffectiveMobileDeckItems,
-  sanitizeConverterApiEndpoint,
+  searchSiteSubdomainContent,
+  type SiteSearchCategory,
+  type SiteSearchResultItem,
 } from '@/lib/sitePagesEngine';
 import type {
   CustomNavLink,
@@ -130,10 +134,12 @@ export interface SiteNavigationHeaderProps {
   headerClassName: string;
   customHeaderBg?: string;
   showHeaderRss?: boolean;
+  showHeaderSearch?: boolean;
   cartCount?: number;
   onOpenCart?: () => void;
   onExitPreview?: () => void;
   onNavigateHref: (href: string, e: MouseEvent<HTMLAnchorElement>) => void;
+  onNavigatePost?: (postSlug: string) => void;
   forcedViewport?: 'desktop' | 'tablet' | 'mobile';
   isInlineBlock?: boolean;
 }
@@ -156,15 +162,20 @@ export function SiteNavigationHeader({
   headerClassName,
   customHeaderBg,
   showHeaderRss = false,
+  showHeaderSearch = false,
   cartCount = 0,
   onOpenCart,
   onExitPreview,
   onNavigateHref,
+  onNavigatePost,
   forcedViewport,
   isInlineBlock = false,
 }: SiteNavigationHeaderProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [kebabOpen, setKebabOpen] = useState(false);
+  const [searchModalOpen, setSearchModalOpen] = useState(false);
+  const [headerSearchQuery, setHeaderSearchQuery] = useState('');
+  const [headerSearchCat, setHeaderSearchCat] = useState<'all' | SiteSearchCategory>('all');
   const [openDropdownId, setOpenDropdownId] = useState<string | null>(null);
   const [expandedDrawerIds, setExpandedDrawerIds] = useState<Record<string, boolean>>({});
 
@@ -409,6 +420,23 @@ export function SiteNavigationHeader({
                 <Rss className="w-3.5 h-3.5" />
                 <span>RSS</span>
               </a>
+            )}
+
+            {showHeaderSearch && (
+              <button
+                type="button"
+                data-testid="site-header-search-btn"
+                aria-label={`Cari konten di ${primaryDisplayHost}`}
+                onClick={() => {
+                  setDrawerOpen(false);
+                  setKebabOpen(false);
+                  setSearchModalOpen((v) => !v);
+                }}
+                className={`inline-flex items-center justify-center gap-1.5 min-h-[38px] px-2.5 py-1.5 ${radiusClass} border border-current/15 hover:bg-current/5 active:scale-[0.97] transition-all text-xs font-medium cursor-pointer shrink-0`}
+              >
+                <Search className="w-4 h-4 shrink-0" />
+                {!isMobileForced && <span className="hidden sm:inline">Cari</span>}
+              </button>
             )}
 
             {site.service === 'business' && onOpenCart && (
@@ -657,6 +685,133 @@ export function SiteNavigationHeader({
           </div>
         </div>
       )}
+
+      {/* Header Internal Subdomain Search Overlay */}
+      {showHeaderSearch && searchModalOpen && (() => {
+        const searchResults = searchSiteSubdomainContent(site, headerSearchQuery, {
+          category: headerSearchCat,
+          limit: 12,
+        });
+        return (
+          <div
+            data-testid="site-header-search-modal"
+            className={`border-b shadow-xl z-40 ${surfacePanelClass}`}
+          >
+            <div className={`${containerWidthClass} mx-auto px-4 py-4 space-y-3`}>
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1 min-w-0">
+                  <Search className="w-4 h-4 opacity-55 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="search"
+                    autoFocus
+                    value={headerSearchQuery}
+                    onChange={(e) => setHeaderSearchQuery(e.target.value)}
+                    placeholder={`Cari halaman, artikel, atau produk di ${primaryDisplayHost}...`}
+                    className={`w-full pl-9 pr-9 py-2.5 text-sm border border-current/20 bg-transparent ${radiusClass} focus:outline-none focus:ring-2`}
+                    style={{ outlineColor: accent }}
+                  />
+                  {headerSearchQuery && (
+                    <button
+                      type="button"
+                      aria-label="Bersihkan kata kunci"
+                      onClick={() => setHeaderSearchQuery('')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded hover:bg-current/10 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  aria-label="Tutup pencarian situs"
+                  onClick={() => setSearchModalOpen(false)}
+                  className={`w-10 h-10 inline-flex items-center justify-center border border-current/15 ${radiusClass} hover:bg-current/10 cursor-pointer shrink-0`}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      ['all', 'Semua'],
+                      ['page', 'Halaman'],
+                      ['post', 'Artikel'],
+                      ['product', 'Produk'],
+                    ] as Array<['all' | SiteSearchCategory, string]>
+                  ).map(([catKey, catLabel]) => (
+                    <button
+                      key={catKey}
+                      type="button"
+                      onClick={() => setHeaderSearchCat(catKey)}
+                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors ${
+                        headerSearchCat === catKey
+                          ? 'border-transparent'
+                          : 'border-current/15 opacity-75 hover:opacity-100'
+                      }`}
+                      style={
+                        headerSearchCat === catKey
+                          ? { backgroundColor: accent, color: accentTextColor }
+                          : undefined
+                      }
+                    >
+                      {catLabel}
+                    </button>
+                  ))}
+                </div>
+                <span className="font-mono text-[11px] opacity-65">
+                  Indeks khusus: https://{primaryDisplayHost}
+                </span>
+              </div>
+
+              <div className="max-h-[45vh] overflow-y-auto space-y-1.5 pt-1">
+                {searchResults.length === 0 ? (
+                  <p className="py-4 text-center text-xs opacity-70">
+                    Tidak ditemukan konten yang cocok dengan &ldquo;{headerSearchQuery}&rdquo; di{' '}
+                    <span className="font-mono">{primaryDisplayHost}</span>.
+                  </p>
+                ) : (
+                  searchResults.map((item) => (
+                    <a
+                      key={item.id}
+                      href={sanitizeHref(item.urlPath)}
+                      onClick={(e) => {
+                        setSearchModalOpen(false);
+                        if (item.kind === 'post' && item.targetPostSlug && onNavigatePost) {
+                          e.preventDefault();
+                          onNavigatePost(item.targetPostSlug);
+                          return;
+                        }
+                        onNavigateHref(item.urlPath, e);
+                      }}
+                      className={`block p-3 border border-current/10 hover:border-current/30 ${radiusClass} transition-colors bg-current/[0.02] hover:bg-current/[0.05]`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold truncate">{item.title}</span>
+                        <span
+                          className="font-mono text-[10px] font-semibold uppercase shrink-0"
+                          style={{ color: accent }}
+                        >
+                          {item.badgeLabel}
+                        </span>
+                      </div>
+                      {item.snippet && (
+                        <p className="mt-1 text-[11px] opacity-75 line-clamp-2">{item.snippet}</p>
+                      )}
+                      <div className="mt-1 font-mono text-[10px] opacity-55 truncate">
+                        {item.hostname}
+                        {item.urlPath}
+                        {item.priceLabel ? ` · ${item.priceLabel}` : ''}
+                      </div>
+                    </a>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
@@ -1181,22 +1336,19 @@ export function FileConverterBlockView({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const effectiveSource = locked ? initialSource : sourceFormat;
   const effectiveTarget = locked ? initialTarget : targetFormat;
-  const apiEndpoint = sanitizeConverterApiEndpoint(block.converterApiEndpoint);
   const maxFileMb = block.converterMaxFileMb && block.converterMaxFileMb > 0 ? block.converterMaxFileMb : 25;
 
-  const isTier1Image =
+  const isBrowserImage =
     (IMAGE_FORMATS as readonly string[]).includes(effectiveSource) &&
     (IMAGE_FORMATS as readonly string[]).includes(effectiveTarget);
-  const isTier1Text =
+  const isBrowserText =
     (TEXT_DATA_FORMATS as readonly string[]).includes(effectiveSource) ||
     (TEXT_DATA_FORMATS as readonly string[]).includes(effectiveTarget);
-  const tierLabel = isTier1Image
-    ? 'Tier 1 · Browser Canvas (Zero-Upload)'
-    : isTier1Text
-      ? 'Tier 1 · Browser Data Engine (Instan)'
-      : apiEndpoint
-        ? 'Tier 2/3 · VZ Cloud Worker Connected'
-        : 'Tier 2/3 · Siap Endpoint Cloud/Container';
+  const engineBadgeLabel = isBrowserImage
+    ? 'Add-on convert.vz.gay · Gambar Instan'
+    : isBrowserText
+      ? 'Add-on convert.vz.gay · Data & Teks'
+      : 'convert.vz.gay · Cloud Docs (Coming Soon)';
 
   const handleSwapFormats = () => {
     if (locked) return;
@@ -1224,8 +1376,8 @@ export function FileConverterBlockView({
     setProgress(22);
 
     try {
-      // 1. Tier-1 Browser Image Conversion (PNG/JPG/WEBP)
-      if (isTier1Image) {
+      // 1. Instant Browser Image Conversion (PNG/JPG/WEBP)
+      if (isBrowserImage) {
         if (!selectedFile) {
           throw new Error('Pilih atau seret file gambar terlebih dahulu.');
         }
@@ -1245,8 +1397,8 @@ export function FileConverterBlockView({
         return;
       }
 
-      // 2. Tier-1 Browser Data / Text Conversion
-      if (isTier1Text) {
+      // 2. Instant Browser Data / Text Conversion
+      if (isBrowserText) {
         const rawText =
           inputMode === 'file' && selectedFile ? await selectedFile.text() : textInput;
         if (!rawText.trim()) {
@@ -1283,7 +1435,6 @@ export function FileConverterBlockView({
           resultStr = await sha256HexBrowser(rawText);
           outExt = 'sha256.txt';
         } else {
-          // Generic safe pass-through / normalization
           resultStr = effectiveTarget === 'HTML'
             ? convertMarkdownToSimpleHtml(rawText)
             : effectiveTarget === 'TXT'
@@ -1308,40 +1459,10 @@ export function FileConverterBlockView({
         return;
       }
 
-      // 3. Tier-2/3 Heavy Document / Multimedia Cloud API Endpoint
-      if (!selectedFile) {
-        throw new Error(`Unggah berkas ${effectiveSource} terlebih dahulu.`);
-      }
-      if (!apiEndpoint) {
-        throw new Error(
-          `Konversi ${effectiveSource} → ${effectiveTarget} membutuhkan Endpoint Cloud Worker / Container VZ Converter. Atur URL endpoint HTTPS di Inspektor Blok.`
-        );
-      }
-
-      const form = new FormData();
-      form.append('file', selectedFile);
-      form.append('sourceFormat', effectiveSource);
-      form.append('targetFormat', effectiveTarget);
-      setProgress(60);
-
-      const res = await fetch(apiEndpoint, {
-        method: 'POST',
-        body: form,
-      });
-      if (!res.ok) {
-        throw new Error(`Worker mengembalikan HTTP ${res.status}. Periksa endpoint VZ Converter Anda.`);
-      }
-      const blob = await res.blob();
-      const baseName = selectedFile.name.replace(/\.[^.]+$/, '') || 'converted';
-      setFileResult({
-        downloadUrl: URL.createObjectURL(blob),
-        filename: `${baseName}.${effectiveTarget.toLowerCase()}`,
-        originalBytes: selectedFile.size,
-        outputBytes: blob.size,
-        meta: `Cloud Worker · ${effectiveSource} → ${effectiveTarget}`,
-      });
-      setProgress(100);
-      setStatus('done');
+      // 3. Heavy Document / Multimedia Cloud API (Managed internally by convert.vz.gay — Coming Soon)
+      throw new Error(
+        `Konversi dokumen cloud (${effectiveSource} → ${effectiveTarget}) melalui layanan internal convert.vz.gay sedang dalam tahap Coming Soon. Sementara ini Anda dapat langsung memakai konversi Gambar (PNG/JPG/WEBP) atau Teks/Data (CSV, JSON, Markdown, HTML, Base64, SHA-256).`
+      );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Terjadi kendala saat konversi.');
       setStatus('error');
@@ -1356,7 +1477,7 @@ export function FileConverterBlockView({
       className={`p-5 sm:p-6 ${cardSurfaceClass} ${radiusClass} space-y-5`}
       style={customSurface ? { backgroundColor: customSurface } : undefined}
     >
-      {/* Header & Engine Tier Status */}
+      {/* Header & Plug-and-Play Add-on Badge */}
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
         <div className="space-y-1.5">
           {block.eyebrow && (
@@ -1369,12 +1490,13 @@ export function FileConverterBlockView({
             <p className={`text-sm leading-relaxed ${mutedTextClass}`}>{block.subheading}</p>
           )}
         </div>
-        <div className="inline-flex items-center gap-2 text-[11px] font-mono opacity-80 shrink-0">
-          <span
-            className="w-2 h-2 rounded-full"
-            style={{ backgroundColor: isTier1Image || isTier1Text || apiEndpoint ? '#10B981' : '#F59E0B' }}
-          />
-          <span>{tierLabel}</span>
+        <div className="inline-flex items-center gap-1.5 text-[11px] font-mono opacity-85 shrink-0">
+          {isBrowserImage || isBrowserText ? (
+            <span className="w-2 h-2 rounded-full bg-emerald-500" />
+          ) : (
+            <Clock className="w-3.5 h-3.5 text-amber-500" />
+          )}
+          <span>{engineBadgeLabel}</span>
         </div>
       </div>
 
@@ -1446,7 +1568,7 @@ export function FileConverterBlockView({
         </div>
 
         {/* Mode toggle when text/data format is selected */}
-        {isTier1Text && (
+        {isBrowserText && (
           <div className="inline-flex rounded-lg border border-current/15 p-0.5 text-xs">
             <button
               type="button"
@@ -1470,7 +1592,7 @@ export function FileConverterBlockView({
         )}
 
         {/* Quality Slider for Image Conversions */}
-        {isTier1Image && effectiveTarget !== 'PNG' && (
+        {isBrowserImage && effectiveTarget !== 'PNG' && (
           <div className="flex items-center gap-2 text-xs">
             <span className="opacity-70">Kualitas</span>
             <input
@@ -1487,7 +1609,7 @@ export function FileConverterBlockView({
       </div>
 
       {/* Input Area: Dropzone OR Textarea */}
-      {isTier1Text && inputMode === 'text' ? (
+      {isBrowserText && inputMode === 'text' ? (
         <div className="space-y-1.5">
           <label className="text-xs font-medium opacity-75 inline-flex items-center gap-1.5">
             <FileCode2 className="w-3.5 h-3.5" />
@@ -1516,14 +1638,14 @@ export function FileConverterBlockView({
             ref={fileInputRef}
             type="file"
             className="hidden"
-            accept={isTier1Image ? 'image/png,image/jpeg,image/webp' : undefined}
+            accept={isBrowserImage ? 'image/png,image/jpeg,image/webp' : undefined}
             onChange={(e) => handlePickFile(e.target.files?.[0] ?? null)}
           />
           <div
             className="w-11 h-11 rounded-xl mx-auto inline-flex items-center justify-center"
             style={{ backgroundColor: `${accent}1A`, color: accent }}
           >
-            {isTier1Image ? <Upload className="w-5 h-5" /> : <CloudUpload className="w-5 h-5" />}
+            {isBrowserImage ? <Upload className="w-5 h-5" /> : <CloudUpload className="w-5 h-5" />}
           </div>
           {selectedFile ? (
             <div className="space-y-0.5">
@@ -1635,7 +1757,193 @@ export function FileConverterBlockView({
 }
 
 // ============================================================================
-// 6. HELPER TO RENDER CUSTOM_HEADER & CUSTOM_FOOTER BLOCKS IN CANVAS
+// 6. PER-SITE INTERNAL SUBDOMAIN SEARCH BLOCK (`site_search`)
+// ============================================================================
+
+export function SiteSearchBlockView({
+  block,
+  site,
+  accent,
+  accentTextColor,
+  radiusClass,
+  cardSurfaceClass,
+  mutedTextClass,
+  customSurface,
+  onNavigateHref,
+  onNavigatePost,
+}: {
+  block: SiteBlock;
+  site: SiteProject;
+  accent: string;
+  accentTextColor: string;
+  radiusClass: string;
+  cardSurfaceClass: string;
+  mutedTextClass: string;
+  customSurface?: string;
+  onNavigateHref: (href: string, e: MouseEvent<HTMLAnchorElement>) => void;
+  onNavigatePost?: (postSlug: string) => void;
+}) {
+  const [query, setQuery] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState<'all' | SiteSearchCategory>('all');
+
+  const includePages = block.searchIncludePages !== false;
+  const includePosts = block.searchIncludePosts !== false;
+  const includeProducts = block.searchIncludeProducts !== false;
+
+  const availableTabs: Array<['all' | SiteSearchCategory, string]> = [
+    ['all', 'Semua'],
+    ...(includePages ? ([['page', 'Halaman']] as Array<['page', string]>) : []),
+    ...(includePosts ? ([['post', 'Artikel']] as Array<['post', string]>) : []),
+    ...(includeProducts ? ([['product', 'Produk']] as Array<['product', string]>) : []),
+  ];
+
+  const results: SiteSearchResultItem[] = searchSiteSubdomainContent(site, query, {
+    includePages,
+    includePosts,
+    includeProducts,
+    category: selectedCategory,
+    limit: 12,
+  });
+
+  const placeholderText =
+    block.searchPlaceholder?.trim() ||
+    `Cari halaman, artikel, atau produk di ${site.hostname}...`;
+
+  return (
+    <section
+      id={`sec-${block.id}`}
+      data-testid="site-internal-search-block"
+      className={`p-5 sm:p-6 ${cardSurfaceClass} ${radiusClass} space-y-4`}
+      style={customSurface ? { backgroundColor: customSurface } : undefined}
+    >
+      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+        <div className="space-y-1">
+          {block.eyebrow && (
+            <p className="font-mono text-[11px] font-bold uppercase tracking-wider" style={{ color: accent }}>
+              {block.eyebrow}
+            </p>
+          )}
+          <h2 className="font-display text-xl sm:text-2xl font-bold">{block.heading}</h2>
+          {block.subheading && (
+            <p className={`text-sm leading-relaxed ${mutedTextClass}`}>{block.subheading}</p>
+          )}
+        </div>
+        <span className="font-mono text-[11px] opacity-70 shrink-0">
+          Indeks: https://{site.hostname}
+        </span>
+      </div>
+
+      {/* Search Input Bar */}
+      <div className="relative">
+        <Search className="w-4 h-4 opacity-55 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <input
+          type="search"
+          aria-label={`Pencarian internal ${site.hostname}`}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder={placeholderText}
+          className={`w-full pl-10 pr-10 py-3 text-sm border border-current/20 bg-transparent ${radiusClass} focus:outline-none focus:ring-2`}
+          style={{ outlineColor: accent }}
+        />
+        {query && (
+          <button
+            type="button"
+            aria-label="Hapus kata kunci pencarian"
+            onClick={() => setQuery('')}
+            className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded hover:bg-current/10 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        )}
+      </div>
+
+      {/* Category Filter Row */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {availableTabs.map(([catKey, catLabel]) => (
+            <button
+              key={catKey}
+              type="button"
+              onClick={() => setSelectedCategory(catKey)}
+              className={`px-3 py-1 rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
+                selectedCategory === catKey
+                  ? 'border-transparent'
+                  : 'border-current/15 opacity-75 hover:opacity-100'
+              }`}
+              style={
+                selectedCategory === catKey
+                  ? { backgroundColor: accent, color: accentTextColor }
+                  : undefined
+              }
+            >
+              {catLabel}
+            </button>
+          ))}
+        </div>
+        <span className="font-mono text-[11px] opacity-65 tabular-nums">
+          {query.trim()
+            ? `${results.length} hasil ditemukan`
+            : `${results.length} item terindeks`}
+        </span>
+      </div>
+
+      {/* Results List */}
+      {results.length === 0 ? (
+        <div className={`p-5 border border-dashed border-current/20 ${radiusClass} text-center text-xs opacity-75`}>
+          Tidak ada konten di <span className="font-mono font-semibold">{site.hostname}</span> yang cocok dengan kata kunci &ldquo;{query}&rdquo;.
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {results.map((item) => (
+            <a
+              key={item.id}
+              href={sanitizeHref(item.urlPath)}
+              onClick={(e) => {
+                if (item.kind === 'post' && item.targetPostSlug && onNavigatePost) {
+                  e.preventDefault();
+                  onNavigatePost(item.targetPostSlug);
+                  return;
+                }
+                onNavigateHref(item.urlPath, e);
+              }}
+              className={`group p-3.5 border border-current/15 hover:border-current/35 ${radiusClass} transition-all bg-current/[0.02] hover:bg-current/[0.05] flex flex-col justify-between gap-2`}
+            >
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className="font-mono text-[10px] font-bold uppercase tracking-wider"
+                    style={{ color: accent }}
+                  >
+                    {item.badgeLabel}
+                  </span>
+                  {item.priceLabel && (
+                    <span className="font-mono text-[10px] opacity-75 font-semibold shrink-0 tabular-nums">
+                      {item.priceLabel}
+                    </span>
+                  )}
+                </div>
+                <h3 className="font-display text-sm font-bold group-hover:underline leading-snug">
+                  {item.title}
+                </h3>
+                {item.snippet && (
+                  <p className={`text-xs leading-relaxed line-clamp-2 ${mutedTextClass}`}>
+                    {item.snippet}
+                  </p>
+                )}
+              </div>
+              <div className="font-mono text-[10px] opacity-60 truncate">
+                {item.fullUrl}
+              </div>
+            </a>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+// ============================================================================
+// 7. HELPER TO RENDER CUSTOM_HEADER & CUSTOM_FOOTER BLOCKS IN CANVAS
 // ============================================================================
 
 export function CustomHeaderBlockView({
@@ -1649,6 +1957,7 @@ export function CustomHeaderBlockView({
   radiusClass,
   forcedViewport,
   onNavigateHref,
+  onNavigatePost,
 }: {
   block: SiteBlock;
   site: SiteProject;
@@ -1660,6 +1969,7 @@ export function CustomHeaderBlockView({
   radiusClass: string;
   forcedViewport?: 'desktop' | 'tablet' | 'mobile';
   onNavigateHref: (href: string, e: MouseEvent<HTMLAnchorElement>) => void;
+  onNavigatePost?: (postSlug: string) => void;
 }) {
   const links =
     block.navLinks && block.navLinks.length > 0
@@ -1696,8 +2006,10 @@ export function CustomHeaderBlockView({
             ? 'border-[#252B3B] bg-[#13161C]'
             : 'border-slate-200 bg-white'
         }`}
+        showHeaderSearch={Boolean(site.advancedDesign?.showHeaderSearch)}
         forcedViewport={forcedViewport}
         onNavigateHref={onNavigateHref}
+        onNavigatePost={onNavigatePost}
         isInlineBlock
       />
     </section>

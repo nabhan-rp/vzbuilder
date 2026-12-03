@@ -36,7 +36,8 @@ export type BlockType =
   | 'custom_header'
   | 'custom_footer'
   | 'page_directory'
-  | 'file_converter';
+  | 'file_converter'
+  | 'site_search';
 
 export type FlipbookTransitionStyle = 'curl' | 'fade' | 'zoom' | 'slide';
 export type FlipbookSoundEffect = 'paper-crisp' | 'wood-tap' | 'chime-soft' | 'silent';
@@ -299,6 +300,11 @@ export interface SiteBlock {
   converterLockPreset?: boolean;
   converterApiEndpoint?: string;
   converterMaxFileMb?: number;
+  // Internal Subdomain Site Search block options
+  searchPlaceholder?: string;
+  searchIncludePages?: boolean;
+  searchIncludePosts?: boolean;
+  searchIncludeProducts?: boolean;
   items?: SiteBlockItem[];
 }
 
@@ -465,6 +471,7 @@ export interface AdvancedDesignConfig {
   headerCta?: HeaderCtaConfig;
   mobileBottomDeck?: MobileBottomDeckConfig;
   footerColumns?: SiteFooterColumn[];
+  showHeaderSearch?: boolean;
   customFooterText: string;
   faviconUrl?: string;
   ogImageUrl?: string;
@@ -1016,6 +1023,7 @@ export interface SiteAddonsConfig {
     channels: string[];
     messages: CommunityChatMessage[];
   };
+  vzConverterWaitlistEnabled?: boolean;
   lastBackupMeta?: {
     lastBackupAt: string;
     lastBackupMode: SiteBackupMode;

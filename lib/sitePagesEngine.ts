@@ -772,3 +772,260 @@ export function decodeBase64Utf8(base64: string): string {
   }
   return new TextDecoder().decode(bytes);
 }
+
+// ============================================================================
+// PER-SITE INTERNAL SUBDOMAIN SEARCH ENGINE (Strictly Scoped to site.hostname)
+// ============================================================================
+
+export type SiteSearchCategory = 'all' | 'page' | 'block' | 'post' | 'product';
+
+export interface SiteSearchResultItem {
+  id: string;
+  kind: 'page' | 'block' | 'post' | 'product';
+  title: string;
+  snippet: string;
+  urlPath: string;
+  fullUrl: string;
+  hostname: string;
+  badgeLabel: string;
+  targetPageSlug?: string | null;
+  targetPostSlug?: string;
+  priceLabel?: string;
+  score: number;
+}
+
+function stripSearchMarkup(raw: string | undefined | null): string {
+  if (!raw) return '';
+  return raw
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/[#*_`>\[\]()]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function formatRupiahCompact(amount: number): string {
+  try {
+    return new Intl.NumberFormat('id-ID', {
+      style: 'currency',
+      currency: 'IDR',
+      maximumFractionDigits: 0,
+    }).format(amount);
+  } catch {
+    return `Rp ${Math.round(amount).toLocaleString('id-ID')}`;
+  }
+}
+
+/**
+ * Builds a search index strictly containing content under `site.hostname`:
+ * - Beranda (/) and its visible content blocks
+ * - Published sub-pages (/$page) and their visible blocks
+ * - Published blog posts (/post/$slug)
+ * - Active marketplace products (#catalog)
+ */
+export function buildSiteSubdomainSearchIndex(
+  site: SiteProject,
+  options: {
+    includePages?: boolean;
+    includePosts?: boolean;
+    includeProducts?: boolean;
+  } = {}
+): SiteSearchResultItem[] {
+  const includePages = options.includePages !== false;
+  const includePosts = options.includePosts !== false;
+  const includeProducts = options.includeProducts !== false;
+  const host = site.hostname;
+  const items: SiteSearchResultItem[] = [];
+
+  if (includePages) {
+    // 1. Homepage root entry
+    items.push({
+      id: `srch_home_${site.id}`,
+      kind: 'page',
+      title: site.seoTitle || site.name,
+      snippet: stripSearchMarkup(site.seoDescription) || `Halaman utama ${host}`,
+      urlPath: '/',
+      fullUrl: `https://${host}/`,
+      hostname: host,
+      badgeLabel: 'Beranda /',
+      targetPageSlug: null,
+      score: 0,
+    });
+
+    // 2. Visible homepage blocks (excluding search widget itself)
+    for (const blk of site.blocks ?? []) {
+      if (!blk.visible || blk.type === 'site_search') continue;
+      const itemText = (blk.items ?? [])
+        .map((it) => `${it.title} ${it.description}`)
+        .join(' · ');
+      const snippetSource = [blk.subheading, blk.body, itemText].filter(Boolean).join(' — ');
+      const cleanHeading = stripSearchMarkup(blk.heading);
+      if (!cleanHeading && !snippetSource) continue;
+      items.push({
+        id: `srch_home_blk_${blk.id}`,
+        kind: 'block',
+        title: cleanHeading || blk.type,
+        snippet: stripSearchMarkup(snippetSource).slice(0, 180) || `Bagian halaman utama ${host}`,
+        urlPath: '/',
+        fullUrl: `https://${host}/`,
+        hostname: host,
+        badgeLabel: 'Bagian Beranda',
+        targetPageSlug: null,
+        score: 0,
+      });
+    }
+
+    // 3. Published sub-pages (/$page) and their visible blocks
+    for (const page of site.pages ?? []) {
+      if (page.status !== 'published') continue;
+      const pagePath = `/${page.slug}`;
+      items.push({
+        id: `srch_page_${page.id}`,
+        kind: 'page',
+        title: page.title,
+        snippet:
+          stripSearchMarkup(page.description) ||
+          `Halaman /${page.slug} di ${host}`,
+        urlPath: pagePath,
+        fullUrl: `https://${host}${pagePath}`,
+        hostname: host,
+        badgeLabel: `Halaman /${page.slug}`,
+        targetPageSlug: page.slug,
+        score: 0,
+      });
+
+      for (const blk of page.blocks ?? []) {
+        if (!blk.visible || blk.type === 'site_search') continue;
+        const itemText = (blk.items ?? [])
+          .map((it) => `${it.title} ${it.description}`)
+          .join(' · ');
+        const snippetSource = [blk.subheading, blk.body, itemText].filter(Boolean).join(' — ');
+        const cleanHeading = stripSearchMarkup(blk.heading);
+        if (!cleanHeading && !snippetSource) continue;
+        items.push({
+          id: `srch_sub_blk_${page.id}_${blk.id}`,
+          kind: 'block',
+          title: cleanHeading || page.title,
+          snippet: stripSearchMarkup(snippetSource).slice(0, 180) || page.title,
+          urlPath: pagePath,
+          fullUrl: `https://${host}${pagePath}`,
+          hostname: host,
+          badgeLabel: `Blok di /${page.slug}`,
+          targetPageSlug: page.slug,
+          score: 0,
+        });
+      }
+    }
+  }
+
+  // 4. Published blog posts (/post/$slug)
+  if (includePosts) {
+    for (const post of site.posts ?? []) {
+      if (post.status !== 'published') continue;
+      const postPath = `/post/${post.slug}`;
+      const snippetSource = [post.excerpt, post.content, (post.tags ?? []).join(' ')]
+        .filter(Boolean)
+        .join(' — ');
+      const primaryTag = post.tags?.[0];
+      items.push({
+        id: `srch_post_${post.id}`,
+        kind: 'post',
+        title: post.title,
+        snippet: stripSearchMarkup(snippetSource).slice(0, 190),
+        urlPath: postPath,
+        fullUrl: `https://${host}${postPath}`,
+        hostname: host,
+        badgeLabel: primaryTag ? `Artikel · #${primaryTag}` : 'Artikel Blog',
+        targetPostSlug: post.slug,
+        score: 0,
+      });
+    }
+  }
+
+  // 5. Active store products (#catalog)
+  if (includeProducts) {
+    for (const prod of site.products ?? []) {
+      if (prod.status !== 'active') continue;
+      const snippetSource = [prod.summary, prod.category, prod.sku].filter(Boolean).join(' · ');
+      items.push({
+        id: `srch_prod_${prod.id}`,
+        kind: 'product',
+        title: prod.name,
+        snippet: stripSearchMarkup(snippetSource).slice(0, 180),
+        urlPath: '#catalog',
+        fullUrl: `https://${host}/#catalog`,
+        hostname: host,
+        badgeLabel: prod.category ? `Produk · ${prod.category}` : 'Produk Toko',
+        targetPageSlug: null,
+        priceLabel: formatRupiahCompact(prod.priceIdr),
+        score: 0,
+      });
+    }
+  }
+
+  return items;
+}
+
+/**
+ * Executes a fast, subdomain-isolated search across the active site's content.
+ */
+export function searchSiteSubdomainContent(
+  site: SiteProject,
+  rawQuery: string,
+  options: {
+    category?: SiteSearchCategory;
+    includePages?: boolean;
+    includePosts?: boolean;
+    includeProducts?: boolean;
+    limit?: number;
+  } = {}
+): SiteSearchResultItem[] {
+  const category = options.category ?? 'all';
+  const limit = Math.max(1, Math.min(50, options.limit ?? 20));
+  const indexed = buildSiteSubdomainSearchIndex(site, options).filter((item) => {
+    if (category === 'all') return true;
+    if (category === 'page') return item.kind === 'page' || item.kind === 'block';
+    return item.kind === category;
+  });
+
+  const cleanQuery = rawQuery.trim().toLowerCase();
+  if (!cleanQuery) {
+    return indexed.slice(0, limit);
+  }
+
+  const tokens = cleanQuery.split(/\s+/).filter((t) => t.length > 0);
+  const scored: SiteSearchResultItem[] = [];
+
+  for (const item of indexed) {
+    const titleLower = item.title.toLowerCase();
+    const snippetLower = item.snippet.toLowerCase();
+    const urlLower = item.urlPath.toLowerCase();
+    const badgeLower = item.badgeLabel.toLowerCase();
+    const haystack = `${titleLower} ${snippetLower} ${urlLower} ${badgeLower}`;
+
+    let score = 0;
+    if (titleLower === cleanQuery) score += 120;
+    else if (titleLower.startsWith(cleanQuery)) score += 80;
+    else if (titleLower.includes(cleanQuery)) score += 55;
+
+    if (urlLower.includes(cleanQuery)) score += 45;
+    if (snippetLower.includes(cleanQuery)) score += 25;
+
+    let matchedTokenCount = 0;
+    for (const token of tokens) {
+      if (haystack.includes(token)) {
+        matchedTokenCount += 1;
+        if (titleLower.includes(token)) score += 20;
+        else if (urlLower.includes(token)) score += 14;
+        else score += 8;
+      }
+    }
+
+    if (score > 0 && matchedTokenCount === tokens.length) {
+      scored.push({ ...item, score });
+    }
+  }
+
+  return scored
+    .sort((a, b) => b.score - a.score || a.title.localeCompare(b.title))
+    .slice(0, limit);
+}

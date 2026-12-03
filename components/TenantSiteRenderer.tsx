@@ -55,6 +55,7 @@ import {
   SiteCustomFooterView,
   SiteMobileBottomDeck,
   SiteNavigationHeader,
+  SiteSearchBlockView,
 } from './SiteNavigationAndConverterBlocks';
 import type {
   AdSlotPlacement,
@@ -693,6 +694,16 @@ export function TenantSiteRenderer({
   const openPost = (post: BlogPost) => {
     setActivePost(post);
     trackFirstParty('article_read', `/post/${post.slug}`);
+  };
+
+  const handleNavigatePostSlug = (postSlug: string) => {
+    const found = publishedPosts.find(
+      (p) => p.slug.toLowerCase() === postSlug.toLowerCase()
+    );
+    if (found) {
+      setInternalPageSlug(null);
+      openPost(found);
+    }
   };
 
   // ===========================================================================
@@ -1599,6 +1610,7 @@ export function TenantSiteRenderer({
           radiusClass={radiusClass}
           forcedViewport={forcedViewport}
           onNavigateHref={handleNavigateHref}
+          onNavigatePost={handleNavigatePostSlug}
         />
       );
     }
@@ -1651,6 +1663,24 @@ export function TenantSiteRenderer({
           cardSurfaceClass={cardSurfaceClass}
           mutedTextClass={mutedTextClass}
           customSurface={customSurface}
+        />
+      );
+    }
+
+    if (block.type === 'site_search') {
+      return (
+        <SiteSearchBlockView
+          key={block.id}
+          block={block}
+          site={site}
+          accent={accent}
+          accentTextColor={accentTextColor}
+          radiusClass={radiusClass}
+          cardSurfaceClass={cardSurfaceClass}
+          mutedTextClass={mutedTextClass}
+          customSurface={customSurface}
+          onNavigateHref={handleNavigateHref}
+          onNavigatePost={handleNavigatePostSlug}
         />
       );
     }
@@ -2105,10 +2135,12 @@ export function TenantSiteRenderer({
           headerClassName={headerClassName}
           customHeaderBg={customHeaderBg}
           showHeaderRss={showHeaderRss}
+          showHeaderSearch={Boolean(advDesign.showHeaderSearch)}
           cartCount={cartCount}
           onOpenCart={() => setCartOpen(true)}
           onExitPreview={onExitPreview}
           onNavigateHref={handleNavigateHref}
+          onNavigatePost={handleNavigatePostSlug}
           forcedViewport={forcedViewport}
         />
         {activeSubPage && !activePost && (
