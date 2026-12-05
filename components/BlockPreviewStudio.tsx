@@ -184,6 +184,15 @@ export const BLOCK_CATALOG_DEFINITIONS: readonly BlockCatalogMeta[] = [
     structureEn: ['Subdomain-Scoped Search Bar', 'Pages / Posts / Products Filter', 'One-Click Result Navigation'],
   },
   {
+    type: 'theme_switcher',
+    labelId: 'Pengalih Tema (Light / Dark / System)',
+    labelEn: 'Theme Switcher (Light / Dark / System)',
+    summaryId: 'Blok pengalih tema Terang, Gelap, dan Sistem Perangkat (Segmented, Dropdown, atau Siklus 1-Klik) yang tersinkronisasi per subdomain.',
+    summaryEn: 'Visitor Light, Dark, and System theme switcher block (Segmented, Dropdown, or 1-Click Cycle) persisted per subdomain.',
+    structureId: ['Pilihan Mode Terang / Gelap / Sistem', '3 Gaya: Segmented, Dropdown & 1-Klik', 'Sinkron Real-Time & Simpan Per Subdomain'],
+    structureEn: ['Light / Dark / System Mode Selector', '3 Styles: Segmented, Dropdown & 1-Click', 'Live Sync & Per-Subdomain Persistence'],
+  },
+  {
     type: 'file_converter',
     labelId: 'Widget VZ Converter (Add-on convert.vz.gay)',
     labelEn: 'VZ Converter Widget (convert.vz.gay Add-on)',
@@ -306,6 +315,22 @@ export function createSamplePreviewBlock(type: BlockType, hostname: string): Sit
       searchIncludePages: true,
       searchIncludePosts: true,
       searchIncludeProducts: true,
+    };
+  }
+  if (type === 'theme_switcher') {
+    return {
+      id,
+      type: 'theme_switcher',
+      visible: true,
+      eyebrow: 'PREFERENSI TAMPILAN PENGUNJUNG',
+      heading: 'Pilih Mode Tampilan Situs',
+      subheading:
+        'Sesuaikan tema halaman antara Terang, Gelap, atau otomatis mengikuti pengaturan Sistem perangkat Anda.',
+      alignment: 'center',
+      themeSwitcherStyle: 'segmented',
+      themeSwitcherDefaultMode: 'site_default',
+      themeSwitcherShowLabels: true,
+      themeSwitcherShowSystemHint: true,
     };
   }
   if (type === 'file_converter') {
@@ -700,6 +725,33 @@ export function BlockWireframeSchematic({
             <span>Artikel</span>
             <span>·</span>
             <span>Produk</span>
+          </div>
+        </div>
+      )}
+
+      {type === 'theme_switcher' && (
+        <div className="space-y-2">
+          <div className="text-xs font-bold">{sample.heading}</div>
+          <div className={`p-1 rounded-lg border inline-flex items-center gap-1 ${mutedCard}`}>
+            <span
+              className="px-2 py-1 rounded text-[9px] font-semibold text-white whitespace-nowrap"
+              style={{ backgroundColor: accent }}
+            >
+              ☀ Terang
+            </span>
+            <span className="px-2 py-1 rounded text-[9px] opacity-80 whitespace-nowrap">
+              ☾ Gelap
+            </span>
+            <span className="px-2 py-1 rounded text-[9px] opacity-80 whitespace-nowrap">
+              💻 Sistem
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 text-[9px] opacity-75">
+            <span>Segmented</span>
+            <span>·</span>
+            <span>Dropdown</span>
+            <span>·</span>
+            <span>Siklus 1-Klik</span>
           </div>
         </div>
       )}

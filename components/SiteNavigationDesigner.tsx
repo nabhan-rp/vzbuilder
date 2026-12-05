@@ -15,6 +15,7 @@ import {
 import type {
   AdvancedDesignConfig,
   CustomNavLink,
+  FloatingThemeSwitcherPosition,
   HeaderNavStyle,
   Language,
   MobileBottomDeckStyle,
@@ -22,6 +23,8 @@ import type {
   NavMenuIconName,
   SiteFooterColumn,
   SiteProject,
+  ThemeSwitcherDefaultMode,
+  ThemeSwitcherUiStyle,
 } from '@/lib/types';
 
 const NAV_ICON_CHOICES: Array<{ value: NavMenuIconName; label: string }> = [
@@ -247,6 +250,130 @@ export function SiteNavigationDesigner({
                 <span className="font-mono">{site.hostname}</span>)
               </span>
             </label>
+          </div>
+
+          {/* Visitor Theme Switcher (Light / Dark / System) — Header + Floating Corner + Default Mode */}
+          <div className="pt-2 border-t border-slate-200 dark:border-[#232732] space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold text-slate-800 dark:text-slate-200">
+                Pengalih Tema Pengunjung (Light / Dark / System)
+              </span>
+              <select
+                value={advDesign.visitorThemeDefaultMode ?? 'site_default'}
+                onChange={(e) =>
+                  onUpdateDesign(
+                    {
+                      visitorThemeDefaultMode: e.target.value as ThemeSwitcherDefaultMode,
+                    },
+                    e.target.value === 'system'
+                      ? 'Tema awal pengunjung diatur mengikuti sistem OS (prefers-color-scheme).'
+                      : `Tema awal pengunjung diatur mengikuti tema bawaan situs (${site.theme.surfaceMode}).`
+                  )
+                }
+                className="px-2 py-1 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-white dark:bg-[#13161C] text-[11px] text-slate-800 dark:text-slate-200"
+              >
+                <option value="site_default">
+                  Default Awal: Tema Pemilik ({site.theme.surfaceMode.toUpperCase()})
+                </option>
+                <option value="system">
+                  Default Awal: Ikuti Sistem OS Pengunjung
+                </option>
+              </select>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div className="p-2 rounded-lg border border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] space-y-1.5">
+                <label className="inline-flex items-start gap-2 text-[11px] font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(advDesign.showHeaderThemeSwitcher)}
+                    onChange={(e) =>
+                      onUpdateDesign(
+                        { showHeaderThemeSwitcher: e.target.checked },
+                        e.target.checked
+                          ? `Tombol pengalih tema di Header (${site.hostname}) diaktifkan.`
+                          : 'Tombol pengalih tema di Header dinonaktifkan.'
+                      )
+                    }
+                    className="mt-0.5"
+                  />
+                  <span>Tombol Tema di Header</span>
+                </label>
+                {advDesign.showHeaderThemeSwitcher && (
+                  <select
+                    value={advDesign.headerThemeSwitcherStyle ?? 'cycle'}
+                    onChange={(e) =>
+                      onUpdateDesign(
+                        {
+                          headerThemeSwitcherStyle: e.target.value as ThemeSwitcherUiStyle,
+                        },
+                        'Gaya tombol tema Header diperbarui.'
+                      )
+                    }
+                    className="w-full px-2 py-1 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-[11px] text-slate-800 dark:text-slate-200"
+                  >
+                    <option value="cycle">Gaya: Tombol Siklus 1-Klik</option>
+                    <option value="segmented">Gaya: Segmented 3-Tombol</option>
+                    <option value="dropdown">Gaya: Dropdown Ringkas</option>
+                  </select>
+                )}
+              </div>
+
+              <div className="p-2 rounded-lg border border-slate-200 dark:border-[#232732] bg-white dark:bg-[#13161C] space-y-1.5">
+                <label className="inline-flex items-start gap-2 text-[11px] font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(advDesign.showFloatingThemeSwitcher)}
+                    onChange={(e) =>
+                      onUpdateDesign(
+                        { showFloatingThemeSwitcher: e.target.checked },
+                        e.target.checked
+                          ? `Tombol pengalih tema mengambang di pojok layar (${site.hostname}) diaktifkan.`
+                          : 'Tombol pengalih tema mengambang dinonaktifkan.'
+                      )
+                    }
+                    className="mt-0.5"
+                  />
+                  <span>Tombol Mengambang di Pojok Layar</span>
+                </label>
+                {advDesign.showFloatingThemeSwitcher && (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <select
+                      value={advDesign.floatingThemeSwitcherPosition ?? 'bottom_right'}
+                      onChange={(e) =>
+                        onUpdateDesign(
+                          {
+                            floatingThemeSwitcherPosition: e.target
+                              .value as FloatingThemeSwitcherPosition,
+                          },
+                          'Posisi tombol tema mengambang diperbarui.'
+                        )
+                      }
+                      className="w-full px-2 py-1 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-[11px] text-slate-800 dark:text-slate-200"
+                    >
+                      <option value="bottom_right">Kanan Bawah</option>
+                      <option value="bottom_left">Kiri Bawah</option>
+                    </select>
+                    <select
+                      value={advDesign.floatingThemeSwitcherStyle ?? 'cycle'}
+                      onChange={(e) =>
+                        onUpdateDesign(
+                          {
+                            floatingThemeSwitcherStyle: e.target.value as ThemeSwitcherUiStyle,
+                          },
+                          'Gaya tombol tema mengambang diperbarui.'
+                        )
+                      }
+                      className="w-full px-2 py-1 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-[11px] text-slate-800 dark:text-slate-200"
+                    >
+                      <option value="cycle">Siklus 1-Klik</option>
+                      <option value="segmented">Segmented</option>
+                      <option value="dropdown">Dropdown</option>
+                    </select>
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
         </div>
       </div>

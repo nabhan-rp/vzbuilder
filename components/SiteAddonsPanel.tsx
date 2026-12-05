@@ -54,6 +54,7 @@ import type {
   SiteBackupMode,
   SiteProject,
   SiteRestApiEndpointKey,
+  ThemeSwitcherDefaultMode,
 } from '@/lib/types';
 
 interface SiteAddonsPanelProps {
@@ -539,6 +540,139 @@ export function SiteAddonsPanel({
             <Plus className="w-3.5 h-3.5" />
             <span>
               {lang === 'id' ? 'Pasang Blok Pencarian Situs' : 'Add Site Search Block'}
+            </span>
+          </button>
+        </div>
+      </div>
+
+      {/* Visitor Theme Switcher Add-on Card (Light / Dark / System — 3 Placement Surfaces) */}
+      <div
+        data-testid="addon-theme-switcher-card"
+        className="p-5 rounded-xl bg-white dark:bg-[#13161C] border border-slate-200 dark:border-[#232732] flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+      >
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <Palette className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+            <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
+              {lang === 'id'
+                ? `Pengalih Tema Pengunjung: Light / Dark / System (${site.hostname})`
+                : `Visitor Theme Switcher: Light / Dark / System (${site.hostname})`}
+            </h3>
+          </div>
+          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed max-w-2xl">
+            {lang === 'id'
+              ? `Berikan kontrol mode Terang, Gelap, atau Sistem OS bagi pengunjung situs klien, merchant, & blog di ${site.hostname}. Tersedia sebagai Blok Halaman (3 gaya: Segmented, Dropdown, Siklus 1-Klik), tombol cepat di Header, maupun tombol mengambang di pojok layar.`
+              : `Give visitors on ${site.hostname} seamless Light, Dark, and System OS theme switching via a Page Block (Segmented, Dropdown, or 1-Click Cycle), a Header button, or a Floating Corner widget.`}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <select
+            aria-label="Default Visitor Theme Mode"
+            value={site.advancedDesign?.visitorThemeDefaultMode ?? 'site_default'}
+            onChange={(e) => {
+              const nextMode = e.target.value as ThemeSwitcherDefaultMode;
+              onChangeSite({
+                ...site,
+                advancedDesign: {
+                  ...DEFAULT_ADVANCED_DESIGN,
+                  ...(site.advancedDesign ?? {}),
+                  visitorThemeDefaultMode: nextMode,
+                },
+              });
+              onNotify(
+                nextMode === 'system'
+                  ? `Default tema pengunjung ${site.hostname} diatur ke Sistem OS.`
+                  : `Default tema pengunjung ${site.hostname} mengikuti tema pemilik (${site.theme.surfaceMode}).`
+              );
+            }}
+            className="px-2.5 py-2 rounded-lg border border-slate-300 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs font-semibold text-slate-700 dark:text-slate-200"
+          >
+            <option value="site_default">
+              Default: Tema Pemilik ({site.theme.surfaceMode.toUpperCase()})
+            </option>
+            <option value="system">Default: Ikuti Sistem OS</option>
+          </select>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={Boolean(site.advancedDesign?.showHeaderThemeSwitcher)}
+            data-testid="toggle-header-theme-switcher"
+            onClick={() => {
+              const nextVal = !site.advancedDesign?.showHeaderThemeSwitcher;
+              onChangeSite({
+                ...site,
+                advancedDesign: {
+                  ...DEFAULT_ADVANCED_DESIGN,
+                  ...(site.advancedDesign ?? {}),
+                  showHeaderThemeSwitcher: nextVal,
+                },
+              });
+              onNotify(
+                nextVal
+                  ? `Tombol Pengalih Tema di Header ${site.hostname} diaktifkan.`
+                  : 'Tombol Pengalih Tema di Header dinonaktifkan.'
+              );
+            }}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+              site.advancedDesign?.showHeaderThemeSwitcher
+                ? 'bg-emerald-600 text-white'
+                : 'border border-slate-300 dark:border-[#2A303E] text-slate-700 dark:text-slate-300 hover:border-blue-500'
+            }`}
+          >
+            <Palette className="w-3.5 h-3.5" />
+            <span>
+              {site.advancedDesign?.showHeaderThemeSwitcher
+                ? 'Tombol Header: ON'
+                : 'Tombol Header: OFF'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={Boolean(site.advancedDesign?.showFloatingThemeSwitcher)}
+            data-testid="toggle-floating-theme-switcher"
+            onClick={() => {
+              const nextVal = !site.advancedDesign?.showFloatingThemeSwitcher;
+              onChangeSite({
+                ...site,
+                advancedDesign: {
+                  ...DEFAULT_ADVANCED_DESIGN,
+                  ...(site.advancedDesign ?? {}),
+                  showFloatingThemeSwitcher: nextVal,
+                },
+              });
+              onNotify(
+                nextVal
+                  ? `Widget Pengalih Tema Mengambang di ${site.hostname} diaktifkan.`
+                  : 'Widget Pengalih Tema Mengambang dinonaktifkan.'
+              );
+            }}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+              site.advancedDesign?.showFloatingThemeSwitcher
+                ? 'bg-emerald-600 text-white'
+                : 'border border-slate-300 dark:border-[#2A303E] text-slate-700 dark:text-slate-300 hover:border-blue-500'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>
+              {site.advancedDesign?.showFloatingThemeSwitcher
+                ? 'Pojok Layar: ON'
+                : 'Pojok Layar: OFF'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="addon-add-block-theme-switcher"
+            onClick={() => onAddOptionalBlock('theme_switcher')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>
+              {lang === 'id' ? 'Pasang Blok Pengalih Tema' : 'Add Theme Switcher Block'}
             </span>
           </button>
         </div>

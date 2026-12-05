@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   buildSiteSubdomainSearchIndex,
+  buildVisitorThemeStorageKey,
   convertCsvToJson,
   convertHtmlToPlainText,
   convertJsonToCsv,
@@ -10,21 +11,28 @@ import {
   decodeBase64Utf8,
   encodeBase64Utf8,
   ensureUniquePageSlug,
+  getNextCycledVisitorTheme,
   isReservedPageSlug,
+  isValidVisitorThemePreference,
   resolveEffectiveHeaderNavLinks,
   resolveEffectiveMobileDeckItems,
+  resolveEffectiveVisitorSurfaceDark,
+  resolveInitialVisitorThemePreference,
   resolveInternalPageNavigationTarget,
   sanitizeConverterApiEndpoint,
   sanitizeFooterColumns,
   sanitizeNavLinks,
   sanitizePageSlug,
   sanitizeSitePages,
+  sanitizeThemeSwitcherDefaultMode,
+  sanitizeThemeSwitcherUiStyle,
   searchSiteSubdomainContent,
 } from './sitePagesEngine';
 import { applyVirtualFileEditToSite, buildSiteVirtualFileTree } from './siteVirtualFs';
 import { buildExportEntriesForMode } from './codeStudioTransfer';
 import { buildTenantSitemapXml } from './domainRules';
 import { buildTenantSeoMetadata } from './seoEngine';
+import { sanitizeAdvancedDesign } from './templates';
 import { sanitizeSiteForPublicView } from './tenantVisibility';
 import type { SiteProject, SiteSubPage } from './types';
 
@@ -356,15 +364,20 @@ test('Resizable studio panes clamp safely, hide addonOnly VZ Converter from gene
   assert.equal(resolveAdaptivePaletteGridCols(340), 2);
   assert.equal(resolveAdaptivePaletteGridCols(480), 3);
 
-  // 20 total block definitions (including addonOnly file_converter); 19 public palette blocks (including site_search)
-  assert.equal(BLOCK_CATALOG_DEFINITIONS.length, 20);
-  assert.equal(PUBLIC_BLOCK_CATALOG_DEFINITIONS.length, 19);
+  // 21 total block definitions (including addonOnly file_converter); 20 public palette blocks (including site_search & theme_switcher)
+  assert.equal(BLOCK_CATALOG_DEFINITIONS.length, 21);
+  assert.equal(PUBLIC_BLOCK_CATALOG_DEFINITIONS.length, 20);
   assert.ok(!PUBLIC_BLOCK_CATALOG_DEFINITIONS.some((d) => d.type === 'file_converter'));
   assert.ok(PUBLIC_BLOCK_CATALOG_DEFINITIONS.some((d) => d.type === 'site_search'));
+  assert.ok(PUBLIC_BLOCK_CATALOG_DEFINITIONS.some((d) => d.type === 'theme_switcher'));
 
   // Studio Block Search filters accurately by Indonesian/English title & description while hiding file_converter
   const searchMatches = filterBlockCatalog('pencarian', 'id', false);
   assert.ok(searchMatches.some((d) => d.type === 'site_search'));
+  const themeMatchesId = filterBlockCatalog('pengalih tema', 'id', false);
+  assert.ok(themeMatchesId.some((d) => d.type === 'theme_switcher'));
+  const themeMatchesEn = filterBlockCatalog('dark', 'en', false);
+  assert.ok(themeMatchesEn.some((d) => d.type === 'theme_switcher'));
   const converterPublicMatches = filterBlockCatalog('converter', 'id', false);
   assert.equal(converterPublicMatches.length, 0);
   const converterAllMatches = filterBlockCatalog('convert.vz.gay', 'id', true);
@@ -472,4 +485,96 @@ test('Per-site internal subdomain search strictly indexes only active site hostn
   // Category filter strictly restricts results
   const onlyProducts = searchSiteSubdomainContent(richSite, 'kopi', { category: 'product' });
   assert.ok(onlyProducts.length > 0 && onlyProducts.every((r) => r.kind === 'product'));
+});
+
+test('Visitor Theme Switcher (Light / Dark / System): preference resolution, cycle order, per-subdomain key, and AdvancedDesign sanitization', () => {
+  assert.equal(
+    buildVisitorThemeStorageKey('Warung-Kopi.Jajanan.Online'),
+    'vz_site_theme_pref:warung-kopi.jajanan.online'
+  );
+
+  assert.equal(isValidVisitorThemePreference('light'), true);
+  assert.equal(isValidVisitorThemePreference('dark'), true);
+  assert.equal(isValidVisitorThemePreference('system'), true);
+  assert.equal(isValidVisitorThemePreference('neon'), false);
+
+  assert.equal(sanitizeThemeSwitcherUiStyle('segmented'), 'segmented');
+  assert.equal(sanitizeThemeSwitcherUiStyle('dropdown'), 'dropdown');
+  assert.equal(sanitizeThemeSwitcherUiStyle('cycle'), 'cycle');
+  assert.equal(sanitizeThemeSwitcherUiStyle('unknown', 'cycle'), 'cycle');
+
+  assert.equal(sanitizeThemeSwitcherDefaultMode('site_default'), 'site_default');
+  assert.equal(sanitizeThemeSwitcherDefaultMode('system'), 'system');
+  assert.equal(sanitizeThemeSwitcherDefaultMode('invalid'), 'site_default');
+
+  const baseSite = makeMultiPageSite();
+  const lightSite: SiteProject = {
+    ...baseSite,
+    theme: { ...baseSite.theme, surfaceMode: 'light' },
+    advancedDesign: {
+      ...sanitizeAdvancedDesign(baseSite.advancedDesign),
+      visitorThemeDefaultMode: 'site_default',
+    },
+  };
+  const darkSite: SiteProject = {
+    ...lightSite,
+    theme: { ...baseSite.theme, surfaceMode: 'dark' },
+  };
+  const systemDefaultSite: SiteProject = {
+    ...lightSite,
+    advancedDesign: {
+      ...sanitizeAdvancedDesign(baseSite.advancedDesign),
+      visitorThemeDefaultMode: 'system',
+    },
+  };
+
+  // Initial visitor theme resolution: stored preference always wins; otherwise follows site_default or system
+  assert.equal(resolveInitialVisitorThemePreference(lightSite, 'dark', 'light'), 'dark');
+  assert.equal(resolveInitialVisitorThemePreference(lightSite, null, 'light'), 'light');
+  assert.equal(resolveInitialVisitorThemePreference(darkSite, null, 'dark'), 'dark');
+  assert.equal(resolveInitialVisitorThemePreference(systemDefaultSite, null, 'light'), 'system');
+
+  // Effective dark surface calculation
+  assert.equal(resolveEffectiveVisitorSurfaceDark('light', true), false);
+  assert.equal(resolveEffectiveVisitorSurfaceDark('dark', false), true);
+  assert.equal(resolveEffectiveVisitorSurfaceDark('system', true), true);
+  assert.equal(resolveEffectiveVisitorSurfaceDark('system', false), false);
+
+  // 1-click cycle order: light -> dark -> system -> light
+  assert.equal(getNextCycledVisitorTheme('light'), 'dark');
+  assert.equal(getNextCycledVisitorTheme('dark'), 'system');
+  assert.equal(getNextCycledVisitorTheme('system'), 'light');
+
+  // sanitizeAdvancedDesign preserves all theme switcher placements & styles
+  const adv = sanitizeAdvancedDesign({
+    showHeaderThemeSwitcher: true,
+    headerThemeSwitcherStyle: 'segmented',
+    showFloatingThemeSwitcher: true,
+    floatingThemeSwitcherPosition: 'bottom_left',
+    floatingThemeSwitcherStyle: 'dropdown',
+    visitorThemeDefaultMode: 'system',
+  });
+  assert.equal(adv.showHeaderThemeSwitcher, true);
+  assert.equal(adv.headerThemeSwitcherStyle, 'segmented');
+  assert.equal(adv.showFloatingThemeSwitcher, true);
+  assert.equal(adv.floatingThemeSwitcherPosition, 'bottom_left');
+  assert.equal(adv.floatingThemeSwitcherStyle, 'dropdown');
+  assert.equal(adv.visitorThemeDefaultMode, 'system');
+
+  // Utility blocks (theme_switcher & site_search) are excluded from internal subdomain content search index
+  const siteWithThemeBlock: SiteProject = {
+    ...baseSite,
+    blocks: [
+      ...baseSite.blocks,
+      {
+        id: 'blk_theme_1',
+        type: 'theme_switcher',
+        visible: true,
+        heading: 'Pengalih Tema Unik XyzThemeToken',
+        subheading: 'Pilih mode Terang atau Gelap',
+      },
+    ],
+  };
+  const idx = buildSiteSubdomainSearchIndex(siteWithThemeBlock);
+  assert.ok(!idx.some((entry) => entry.title.includes('XyzThemeToken')));
 });

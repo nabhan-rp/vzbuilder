@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, type MouseEvent } from 'react';
+import { useEffect, useState, useSyncExternalStore, type MouseEvent } from 'react';
 import {
   ArrowLeft,
   BookOpen,
@@ -26,8 +26,12 @@ import {
   type InlineMarkdownToken,
 } from '@/lib/safeMarkdown';
 import {
+  buildVisitorThemeStorageKey,
   DEFAULT_MOBILE_BOTTOM_DECK,
+  isValidVisitorThemePreference,
   resolveEffectiveHeaderNavLinks,
+  resolveEffectiveVisitorSurfaceDark,
+  resolveInitialVisitorThemePreference,
   resolveInternalPageNavigationTarget,
 } from '@/lib/sitePagesEngine';
 import {
@@ -53,9 +57,11 @@ import {
   FileConverterBlockView,
   PageDirectoryBlockView,
   SiteCustomFooterView,
+  SiteFloatingThemeSwitcher,
   SiteMobileBottomDeck,
   SiteNavigationHeader,
   SiteSearchBlockView,
+  SiteThemeSwitcherBlock,
 } from './SiteNavigationAndConverterBlocks';
 import type {
   AdSlotPlacement,
@@ -64,6 +70,7 @@ import type {
   MarketplaceProduct,
   SiteBlock,
   SiteProject,
+  VisitorThemePreference,
 } from '@/lib/types';
 
 function estimateReadMinutes(post: BlogPost): number {
@@ -373,7 +380,82 @@ export function TenantSiteRenderer({
     activeLayoutStyle === 'split_lookbook' ||
     activeLayoutStyle === 'split_journal';
 
-  const isDark = isNuxt ? true : site.theme.surfaceMode === 'dark';
+  const ownerBaselineIsDark = isNuxt ? true : site.theme.surfaceMode === 'dark';
+  const ownerBaselineSurfaceMode: 'light' | 'dark' = ownerBaselineIsDark ? 'dark' : 'light';
+
+  const [visitorThemeOverride, setVisitorThemeOverride] = useState<{
+    hostname: string;
+    preference: VisitorThemePreference;
+  } | null>(null);
+
+  const storedVisitorPreference = useSyncExternalStore(
+    (onStoreChange) => {
+      if (typeof window === 'undefined') return () => {};
+      window.addEventListener('storage', onStoreChange);
+      return () => window.removeEventListener('storage', onStoreChange);
+    },
+    () => {
+      if (typeof window === 'undefined') return null;
+      try {
+        const raw = window.localStorage.getItem(buildVisitorThemeStorageKey(site.hostname));
+        return isValidVisitorThemePreference(raw) ? raw : null;
+      } catch {
+        return null;
+      }
+    },
+    () => null
+  );
+
+  const systemPrefersDark = useSyncExternalStore(
+    (onStoreChange) => {
+      if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+        return () => {};
+      }
+      const mql = window.matchMedia('(prefers-color-scheme: dark)');
+      if (typeof mql.addEventListener === 'function') {
+        mql.addEventListener('change', onStoreChange);
+        return () => mql.removeEventListener('change', onStoreChange);
+      }
+      return () => {};
+    },
+    () => {
+      if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+        return ownerBaselineIsDark;
+      }
+      return window.matchMedia('(prefers-color-scheme: dark)').matches;
+    },
+    () => ownerBaselineIsDark
+  );
+
+  const activeStoredOrClickedPref: VisitorThemePreference | null =
+    visitorThemeOverride && visitorThemeOverride.hostname === site.hostname
+      ? visitorThemeOverride.preference
+      : storedVisitorPreference;
+
+  const effectiveVisitorThemePreference: VisitorThemePreference =
+    resolveInitialVisitorThemePreference(
+      site,
+      activeStoredOrClickedPref,
+      ownerBaselineSurfaceMode
+    );
+
+  const handleVisitorThemeChange = (next: VisitorThemePreference) => {
+    setVisitorThemeOverride({ hostname: site.hostname, preference: next });
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(buildVisitorThemeStorageKey(site.hostname), next);
+      } catch {
+        // ignore storage quota errors
+      }
+    }
+  };
+
+  const isDark = resolveEffectiveVisitorSurfaceDark(
+    effectiveVisitorThemePreference,
+    systemPrefersDark
+  );
+  const isVisitorThemeFlipped = isDark !== ownerBaselineIsDark;
+
   const accent = /^#[0-9a-fA-F]{6}$/.test(site.theme.accentHex)
     ? site.theme.accentHex
     : '#2563EB';
@@ -442,23 +524,33 @@ export function TenantSiteRenderer({
   const isPureCodeFullPage =
     !activePost &&
     Boolean(site.customCode?.enabled && site.customCode?.fullPageMode);
+  // Prevent split-brain contrast when a visitor switches between Light & Dark mode
+  // on a site that configured single-mode custom hex overrides.
   const customBg =
-    advDesign.customBgHex && /^#[0-9a-fA-F]{6}$/.test(advDesign.customBgHex)
+    !isVisitorThemeFlipped &&
+    advDesign.customBgHex &&
+    /^#[0-9a-fA-F]{6}$/.test(advDesign.customBgHex)
       ? advDesign.customBgHex
       : undefined;
   const customText =
-    advDesign.customTextHex && /^#[0-9a-fA-F]{6}$/.test(advDesign.customTextHex)
+    !isVisitorThemeFlipped &&
+    advDesign.customTextHex &&
+    /^#[0-9a-fA-F]{6}$/.test(advDesign.customTextHex)
       ? advDesign.customTextHex
       : undefined;
   const customSurface =
-    (advDesign.customCardHex && /^#[0-9a-fA-F]{6}$/.test(advDesign.customCardHex)
-      ? advDesign.customCardHex
-      : undefined) ||
-    (advDesign.customSurfaceHex && /^#[0-9a-fA-F]{6}$/.test(advDesign.customSurfaceHex)
-      ? advDesign.customSurfaceHex
-      : undefined);
+    !isVisitorThemeFlipped
+      ? (advDesign.customCardHex && /^#[0-9a-fA-F]{6}$/.test(advDesign.customCardHex)
+          ? advDesign.customCardHex
+          : undefined) ||
+        (advDesign.customSurfaceHex && /^#[0-9a-fA-F]{6}$/.test(advDesign.customSurfaceHex)
+          ? advDesign.customSurfaceHex
+          : undefined)
+      : undefined;
   const customHeaderBg =
-    advDesign.customHeaderHex && /^#[0-9a-fA-F]{6}$/.test(advDesign.customHeaderHex)
+    !isVisitorThemeFlipped &&
+    advDesign.customHeaderHex &&
+    /^#[0-9a-fA-F]{6}$/.test(advDesign.customHeaderHex)
       ? advDesign.customHeaderHex
       : undefined;
   const customFontsList = advDesign.customFonts ?? [];
@@ -491,7 +583,9 @@ export function TenantSiteRenderer({
       ? 'bg-[#12151E] border-2 border-slate-100 shadow-[4px_4px_0_0_#E2E8F0]'
       : 'bg-white border-2 border-slate-950 shadow-[4px_4px_0_0_#0F172A]'
     : isNuxt
-      ? 'bg-white/[0.03] border border-white/10 backdrop-blur-sm'
+      ? isDark
+        ? 'bg-white/[0.03] border border-white/10 backdrop-blur-sm'
+        : 'bg-white border border-slate-200 shadow-sm'
       : isRetro
         ? isDark
           ? 'bg-[#0C110E] border border-emerald-500/35'
@@ -515,7 +609,9 @@ export function TenantSiteRenderer({
       : 'text-slate-600';
 
   const rootBgClass = isNuxt
-    ? 'bg-[#090D16] text-slate-100'
+    ? isDark
+      ? 'bg-[#090D16] text-slate-100'
+      : 'bg-[#F8FAFC] text-slate-900'
     : isNeoBrutalist
       ? isDark
         ? 'bg-[#0C0E14] text-slate-100'
@@ -1611,6 +1707,8 @@ export function TenantSiteRenderer({
           forcedViewport={forcedViewport}
           onNavigateHref={handleNavigateHref}
           onNavigatePost={handleNavigatePostSlug}
+          visitorThemePreference={effectiveVisitorThemePreference}
+          onChangeVisitorTheme={handleVisitorThemeChange}
         />
       );
     }
@@ -1681,6 +1779,27 @@ export function TenantSiteRenderer({
           customSurface={customSurface}
           onNavigateHref={handleNavigateHref}
           onNavigatePost={handleNavigatePostSlug}
+        />
+      );
+    }
+
+    if (block.type === 'theme_switcher') {
+      return (
+        <SiteThemeSwitcherBlock
+          key={block.id}
+          block={block}
+          site={site}
+          primaryDisplayHost={primaryDisplayHost}
+          preference={effectiveVisitorThemePreference}
+          systemPrefersDark={systemPrefersDark}
+          onChangePreference={handleVisitorThemeChange}
+          isDark={isDark}
+          accent={accent}
+          accentTextColor={accentTextColor}
+          radiusClass={radiusClass}
+          cardBorderClass=""
+          cardBgClass={cardSurfaceClass}
+          mutedTextClass={mutedTextClass}
         />
       );
     }
@@ -1846,7 +1965,7 @@ export function TenantSiteRenderer({
                 css: mergedCss,
                 js: mergedJs,
                 channelId: `tenant_${site.id}`,
-                surfaceMode: site.theme.surfaceMode,
+                surfaceMode: isDark ? 'dark' : 'light',
                 accentHex: accent,
               })}
               style={{ height: `${site.customCode.sandboxHeightPx || 320}px` }}
@@ -2136,6 +2255,10 @@ export function TenantSiteRenderer({
           customHeaderBg={customHeaderBg}
           showHeaderRss={showHeaderRss}
           showHeaderSearch={Boolean(advDesign.showHeaderSearch)}
+          showHeaderThemeSwitcher={Boolean(advDesign.showHeaderThemeSwitcher)}
+          headerThemeSwitcherStyle={advDesign.headerThemeSwitcherStyle ?? 'cycle'}
+          visitorThemePreference={effectiveVisitorThemePreference}
+          onChangeVisitorTheme={handleVisitorThemeChange}
           cartCount={cartCount}
           onOpenCart={() => setCartOpen(true)}
           onExitPreview={onExitPreview}
@@ -2270,7 +2393,7 @@ export function TenantSiteRenderer({
                     .filter(Boolean)
                     .join('\n'),
                   channelId: `tenant_diy_${site.id}`,
-                  surfaceMode: site.theme.surfaceMode,
+                  surfaceMode: isDark ? 'dark' : 'light',
                   accentHex: accent,
                 })}
                 className={`w-full flex-1 block border-0 bg-transparent ${
@@ -2673,6 +2796,21 @@ export function TenantSiteRenderer({
         compactFrame={compactFrame}
         onNavigateHref={handleNavigateHref}
       />
+
+      {/* Optional Floating Corner Theme Switcher (Light / Dark / System) */}
+      {Boolean(advDesign.showFloatingThemeSwitcher) && (
+        <SiteFloatingThemeSwitcher
+          position={advDesign.floatingThemeSwitcherPosition ?? 'bottom_right'}
+          styleVariant={advDesign.floatingThemeSwitcherStyle ?? 'segmented'}
+          preference={effectiveVisitorThemePreference}
+          onChangePreference={handleVisitorThemeChange}
+          isDark={isDark}
+          accent={accent}
+          accentTextColor={accentTextColor}
+          radiusClass={radiusClass}
+          hasMobileBottomDeck={hasMobileDeckActive}
+        />
+      )}
 
       {/* Storefront Interactive Cart & Merchant Payment Checkout Drawer (VZ Business *.jajanan.online) */}
       {cartOpen && (

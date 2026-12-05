@@ -24,6 +24,8 @@ import {
   Lock,
   Mail,
   Menu,
+  Monitor,
+  Moon,
   MoreVertical,
   Phone,
   Rss,
@@ -31,6 +33,7 @@ import {
   ShoppingBag,
   ShoppingCart,
   Sparkles,
+  Sun,
   Upload,
   Wand2,
   X,
@@ -43,6 +46,7 @@ import {
   convertMarkdownToSimpleHtml,
   decodeBase64Utf8,
   encodeBase64Utf8,
+  getNextCycledVisitorTheme,
   resolveEffectiveHeaderNavLinks,
   resolveEffectiveMobileDeckItems,
   searchSiteSubdomainContent,
@@ -51,6 +55,7 @@ import {
 } from '@/lib/sitePagesEngine';
 import type {
   CustomNavLink,
+  FloatingThemeSwitcherPosition,
   HeaderCtaConfig,
   HeaderNavStyle,
   MobileBottomDeckConfig,
@@ -60,6 +65,8 @@ import type {
   SiteFooterColumn,
   SiteProject,
   SiteSubPage,
+  ThemeSwitcherUiStyle,
+  VisitorThemePreference,
 } from '@/lib/types';
 
 export function NavMenuIcon({
@@ -135,6 +142,10 @@ export interface SiteNavigationHeaderProps {
   customHeaderBg?: string;
   showHeaderRss?: boolean;
   showHeaderSearch?: boolean;
+  showHeaderThemeSwitcher?: boolean;
+  headerThemeSwitcherStyle?: ThemeSwitcherUiStyle;
+  visitorThemePreference?: VisitorThemePreference;
+  onChangeVisitorTheme?: (next: VisitorThemePreference) => void;
   cartCount?: number;
   onOpenCart?: () => void;
   onExitPreview?: () => void;
@@ -163,6 +174,10 @@ export function SiteNavigationHeader({
   customHeaderBg,
   showHeaderRss = false,
   showHeaderSearch = false,
+  showHeaderThemeSwitcher = false,
+  headerThemeSwitcherStyle = 'cycle',
+  visitorThemePreference = 'light',
+  onChangeVisitorTheme,
   cartCount = 0,
   onOpenCart,
   onExitPreview,
@@ -437,6 +452,21 @@ export function SiteNavigationHeader({
                 <Search className="w-4 h-4 shrink-0" />
                 {!isMobileForced && <span className="hidden sm:inline">Cari</span>}
               </button>
+            )}
+
+            {showHeaderThemeSwitcher && onChangeVisitorTheme && (
+              <SiteThemeSwitcherControl
+                testIdPrefix="site-header-theme-switcher"
+                styleVariant={headerThemeSwitcherStyle}
+                preference={visitorThemePreference}
+                onChangePreference={onChangeVisitorTheme}
+                isDark={isDark}
+                accent={accent}
+                accentTextColor={accentTextColor}
+                radiusClass={radiusClass}
+                showLabels={!isMobileForced && headerThemeSwitcherStyle !== 'segmented'}
+                compact
+              />
             )}
 
             {site.service === 'business' && onOpenCart && (
@@ -1958,6 +1988,8 @@ export function CustomHeaderBlockView({
   forcedViewport,
   onNavigateHref,
   onNavigatePost,
+  visitorThemePreference,
+  onChangeVisitorTheme,
 }: {
   block: SiteBlock;
   site: SiteProject;
@@ -1970,6 +2002,8 @@ export function CustomHeaderBlockView({
   forcedViewport?: 'desktop' | 'tablet' | 'mobile';
   onNavigateHref: (href: string, e: MouseEvent<HTMLAnchorElement>) => void;
   onNavigatePost?: (postSlug: string) => void;
+  visitorThemePreference?: VisitorThemePreference;
+  onChangeVisitorTheme?: (next: VisitorThemePreference) => void;
 }) {
   const links =
     block.navLinks && block.navLinks.length > 0
@@ -2007,11 +2041,403 @@ export function CustomHeaderBlockView({
             : 'border-slate-200 bg-white'
         }`}
         showHeaderSearch={Boolean(site.advancedDesign?.showHeaderSearch)}
+        showHeaderThemeSwitcher={Boolean(site.advancedDesign?.showHeaderThemeSwitcher)}
+        headerThemeSwitcherStyle={site.advancedDesign?.headerThemeSwitcherStyle ?? 'cycle'}
+        visitorThemePreference={visitorThemePreference}
+        onChangeVisitorTheme={onChangeVisitorTheme}
         forcedViewport={forcedViewport}
         onNavigateHref={onNavigateHref}
         onNavigatePost={onNavigatePost}
         isInlineBlock
       />
     </section>
+  );
+}
+
+// ============================================================================
+// 7. VISITOR THEME SWITCHER CONTROL, BLOCK & FLOATING CORNER WIDGET
+// ============================================================================
+
+const VISITOR_THEME_OPTIONS: ReadonlyArray<{
+  value: VisitorThemePreference;
+  label: string;
+  shortLabel: string;
+  description: string;
+}> = [
+  {
+    value: 'light',
+    label: 'Terang (Light)',
+    shortLabel: 'Terang',
+    description: 'Tampilan latar terang berfokus kontras siang hari',
+  },
+  {
+    value: 'dark',
+    label: 'Gelap (Dark)',
+    shortLabel: 'Gelap',
+    description: 'Tampilan latar gelap nyaman untuk mata',
+  },
+  {
+    value: 'system',
+    label: 'Sistem Perangkat',
+    shortLabel: 'Sistem',
+    description: 'Otomatis mengikuti mode terang/gelap OS perangkat Anda',
+  },
+];
+
+function VisitorThemeIcon({
+  mode,
+  className = 'w-4 h-4 shrink-0',
+}: {
+  mode: VisitorThemePreference;
+  className?: string;
+}) {
+  if (mode === 'light') return <Sun className={className} />;
+  if (mode === 'dark') return <Moon className={className} />;
+  return <Monitor className={className} />;
+}
+
+export interface SiteThemeSwitcherControlProps {
+  styleVariant: ThemeSwitcherUiStyle;
+  preference: VisitorThemePreference;
+  onChangePreference: (next: VisitorThemePreference) => void;
+  isDark: boolean;
+  accent: string;
+  accentTextColor: string;
+  radiusClass: string;
+  showLabels?: boolean;
+  compact?: boolean;
+  testIdPrefix?: string;
+}
+
+export function SiteThemeSwitcherControl({
+  styleVariant,
+  preference,
+  onChangePreference,
+  isDark,
+  accent,
+  accentTextColor,
+  radiusClass,
+  showLabels = true,
+  compact = false,
+  testIdPrefix = 'site-theme-switcher',
+}: SiteThemeSwitcherControlProps) {
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+
+  const currentOpt =
+    VISITOR_THEME_OPTIONS.find((o) => o.value === preference) ?? VISITOR_THEME_OPTIONS[0];
+
+  if (styleVariant === 'cycle') {
+    const nextMode = getNextCycledVisitorTheme(preference);
+    const nextOpt =
+      VISITOR_THEME_OPTIONS.find((o) => o.value === nextMode) ?? VISITOR_THEME_OPTIONS[0];
+    return (
+      <button
+        type="button"
+        data-testid={`${testIdPrefix}-cycle-btn`}
+        aria-label={`Mode tema saat ini: ${currentOpt.label}. Klik untuk beralih ke ${nextOpt.label}`}
+        title={`Tema: ${currentOpt.label} (Klik untuk ${nextOpt.shortLabel})`}
+        onClick={() => onChangePreference(nextMode)}
+        className={`inline-flex items-center justify-center gap-1.5 ${
+          compact ? 'min-h-[38px] px-2.5 py-1.5 text-xs' : 'min-h-[40px] px-3.5 py-2 text-xs'
+        } font-semibold border ${radiusClass} transition-all active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer ${
+          isDark
+            ? 'border-white/15 bg-white/[0.06] text-slate-100 hover:bg-white/10'
+            : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100'
+        }`}
+      >
+        <VisitorThemeIcon mode={preference} className="w-4 h-4 shrink-0" />
+        {showLabels && <span>{currentOpt.shortLabel}</span>}
+      </button>
+    );
+  }
+
+  if (styleVariant === 'dropdown') {
+    const panelSurface = isDark
+      ? 'bg-[#121620] border-[#252B3B] text-slate-100'
+      : 'bg-white border-slate-200 text-slate-900';
+
+    return (
+      <div className="relative inline-block text-left shrink-0">
+        <button
+          type="button"
+          data-testid={`${testIdPrefix}-dropdown-trigger`}
+          aria-expanded={dropdownOpen}
+          aria-haspopup="listbox"
+          aria-label={`Pilih tema tampilan situs (aktif: ${currentOpt.label})`}
+          onClick={() => setDropdownOpen((v) => !v)}
+          className={`inline-flex items-center justify-between gap-2 ${
+            compact ? 'min-h-[38px] px-2.5 py-1.5 text-xs' : 'min-h-[40px] px-3.5 py-2 text-xs'
+          } font-semibold border ${radiusClass} transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            isDark
+              ? 'border-white/15 bg-white/[0.06] text-slate-100 hover:bg-white/10'
+              : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100'
+          }`}
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <VisitorThemeIcon mode={preference} className="w-4 h-4 shrink-0" />
+            {showLabels && <span>{currentOpt.shortLabel}</span>}
+          </span>
+          <ChevronDown
+            className={`w-3.5 h-3.5 opacity-70 transition-transform ${
+              dropdownOpen ? 'rotate-180' : ''
+            }`}
+          />
+        </button>
+
+        {dropdownOpen && (
+          <div
+            role="listbox"
+            data-testid={`${testIdPrefix}-dropdown-menu`}
+            className={`absolute right-0 mt-1.5 w-52 p-1.5 border shadow-xl z-50 ${radiusClass} ${panelSurface}`}
+          >
+            {VISITOR_THEME_OPTIONS.map((opt) => {
+              const active = opt.value === preference;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="option"
+                  aria-selected={active}
+                  data-testid={`${testIdPrefix}-option-${opt.value}`}
+                  onClick={() => {
+                    onChangePreference(opt.value);
+                    setDropdownOpen(false);
+                  }}
+                  className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                    active ? 'font-semibold' : 'hover:bg-current/5 opacity-85 hover:opacity-100'
+                  }`}
+                  style={
+                    active
+                      ? { backgroundColor: accent, color: accentTextColor }
+                      : undefined
+                  }
+                >
+                  <span className="inline-flex items-center gap-2 whitespace-nowrap">
+                    <VisitorThemeIcon mode={opt.value} className="w-3.5 h-3.5 shrink-0" />
+                    <span>{opt.label}</span>
+                  </span>
+                  {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // Default: 'segmented' 3-button bar (Terang / Gelap / Sistem)
+  return (
+    <div
+      role="group"
+      aria-label="Pemilih tema tampilan (Terang, Gelap, Sistem)"
+      data-testid={`${testIdPrefix}-segmented`}
+      className={`inline-flex items-center gap-1 p-1 border ${radiusClass} ${
+        isDark
+          ? 'border-white/15 bg-white/[0.05]'
+          : 'border-slate-200 bg-slate-100/90'
+      }`}
+    >
+      {VISITOR_THEME_OPTIONS.map((opt) => {
+        const active = opt.value === preference;
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            aria-pressed={active}
+            data-testid={`${testIdPrefix}-option-${opt.value}`}
+            onClick={() => onChangePreference(opt.value)}
+            title={opt.label}
+            className={`inline-flex items-center justify-center gap-1.5 ${
+              compact ? 'min-h-[30px] px-2.5 py-1 text-[11px]' : 'min-h-[34px] px-3 py-1.5 text-xs'
+            } font-semibold rounded-lg transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+              active
+                ? 'shadow-sm'
+                : isDark
+                  ? 'text-slate-300 hover:text-white hover:bg-white/5'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+            }`}
+            style={
+              active
+                ? { backgroundColor: accent, color: accentTextColor }
+                : undefined
+            }
+          >
+            <VisitorThemeIcon mode={opt.value} className="w-3.5 h-3.5 shrink-0" />
+            {showLabels && <span>{opt.shortLabel}</span>}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+export interface SiteThemeSwitcherBlockProps {
+  block: SiteBlock;
+  site: SiteProject;
+  primaryDisplayHost: string;
+  preference: VisitorThemePreference;
+  systemPrefersDark: boolean;
+  onChangePreference: (next: VisitorThemePreference) => void;
+  isDark: boolean;
+  accent: string;
+  accentTextColor: string;
+  radiusClass: string;
+  cardBorderClass: string;
+  cardBgClass: string;
+  mutedTextClass: string;
+}
+
+export function SiteThemeSwitcherBlock({
+  block,
+  site,
+  primaryDisplayHost,
+  preference,
+  systemPrefersDark,
+  onChangePreference,
+  isDark,
+  accent,
+  accentTextColor,
+  radiusClass,
+  cardBorderClass,
+  cardBgClass,
+  mutedTextClass,
+}: SiteThemeSwitcherBlockProps) {
+  const styleVariant: ThemeSwitcherUiStyle = block.themeSwitcherStyle ?? 'segmented';
+  const showLabels = block.themeSwitcherShowLabels !== false;
+  const showSystemHint = block.themeSwitcherShowSystemHint !== false;
+  const centered = block.alignment !== 'left';
+
+  const activeOption =
+    VISITOR_THEME_OPTIONS.find((o) => o.value === preference) ?? VISITOR_THEME_OPTIONS[0];
+  const resolvedLabel = isDark ? 'Gelap (Dark)' : 'Terang (Light)';
+
+  return (
+    <section
+      id={`sec-${block.id}`}
+      data-testid="site-theme-switcher-block"
+      aria-label={block.heading || 'Pengalih Tema Tampilan'}
+      className="py-4"
+    >
+      <div
+        className={`p-5 sm:p-6 ${radiusClass} ${cardBorderClass} ${cardBgClass} ${
+          centered ? 'text-center' : 'text-left'
+        }`}
+      >
+        <div
+          className={`flex flex-col ${
+            centered
+              ? 'items-center justify-center'
+              : 'sm:flex-row sm:items-center sm:justify-between'
+          } gap-4`}
+        >
+          <div className={centered ? 'max-w-xl mx-auto space-y-1.5' : 'max-w-xl space-y-1.5'}>
+            {block.eyebrow && (
+              <p
+                className="font-mono text-[11px] font-semibold tracking-wider uppercase"
+                style={{ color: accent }}
+              >
+                {block.eyebrow}
+              </p>
+            )}
+            <h2 className="font-display text-lg sm:text-xl font-bold tracking-tight">
+              {block.heading || 'Pilih Mode Tampilan Situs'}
+            </h2>
+            {block.subheading && (
+              <p className={`text-xs sm:text-sm leading-relaxed ${mutedTextClass}`}>
+                {block.subheading}
+              </p>
+            )}
+          </div>
+
+          <div className="shrink-0">
+            <SiteThemeSwitcherControl
+              testIdPrefix={`block-theme-switcher-${block.id}`}
+              styleVariant={styleVariant}
+              preference={preference}
+              onChangePreference={onChangePreference}
+              isDark={isDark}
+              accent={accent}
+              accentTextColor={accentTextColor}
+              radiusClass={radiusClass}
+              showLabels={showLabels}
+            />
+          </div>
+        </div>
+
+        {showSystemHint && (
+          <div
+            className={`mt-4 pt-3 border-t ${
+              isDark ? 'border-white/10' : 'border-slate-200/80'
+            } flex flex-wrap items-center ${
+              centered ? 'justify-center' : 'justify-between'
+            } gap-2 text-xs ${mutedTextClass}`}
+          >
+            <span>
+              Mode dipilih: <strong className="text-current">{activeOption.label}</strong>
+              {preference === 'system'
+                ? ` · Mengikuti OS (${systemPrefersDark ? 'Gelap' : 'Terang'})`
+                : ` · Aktif: ${resolvedLabel}`}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono text-[11px]">
+              Tersimpan untuk {primaryDisplayHost || site.hostname}
+            </span>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+export interface SiteFloatingThemeSwitcherProps {
+  position: FloatingThemeSwitcherPosition;
+  styleVariant: ThemeSwitcherUiStyle;
+  preference: VisitorThemePreference;
+  onChangePreference: (next: VisitorThemePreference) => void;
+  isDark: boolean;
+  accent: string;
+  accentTextColor: string;
+  radiusClass: string;
+  hasMobileBottomDeck?: boolean;
+}
+
+export function SiteFloatingThemeSwitcher({
+  position,
+  styleVariant,
+  preference,
+  onChangePreference,
+  isDark,
+  accent,
+  accentTextColor,
+  radiusClass,
+  hasMobileBottomDeck = false,
+}: SiteFloatingThemeSwitcherProps) {
+  const posClass =
+    position === 'bottom_left'
+      ? 'left-4 sm:left-5'
+      : 'right-4 sm:right-5';
+  const bottomClass = hasMobileBottomDeck
+    ? 'bottom-20 sm:bottom-5'
+    : 'bottom-4 sm:bottom-5';
+
+  return (
+    <div
+      data-testid="site-floating-theme-switcher"
+      className={`fixed ${posClass} ${bottomClass} z-40 shadow-lg ${radiusClass}`}
+    >
+      <SiteThemeSwitcherControl
+        testIdPrefix="floating-theme-switcher"
+        styleVariant={styleVariant}
+        preference={preference}
+        onChangePreference={onChangePreference}
+        isDark={isDark}
+        accent={accent}
+        accentTextColor={accentTextColor}
+        radiusClass={radiusClass}
+        showLabels={styleVariant !== 'cycle'}
+        compact
+      />
+    </div>
   );
 }

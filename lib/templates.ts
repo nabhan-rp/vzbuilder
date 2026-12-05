@@ -266,6 +266,12 @@ export const DEFAULT_ADVANCED_DESIGN: AdvancedDesignConfig = {
   mobileBottomDeck: { ...DEFAULT_MOBILE_BOTTOM_DECK },
   footerColumns: [],
   showHeaderSearch: false,
+  showHeaderThemeSwitcher: false,
+  headerThemeSwitcherStyle: 'cycle',
+  showFloatingThemeSwitcher: false,
+  floatingThemeSwitcherPosition: 'bottom_right',
+  floatingThemeSwitcherStyle: 'segmented',
+  visitorThemeDefaultMode: 'site_default',
   showSiteHeader: true,
   showSiteFooter: true,
 };
@@ -413,6 +419,36 @@ export function sanitizeAdvancedDesign(
       typeof input.showHeaderSearch === 'boolean'
         ? input.showHeaderSearch
         : Boolean(fallback.showHeaderSearch),
+    showHeaderThemeSwitcher:
+      typeof input.showHeaderThemeSwitcher === 'boolean'
+        ? input.showHeaderThemeSwitcher
+        : Boolean(fallback.showHeaderThemeSwitcher),
+    headerThemeSwitcherStyle:
+      input.headerThemeSwitcherStyle === 'segmented' ||
+      input.headerThemeSwitcherStyle === 'dropdown' ||
+      input.headerThemeSwitcherStyle === 'cycle'
+        ? input.headerThemeSwitcherStyle
+        : (fallback.headerThemeSwitcherStyle ?? 'cycle'),
+    showFloatingThemeSwitcher:
+      typeof input.showFloatingThemeSwitcher === 'boolean'
+        ? input.showFloatingThemeSwitcher
+        : Boolean(fallback.showFloatingThemeSwitcher),
+    floatingThemeSwitcherPosition:
+      input.floatingThemeSwitcherPosition === 'bottom_left' ||
+      input.floatingThemeSwitcherPosition === 'bottom_right'
+        ? input.floatingThemeSwitcherPosition
+        : (fallback.floatingThemeSwitcherPosition ?? 'bottom_right'),
+    floatingThemeSwitcherStyle:
+      input.floatingThemeSwitcherStyle === 'segmented' ||
+      input.floatingThemeSwitcherStyle === 'dropdown' ||
+      input.floatingThemeSwitcherStyle === 'cycle'
+        ? input.floatingThemeSwitcherStyle
+        : (fallback.floatingThemeSwitcherStyle ?? 'segmented'),
+    visitorThemeDefaultMode:
+      input.visitorThemeDefaultMode === 'system' ||
+      input.visitorThemeDefaultMode === 'site_default'
+        ? input.visitorThemeDefaultMode
+        : (fallback.visitorThemeDefaultMode ?? 'site_default'),
     showSiteHeader:
       typeof input.showSiteHeader === 'boolean'
         ? input.showSiteHeader

@@ -37,7 +37,13 @@ export type BlockType =
   | 'custom_footer'
   | 'page_directory'
   | 'file_converter'
-  | 'site_search';
+  | 'site_search'
+  | 'theme_switcher';
+
+export type VisitorThemePreference = 'light' | 'dark' | 'system';
+export type ThemeSwitcherUiStyle = 'segmented' | 'dropdown' | 'cycle';
+export type ThemeSwitcherDefaultMode = 'site_default' | 'system';
+export type FloatingThemeSwitcherPosition = 'bottom_right' | 'bottom_left';
 
 export type FlipbookTransitionStyle = 'curl' | 'fade' | 'zoom' | 'slide';
 export type FlipbookSoundEffect = 'paper-crisp' | 'wood-tap' | 'chime-soft' | 'silent';
@@ -305,6 +311,11 @@ export interface SiteBlock {
   searchIncludePages?: boolean;
   searchIncludePosts?: boolean;
   searchIncludeProducts?: boolean;
+  // Visitor Theme Switcher (Light / Dark / System) block options
+  themeSwitcherStyle?: ThemeSwitcherUiStyle;
+  themeSwitcherDefaultMode?: ThemeSwitcherDefaultMode;
+  themeSwitcherShowLabels?: boolean;
+  themeSwitcherShowSystemHint?: boolean;
   items?: SiteBlockItem[];
 }
 
@@ -472,6 +483,12 @@ export interface AdvancedDesignConfig {
   mobileBottomDeck?: MobileBottomDeckConfig;
   footerColumns?: SiteFooterColumn[];
   showHeaderSearch?: boolean;
+  showHeaderThemeSwitcher?: boolean;
+  headerThemeSwitcherStyle?: ThemeSwitcherUiStyle;
+  showFloatingThemeSwitcher?: boolean;
+  floatingThemeSwitcherPosition?: FloatingThemeSwitcherPosition;
+  floatingThemeSwitcherStyle?: ThemeSwitcherUiStyle;
+  visitorThemeDefaultMode?: ThemeSwitcherDefaultMode;
   customFooterText: string;
   faviconUrl?: string;
   ogImageUrl?: string;

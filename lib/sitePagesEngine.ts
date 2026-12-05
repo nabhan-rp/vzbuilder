@@ -9,6 +9,9 @@ import type {
   SiteFooterColumn,
   SiteProject,
   SiteSubPage,
+  ThemeSwitcherDefaultMode,
+  ThemeSwitcherUiStyle,
+  VisitorThemePreference,
 } from './types';
 
 export const RESERVED_PAGE_SLUGS: ReadonlySet<string> = new Set([
@@ -851,9 +854,9 @@ export function buildSiteSubdomainSearchIndex(
       score: 0,
     });
 
-    // 2. Visible homepage blocks (excluding search widget itself)
+    // 2. Visible homepage blocks (excluding search & theme switcher utility widgets)
     for (const blk of site.blocks ?? []) {
-      if (!blk.visible || blk.type === 'site_search') continue;
+      if (!blk.visible || blk.type === 'site_search' || blk.type === 'theme_switcher') continue;
       const itemText = (blk.items ?? [])
         .map((it) => `${it.title} ${it.description}`)
         .join(' · ');
@@ -894,7 +897,7 @@ export function buildSiteSubdomainSearchIndex(
       });
 
       for (const blk of page.blocks ?? []) {
-        if (!blk.visible || blk.type === 'site_search') continue;
+        if (!blk.visible || blk.type === 'site_search' || blk.type === 'theme_switcher') continue;
         const itemText = (blk.items ?? [])
           .map((it) => `${it.title} ${it.description}`)
           .join(' · ');
@@ -1028,4 +1031,112 @@ export function searchSiteSubdomainContent(
   return scored
     .sort((a, b) => b.score - a.score || a.title.localeCompare(b.title))
     .slice(0, limit);
+}
+
+// ============================================================================
+// PER-SITE VISITOR THEME SWITCHER ENGINE (Light / Dark / System per Subdomain)
+// ============================================================================
+
+export function buildVisitorThemeStorageKey(hostname: string): string {
+  const cleanHost = (hostname || 'default.site').trim().toLowerCase();
+  return `vz_site_theme_pref:${cleanHost}`;
+}
+
+export function isValidVisitorThemePreference(
+  val: unknown
+): val is VisitorThemePreference {
+  return val === 'light' || val === 'dark' || val === 'system';
+}
+
+export function sanitizeThemeSwitcherUiStyle(
+  val: unknown,
+  fallback: ThemeSwitcherUiStyle = 'segmented'
+): ThemeSwitcherUiStyle {
+  if (val === 'segmented' || val === 'dropdown' || val === 'cycle') {
+    return val;
+  }
+  return fallback;
+}
+
+export function sanitizeThemeSwitcherDefaultMode(
+  val: unknown,
+  fallback: ThemeSwitcherDefaultMode = 'site_default'
+): ThemeSwitcherDefaultMode {
+  if (val === 'system' || val === 'site_default') {
+    return val;
+  }
+  return fallback;
+}
+
+/**
+ * Resolves the initial `VisitorThemePreference` ('light' | 'dark' | 'system')
+ * for a visitor before or after reading `localStorage`:
+ * 1. If a valid stored visitor choice exists (`'light' | 'dark' | 'system'`), honor it.
+ * 2. Otherwise inspect `site.advancedDesign.visitorThemeDefaultMode` or any visible
+ *    `theme_switcher` block with `themeSwitcherDefaultMode === 'system'`.
+ * 3. If default mode is `'system'`, return `'system'`; otherwise return the owner's
+ *    baseline surface mode (`'dark'` for Nuxt/dark sites, `'light'` for light sites).
+ */
+export function resolveInitialVisitorThemePreference(
+  site: SiteProject,
+  storedPreference?: string | null,
+  ownerBaselineSurfaceMode?: 'light' | 'dark'
+): VisitorThemePreference {
+  if (isValidVisitorThemePreference(storedPreference)) {
+    return storedPreference;
+  }
+
+  const advDefault = site.advancedDesign?.visitorThemeDefaultMode;
+  const homepageHasSystemDefault = (site.blocks ?? []).some(
+    (b) =>
+      b.visible &&
+      b.type === 'theme_switcher' &&
+      b.themeSwitcherDefaultMode === 'system'
+  );
+  const subpageHasSystemDefault = (site.pages ?? []).some(
+    (p) =>
+      p.status === 'published' &&
+      (p.blocks ?? []).some(
+        (b) =>
+          b.visible &&
+          b.type === 'theme_switcher' &&
+          b.themeSwitcherDefaultMode === 'system'
+      )
+  );
+
+  if (
+    advDefault === 'system' ||
+    (advDefault !== 'site_default' &&
+      (homepageHasSystemDefault || subpageHasSystemDefault))
+  ) {
+    return 'system';
+  }
+
+  const baseline = ownerBaselineSurfaceMode ?? site.theme.surfaceMode;
+  return baseline === 'dark' ? 'dark' : 'light';
+}
+
+/**
+ * Resolves whether the rendered site surface should be dark (`true`) or light (`false`)
+ * given the visitor's active preference (`'light' | 'dark' | 'system'`) and the browser's
+ * `prefers-color-scheme: dark` media query state.
+ */
+export function resolveEffectiveVisitorSurfaceDark(
+  preference: VisitorThemePreference,
+  systemPrefersDark: boolean
+): boolean {
+  if (preference === 'dark') return true;
+  if (preference === 'light') return false;
+  return Boolean(systemPrefersDark);
+}
+
+/**
+ * Cycles through `'light' -> 'dark' -> 'system' -> 'light'` for 1-click cycle buttons.
+ */
+export function getNextCycledVisitorTheme(
+  current: VisitorThemePreference
+): VisitorThemePreference {
+  if (current === 'light') return 'dark';
+  if (current === 'dark') return 'system';
+  return 'light';
 }

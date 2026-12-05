@@ -55,6 +55,7 @@ import {
 } from '@/lib/editorDraftSync';
 import { ensureUniquePostSlug } from '@/lib/safeMarkdown';
 import {
+  DEFAULT_ADVANCED_DESIGN,
   duplicateBlockAt,
   reorderBlocks,
   resolveSiteCreationMode,
@@ -63,6 +64,7 @@ import type {
   BlockType,
   BlogPost,
   CollabParticipantPresence,
+  FloatingThemeSwitcherPosition,
   Language,
   MarketplaceProduct,
   MediaFolder,
@@ -72,6 +74,8 @@ import type {
   SiteProject,
   SiteStatus,
   StorageUsageSummary,
+  ThemeSwitcherDefaultMode,
+  ThemeSwitcherUiStyle,
   WildcardRootDomain,
 } from '@/lib/types';
 import { CodeStudioPanel, type SandboxConsoleEntry } from './CodeStudioPanel';
@@ -407,6 +411,22 @@ function createNewSiteBlock(type: BlockType, hostname: string): SiteBlock {
       searchIncludePages: true,
       searchIncludePosts: true,
       searchIncludeProducts: true,
+    };
+  }
+  if (type === 'theme_switcher') {
+    return {
+      id: `blk_${stamp}_${rand}`,
+      type: 'theme_switcher',
+      visible: true,
+      eyebrow: 'TAMPILAN & KENYAMANAN BACA',
+      heading: 'Mode Tema Pengunjung (Light / Dark / System)',
+      subheading:
+        'Pilih tampilan Terang, Gelap, atau ikuti preferensi perangkat Anda. Pilihan tersimpan otomatis untuk subdomain ini.',
+      alignment: 'center',
+      themeSwitcherStyle: 'segmented',
+      themeSwitcherDefaultMode: 'site_default',
+      themeSwitcherShowLabels: true,
+      themeSwitcherShowSystemHint: true,
     };
   }
   return {
@@ -1886,6 +1906,14 @@ export function VisualBuilder({
                         <Search className="w-3.5 h-3.5" />
                         <span>{lang === 'id' ? 'Kotak Pencarian' : 'Site Search'}</span>
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => addBlock('theme_switcher')}
+                        className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-[#2A303E] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-blue-500 inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Monitor className="w-3.5 h-3.5" />
+                        <span>{lang === 'id' ? 'Pengalih Tema' : 'Theme Switcher'}</span>
+                      </button>
                       {site.service === 'blog' && (
                         <button
                           type="button"
@@ -2325,6 +2353,194 @@ export function VisualBuilder({
                         />
                         <span>Indeks Produk Toko Aktif</span>
                       </label>
+                    </div>
+                  </div>
+                )}
+
+                {selectedBlock.type === 'theme_switcher' && (
+                  <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-[#232732]">
+                    <div className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                      Pengaturan Pengalih Tema (Light / Dark / System)
+                    </div>
+                    <div className="grid grid-cols-1 gap-2">
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                          Gaya Tampilan Tombol Blok
+                        </label>
+                        <select
+                          value={selectedBlock.themeSwitcherStyle ?? 'segmented'}
+                          onChange={(e) =>
+                            updateSelectedBlock({
+                              themeSwitcherStyle: e.target.value as ThemeSwitcherUiStyle,
+                            })
+                          }
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
+                        >
+                          <option value="segmented">Segmented 3-Tombol (Terang · Gelap · Sistem)</option>
+                          <option value="dropdown">Dropdown Ringkas (Menu Pilihan)</option>
+                          <option value="cycle">Tombol Siklus 1-Klik (Light → Dark → System)</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                          Tema Awal Pengunjung Pertama Kali
+                        </label>
+                        <select
+                          value={
+                            selectedBlock.themeSwitcherDefaultMode ??
+                            site.advancedDesign?.visitorThemeDefaultMode ??
+                            'site_default'
+                          }
+                          onChange={(e) => {
+                            const nextMode = e.target.value as ThemeSwitcherDefaultMode;
+                            updateSelectedBlock({
+                              themeSwitcherDefaultMode: nextMode,
+                            });
+                            onChangeSite({
+                              ...site,
+                              advancedDesign: {
+                                ...DEFAULT_ADVANCED_DESIGN,
+                                ...(site.advancedDesign ?? {}),
+                                visitorThemeDefaultMode: nextMode,
+                              },
+                            });
+                          }}
+                          className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs text-slate-900 dark:text-white"
+                        >
+                          <option value="site_default">
+                            Ikuti Tema Bawaan Pemilik Situs ({site.theme.surfaceMode.toUpperCase()})
+                          </option>
+                          <option value="system">
+                            Default ke Sistem OS Pengunjung (prefers-color-scheme)
+                          </option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="flex items-center gap-2 text-[11px] text-slate-700 dark:text-slate-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={selectedBlock.themeSwitcherShowLabels !== false}
+                          onChange={(e) =>
+                            updateSelectedBlock({ themeSwitcherShowLabels: e.target.checked })
+                          }
+                        />
+                        <span>Tampilkan Label Teks Mode (Terang / Gelap / Sistem)</span>
+                      </label>
+                      <label className="flex items-center gap-2 text-[11px] text-slate-700 dark:text-slate-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={selectedBlock.themeSwitcherShowSystemHint !== false}
+                          onChange={(e) =>
+                            updateSelectedBlock({ themeSwitcherShowSystemHint: e.target.checked })
+                          }
+                        />
+                        <span>Tampilkan Indikator Status Aktif &amp; Penyimpanan Subdomain</span>
+                      </label>
+                    </div>
+
+                    <div className="pt-2 border-t border-slate-200 dark:border-[#232732] space-y-2">
+                      <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                        Penempatan Tambahan di Situs ({site.hostname})
+                      </div>
+                      <label className="flex items-center gap-2 text-[11px] text-slate-700 dark:text-slate-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(site.advancedDesign?.showHeaderThemeSwitcher)}
+                          onChange={(e) =>
+                            onChangeSite({
+                              ...site,
+                              advancedDesign: {
+                                ...DEFAULT_ADVANCED_DESIGN,
+                                ...(site.advancedDesign ?? {}),
+                                showHeaderThemeSwitcher: e.target.checked,
+                              },
+                            })
+                          }
+                        />
+                        <span>Tampilkan Tombol Tema di Header Situs</span>
+                      </label>
+                      {site.advancedDesign?.showHeaderThemeSwitcher && (
+                        <div className="pl-5">
+                          <select
+                            value={site.advancedDesign?.headerThemeSwitcherStyle ?? 'cycle'}
+                            onChange={(e) =>
+                              onChangeSite({
+                                ...site,
+                                advancedDesign: {
+                                  ...DEFAULT_ADVANCED_DESIGN,
+                                  ...(site.advancedDesign ?? {}),
+                                  headerThemeSwitcherStyle: e.target.value as ThemeSwitcherUiStyle,
+                                },
+                              })
+                            }
+                            className="w-full px-2 py-1 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-[11px] text-slate-900 dark:text-white"
+                          >
+                            <option value="cycle">Header: Tombol Siklus 1-Klik</option>
+                            <option value="segmented">Header: Segmented 3-Tombol</option>
+                            <option value="dropdown">Header: Dropdown Ringkas</option>
+                          </select>
+                        </div>
+                      )}
+
+                      <label className="flex items-center gap-2 text-[11px] text-slate-700 dark:text-slate-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(site.advancedDesign?.showFloatingThemeSwitcher)}
+                          onChange={(e) =>
+                            onChangeSite({
+                              ...site,
+                              advancedDesign: {
+                                ...DEFAULT_ADVANCED_DESIGN,
+                                ...(site.advancedDesign ?? {}),
+                                showFloatingThemeSwitcher: e.target.checked,
+                              },
+                            })
+                          }
+                        />
+                        <span>Tampilkan Tombol Mengambang di Pojok Layar</span>
+                      </label>
+                      {site.advancedDesign?.showFloatingThemeSwitcher && (
+                        <div className="pl-5 grid grid-cols-2 gap-1.5">
+                          <select
+                            value={site.advancedDesign?.floatingThemeSwitcherPosition ?? 'bottom_right'}
+                            onChange={(e) =>
+                              onChangeSite({
+                                ...site,
+                                advancedDesign: {
+                                  ...DEFAULT_ADVANCED_DESIGN,
+                                  ...(site.advancedDesign ?? {}),
+                                  floatingThemeSwitcherPosition: e.target
+                                    .value as FloatingThemeSwitcherPosition,
+                                },
+                              })
+                            }
+                            className="w-full px-2 py-1 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-[11px] text-slate-900 dark:text-white"
+                          >
+                            <option value="bottom_right">Pojok Kanan Bawah</option>
+                            <option value="bottom_left">Pojok Kiri Bawah</option>
+                          </select>
+                          <select
+                            value={site.advancedDesign?.floatingThemeSwitcherStyle ?? 'cycle'}
+                            onChange={(e) =>
+                              onChangeSite({
+                                ...site,
+                                advancedDesign: {
+                                  ...DEFAULT_ADVANCED_DESIGN,
+                                  ...(site.advancedDesign ?? {}),
+                                  floatingThemeSwitcherStyle: e.target.value as ThemeSwitcherUiStyle,
+                                },
+                              })
+                            }
+                            className="w-full px-2 py-1 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-[11px] text-slate-900 dark:text-white"
+                          >
+                            <option value="cycle">Siklus 1-Klik</option>
+                            <option value="segmented">Segmented 3-Tombol</option>
+                            <option value="dropdown">Dropdown</option>
+                          </select>
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}
