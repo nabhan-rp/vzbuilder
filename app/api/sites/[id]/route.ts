@@ -19,6 +19,7 @@ import {
   hydrateWorkspaceStoreFromEdge,
   listAllClaimedHostnames,
   removeSiteFromCloudflareEdge,
+  saveAuditLogToCloudflareEdge,
   syncSiteToCloudflareEdge,
   writeWorkspaceStore,
 } from '@/lib/serverStore';
@@ -392,6 +393,9 @@ export async function PATCH(
     store.logs = appendAuditLogs(store.logs, newAuditLogs);
 
     writeWorkspaceStore(store);
+    if (newAuditLogs.length > 0) {
+      await Promise.all(newAuditLogs.map((entry) => saveAuditLogToCloudflareEdge(entry)));
+    }
     const clientIdHeader = req.headers.get('x-vz-collab-client') ?? 'studio-save';
     const clientNameHeader = req.headers.get('x-vz-collab-name') ?? actor.name ?? 'Studio Editor';
     broadcastSiteMutationToRoom({
@@ -480,6 +484,7 @@ export async function DELETE(
   });
   store.logs = appendAuditLogs(store.logs, [deleteLog]);
   writeWorkspaceStore(store);
+  await saveAuditLogToCloudflareEdge(deleteLog);
 
   return NextResponse.json({
     deleted: true,

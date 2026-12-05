@@ -7,7 +7,12 @@ import {
   normalizeConsentEmail,
   upsertLegalConsentRecord,
 } from '@/lib/legalConsent';
-import { readWorkspaceStore, writeWorkspaceStore } from '@/lib/serverStore';
+import {
+  findLegalConsentFromCloudflareEdge,
+  readWorkspaceStore,
+  saveLegalConsentToCloudflareEdge,
+  writeWorkspaceStore,
+} from '@/lib/serverStore';
 import type { LegalConsentRecord } from '@/lib/types';
 
 export async function GET(req: NextRequest) {
@@ -37,11 +42,17 @@ export async function GET(req: NextRequest) {
   }
 
   const store = readWorkspaceStore();
-  const record = findValidLegalConsentRecord(
-    store.legalConsents,
+  const edgeRecord = await findLegalConsentFromCloudflareEdge(
     requestedEmail,
     CURRENT_LEGAL_VERSION
   );
+  const record =
+    edgeRecord ??
+    findValidLegalConsentRecord(
+      store.legalConsents,
+      requestedEmail,
+      CURRENT_LEGAL_VERSION
+    );
 
   return NextResponse.json(
     {
@@ -120,6 +131,7 @@ export async function POST(req: NextRequest) {
     const store = readWorkspaceStore();
     store.legalConsents = upsertLegalConsentRecord(store.legalConsents, record);
     writeWorkspaceStore(store);
+    await saveLegalConsentToCloudflareEdge(record);
 
     return NextResponse.json(
       { ok: true, legalVersion: CURRENT_LEGAL_VERSION, record },

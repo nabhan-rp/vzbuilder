@@ -54,12 +54,56 @@ COMPANY_BRAND = "galbay"
 # Cloudflare for SaaS (Custom Hostnames API v4) — Isolated CNAME gateway (cname.jajanserver.web.id)
 # Primary vz.gay domain is intentionally excluded from customer CNAME targets to protect ecosystem reputation.
 CF_ZONE_ID_JAJANSERVER_WEB_ID = "9ee87e893cc3a55e50511ea0460ac680"
+# Optional R2 Public Custom Domain CDN base URL (e.g. "https://builder.vz.cdn.jajanserver.biz.id").
+# Leave empty to serve all assets through /api/media/[id]; when set, ONLY `public_site` assets offload to CDN.
+R2_PUBLIC_CDN_BASE_URL = ""
 
-# Production Bindings (fill IDs after running `npx wrangler d1 create` / `kv namespace create` / `r2 bucket create`):
+# Production Bindings (6-Database Modular D1 Architecture on Cloudflare Workers Paid):
+# 1. Master Registry & Legacy Fallback (active immediately):
  [[d1_databases]]
  binding = "BUILDER_DB"
  database_name = "vzbuilder-db"
  database_id = "31edc659-3bc4-490b-ac77-13bb749e7fc8"
+
+# === BEGIN AUTO-PROVISIONED MODULAR D1 SHARDS ===
+# Cara GUI Web Cloudflare Dashboard (sama persis seperti VZ Desk — tanpa CLI):
+# 1. Buka Cloudflare Dashboard -> Storage & Databases -> D1 SQL Database -> Create (pilih region Asia-Pacific / APAC).
+# 2. Buat 5 database dengan nama di bawah, salin masing-masing Database ID (UUID).
+# 3. Hapus tanda `#` pada blok yang sudah dibuat (bisa diaktifkan 1-per-1 bertahap) lalu tempel UUID-nya.
+# 4. Deploy seperti biasa — tabel & indeks dibuat otomatis oleh Auto-DDL tanpa perlu jalankan SQL manual.
+# (Opsional: jika ingin otomatis lewat CLI, cukup jalankan `npm run db:provision-d1`.)
+# Selama masih dikomentari (`#`), sistem otomatis fallback 100% aman ke Master `BUILDER_DB` (`vzbuilder-db`).
+
+# 2. Web Builder Personal (*.orgz.top, *.kopi.pw)
+ [[d1_databases]]
+ binding = "BUILDER_STUDIO_DB"
+ database_name = "vzbuilder-studio-db"
+ database_id = "7613c746-614d-4f43-b06f-b547de36d676"
+
+# 3. Go-Blog (*.kaca.blog) & Scheduled Auto-Post
+ [[d1_databases]]
+ binding = "BUILDER_BLOG_DB"
+ database_name = "vzbuilder-blog-db"
+ database_id = "1cc9c3e8-685d-42d4-9e80-a9638bbc66ba"
+
+# 4. Business Marketplace (*.jajanan.online) & Produk Toko
+ [[d1_databases]]
+ binding = "BUILDER_BUSINESS_DB"
+ database_name = "vzbuilder-business-db"
+ database_id = "70bf31d9-b450-4ffb-9ff2-2a5da350b5e3"
+
+# 5. Media Assets & Custom Folders
+ [[d1_databases]]
+ binding = "BUILDER_MEDIA_DB"
+ database_name = "vzbuilder-media-db"
+ database_id = "5ea21d52-a080-42f0-9d94-583e9ae4055c"
+
+# 6. Trust & Safety (Abuse Reports, Audit Logs & Legal Consents)
+ [[d1_databases]]
+ binding = "BUILDER_MODERATION_DB"
+ database_name = "vzbuilder-moderation-db"
+ database_id = "1878b3ad-77bc-46c3-95e1-a1628ce1abc4"
+# === END AUTO-PROVISIONED MODULAR D1 SHARDS ===
 
  [[kv_namespaces]]
  binding = "TENANT_ROUTING_KV"

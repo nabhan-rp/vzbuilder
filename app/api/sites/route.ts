@@ -19,6 +19,8 @@ import {
   hydrateWorkspaceStoreFromEdge,
   listAllClaimedHostnames,
   purgeExpiredRecycleBinOnServer,
+  saveAuditLogToCloudflareEdge,
+  saveLegalConsentToCloudflareEdge,
   syncSiteToCloudflareEdge,
   writeWorkspaceStore,
 } from '@/lib/serverStore';
@@ -512,6 +514,10 @@ export async function POST(req: NextRequest) {
     store.logs = appendAuditLogs(store.logs, [createdLog]);
 
     writeWorkspaceStore(store);
+    await Promise.all([
+      saveAuditLogToCloudflareEdge(createdLog),
+      consentRecord ? saveLegalConsentToCloudflareEdge(consentRecord) : Promise.resolve(),
+    ]);
 
     return NextResponse.json(
       {

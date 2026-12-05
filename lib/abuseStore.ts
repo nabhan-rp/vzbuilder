@@ -1,5 +1,16 @@
 import { getActiveCloudflareEnv } from './cloudflareContext';
-import { readWorkspaceStore, writeWorkspaceStore } from './serverStore';
+import {
+  ensureModerationShardSchema,
+  extractMultiD1Bindings,
+  getModerationDbPair,
+  type D1DatabaseLike,
+} from './d1Router';
+import {
+  getCloudflareBindings,
+  readWorkspaceStore,
+  resolveBindingsD1,
+  writeWorkspaceStore,
+} from './serverStore';
 import type { AbuseReportRecord } from './types';
 
 export const ABUSE_TICKET_ID_REGEX = /^VZB-\d{4}-[A-F0-9]{6}$/;
@@ -8,16 +19,6 @@ export const ABUSE_KV_TTL_SECONDS = 90 * 24 * 60 * 60; // 90 days
 
 export function isValidAbuseTicketId(ticketId: string): boolean {
   return ABUSE_TICKET_ID_REGEX.test(ticketId.trim());
-}
-
-interface CloudflareD1PreparedLike {
-  bind(...values: unknown[]): CloudflareD1PreparedLike;
-  all<T = Record<string, unknown>>(): Promise<{ results?: T[] }>;
-  run(): Promise<{ success?: boolean; meta?: { changes?: number } }>;
-}
-
-interface CloudflareD1Like {
-  prepare(query: string): CloudflareD1PreparedLike;
 }
 
 interface CloudflareKvLike {
@@ -30,17 +31,29 @@ interface CloudflareKvLike {
 }
 
 async function getCloudflareAbuseBindings(): Promise<{
-  db: CloudflareD1Like | null;
+  primaryDb: D1DatabaseLike | null;
+  fallbackDb: D1DatabaseLike | null;
   kv: CloudflareKvLike | null;
 }> {
+  // Respect test binding overrides when active
+  const serverBindings = await getCloudflareBindings();
+  const serverD1 = resolveBindingsD1(serverBindings);
+  const serverModPair = getModerationDbPair(serverD1);
+  if (serverModPair.primary || serverBindings.kv) {
+    return {
+      primaryDb: serverModPair.primary,
+      fallbackDb: serverModPair.fallback,
+      kv: serverBindings.kv as CloudflareKvLike | null,
+    };
+  }
+
   const env = await getActiveCloudflareEnv();
   if (!env) {
-    return { db: null, kv: null };
+    return { primaryDb: null, fallbackDb: null, kv: null };
   }
-  const dbCandidate = env.BUILDER_DB as CloudflareD1Like | undefined;
+  const d1 = extractMultiD1Bindings(env);
+  const modPair = getModerationDbPair(d1);
   const kvCandidate = env.TENANT_ROUTING_KV as CloudflareKvLike | undefined;
-  const db =
-    dbCandidate && typeof dbCandidate.prepare === 'function' ? dbCandidate : null;
   const kv =
     kvCandidate &&
     typeof kvCandidate.put === 'function' &&
@@ -49,7 +62,7 @@ async function getCloudflareAbuseBindings(): Promise<{
     typeof kvCandidate.delete === 'function'
       ? kvCandidate
       : null;
-  return { db, kv };
+  return { primaryDb: modPair.primary, fallbackDb: modPair.fallback, kv };
 }
 
 function normalizeReportRow(row: Record<string, unknown>): AbuseReportRecord | null {
@@ -72,12 +85,13 @@ function sortReportsDescending(reports: AbuseReportRecord[]): AbuseReportRecord[
 export async function saveAbuseReportRecord(
   record: AbuseReportRecord
 ): Promise<'d1' | 'kv' | 'local'> {
-  const { db, kv } = await getCloudflareAbuseBindings();
+  const { primaryDb, kv } = await getCloudflareAbuseBindings();
 
-  // 1. Prefer Cloudflare D1 (`abuse_reports` table) when bound
-  if (db) {
+  // 1. Prefer Cloudflare D1 (`BUILDER_MODERATION_DB` -> fallback `BUILDER_DB`) with Auto-DDL
+  if (primaryDb) {
     try {
-      await db
+      await ensureModerationShardSchema(primaryDb);
+      await primaryDb
         .prepare(
           'INSERT INTO abuse_reports (ticket_id, category, target_url, reporter_email, details, submitted_at) VALUES (?, ?, ?, ?, ?, ?)'
         )
@@ -92,7 +106,7 @@ export async function saveAbuseReportRecord(
         .run();
       return 'd1';
     } catch {
-      // Fall through to KV or local fallback if table not migrated yet
+      // Fall through to KV or local fallback
     }
   }
 
@@ -120,21 +134,37 @@ export async function listAbuseReportRecords(): Promise<{
   reports: AbuseReportRecord[];
   backend: 'd1' | 'kv' | 'local';
 }> {
-  const { db, kv } = await getCloudflareAbuseBindings();
+  const { primaryDb, fallbackDb, kv } = await getCloudflareAbuseBindings();
 
-  if (db) {
-    try {
-      const result = await db
-        .prepare(
-          'SELECT ticket_id, category, target_url, reporter_email, details, submitted_at FROM abuse_reports ORDER BY submitted_at DESC LIMIT 250'
-        )
-        .all<Record<string, unknown>>();
-      const reports = (result.results ?? [])
-        .map(normalizeReportRow)
-        .filter((item): item is AbuseReportRecord => item !== null);
-      return { reports: sortReportsDescending(reports), backend: 'd1' };
-    } catch {
-      // Fall through to KV or local store
+  const dbsToRead: D1DatabaseLike[] = [];
+  if (fallbackDb) dbsToRead.push(fallbackDb);
+  if (primaryDb && !dbsToRead.includes(primaryDb)) dbsToRead.push(primaryDb);
+
+  if (dbsToRead.length > 0) {
+    const byTicket = new Map<string, AbuseReportRecord>();
+    let anyOk = false;
+    for (const db of dbsToRead) {
+      try {
+        await ensureModerationShardSchema(db);
+        const result = await db
+          .prepare(
+            'SELECT ticket_id, category, target_url, reporter_email, details, submitted_at FROM abuse_reports ORDER BY submitted_at DESC LIMIT 250'
+          )
+          .all<Record<string, unknown>>();
+        for (const row of result.results ?? []) {
+          const normalized = normalizeReportRow(row);
+          if (normalized) byTicket.set(normalized.ticketId, normalized);
+        }
+        anyOk = true;
+      } catch {
+        // Non-fatal per shard
+      }
+    }
+    if (anyOk) {
+      return {
+        reports: sortReportsDescending(Array.from(byTicket.values())).slice(0, 250),
+        backend: 'd1',
+      };
     }
   }
 
@@ -172,18 +202,30 @@ export async function deleteAbuseReportRecord(
     return { deleted: false, backend: 'local' };
   }
 
-  const { db, kv } = await getCloudflareAbuseBindings();
+  const { primaryDb, fallbackDb, kv } = await getCloudflareAbuseBindings();
+  const dbsToDelete: D1DatabaseLike[] = [];
+  if (primaryDb) dbsToDelete.push(primaryDb);
+  if (fallbackDb && !dbsToDelete.includes(fallbackDb)) dbsToDelete.push(fallbackDb);
 
-  if (db) {
-    try {
-      const res = await db
-        .prepare('DELETE FROM abuse_reports WHERE ticket_id = ?')
-        .bind(ticketId)
-        .run();
-      const changes = typeof res.meta?.changes === 'number' ? res.meta.changes : 1;
-      return { deleted: changes > 0, backend: 'd1' };
-    } catch {
-      // Fall through to KV or local store
+  if (dbsToDelete.length > 0) {
+    let deletedAny = false;
+    let ranOk = false;
+    for (const db of dbsToDelete) {
+      try {
+        await ensureModerationShardSchema(db);
+        const res = await db
+          .prepare('DELETE FROM abuse_reports WHERE ticket_id = ?')
+          .bind(ticketId)
+          .run();
+        const changes = typeof res.meta?.changes === 'number' ? res.meta.changes : 1;
+        if (changes > 0) deletedAny = true;
+        ranOk = true;
+      } catch {
+        // Non-fatal per shard
+      }
+    }
+    if (ranOk) {
+      return { deleted: deletedAny, backend: 'd1' };
     }
   }
 

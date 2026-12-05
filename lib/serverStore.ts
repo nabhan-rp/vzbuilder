@@ -3,6 +3,22 @@ import path from 'node:path';
 import { getActiveCloudflareEnv } from './cloudflareContext';
 import { cleanupSiteCloudflareCustomHostnames } from './customDomains';
 import {
+  buildMediaDeliveryUrl,
+  createSingleMasterD1Bindings,
+  ensureMediaShardSchema,
+  ensureModerationShardSchema,
+  ensureSiteShardSchema,
+  extractMultiD1Bindings,
+  getAllUniqueSiteDbs,
+  getCandidateDbsForHostname,
+  getMediaDbPair,
+  getModerationDbPair,
+  getSiteShardDbPair,
+  hasAnyBoundD1,
+  resolveR2PublicCdnBaseUrl,
+  type MultiD1Bindings,
+} from './d1Router';
+import {
   DEFAULT_BLOG_DAILY_FAIR_USE_LIMIT,
   DEFAULT_BLOG_FIXED_CAP_FALLBACK,
   LEGACY_BLOG_DAILY_FAIR_USE_LIMIT,
@@ -11,6 +27,8 @@ import { normalizeFolderPath } from './mediaManager';
 import { isEligibleForAutoPurge } from './recycleBin';
 import { createInitialWorkspaceStore } from './seedData';
 import type {
+  AutoPostLog,
+  LegalConsentRecord,
   MediaAssetKind,
   MediaAssetShareEntry,
   MediaAssetVisibility,
@@ -434,7 +452,7 @@ export interface CloudflareD1StatementLike {
   bind(...values: unknown[]): CloudflareD1StatementLike;
   all<T = Record<string, unknown>>(): Promise<{ results: T[] }>;
   first<T = Record<string, unknown>>(): Promise<T | null>;
-  run(): Promise<{ success: boolean }>;
+  run(): Promise<{ success?: boolean; meta?: { changes?: number } }>;
 }
 
 export interface CloudflareD1Like {
@@ -444,7 +462,12 @@ export interface CloudflareD1Like {
 export interface CloudflareBindings {
   r2: CloudflareR2BucketLike | null;
   kv: CloudflareKVLike | null;
+  /** Primary Master Registry D1 (`BUILDER_DB` -> `vzbuilder-db`). */
   db: CloudflareD1Like | null;
+  /** Full 6-database modular D1 topology (`BUILDER_DB` + 5 specialist shards). */
+  d1?: MultiD1Bindings;
+  /** Optional validated `https://` R2 Custom Domain CDN base URL for `public_site` assets. */
+  r2PublicCdnBaseUrl?: string | null;
 }
 
 export interface CloudMediaSyncResult {
@@ -454,7 +477,15 @@ export interface CloudMediaSyncResult {
   persisted: boolean;
 }
 
-const initializedD1Instances = new WeakSet<object>();
+export function resolveBindingsD1(bindings: CloudflareBindings): MultiD1Bindings {
+  if (bindings.d1) {
+    return {
+      ...bindings.d1,
+      master: bindings.d1.master ?? bindings.db ?? null,
+    };
+  }
+  return createSingleMasterD1Bindings(bindings.db ?? null);
+}
 
 export function setCloudflareBindingsOverrideForTests(
   bindings: CloudflareBindings | null
@@ -469,87 +500,66 @@ export function resetIsolateMemoryStoreForTests(): void {
 
 export async function getCloudflareBindings(): Promise<CloudflareBindings> {
   if (globalThis.__vzBuilderTestCloudflareBindings !== undefined) {
-    return (
-      globalThis.__vzBuilderTestCloudflareBindings ?? { r2: null, kv: null, db: null }
-    );
+    const override = globalThis.__vzBuilderTestCloudflareBindings;
+    if (!override) {
+      return {
+        r2: null,
+        kv: null,
+        db: null,
+        d1: createSingleMasterD1Bindings(null),
+        r2PublicCdnBaseUrl: null,
+      };
+    }
+    return {
+      ...override,
+      d1: resolveBindingsD1(override),
+      r2PublicCdnBaseUrl:
+        override.r2PublicCdnBaseUrl !== undefined
+          ? override.r2PublicCdnBaseUrl
+          : resolveR2PublicCdnBaseUrl(null),
+    };
   }
   try {
     const env = await getActiveCloudflareEnv();
     if (env) {
       const r2 = env.BUILDER_MEDIA_R2 as CloudflareR2BucketLike | undefined;
       const kv = env.TENANT_ROUTING_KV as CloudflareKVLike | undefined;
-      const db = env.BUILDER_DB as CloudflareD1Like | undefined;
+      const d1 = extractMultiD1Bindings(env);
+      const r2PublicCdnBaseUrl = resolveR2PublicCdnBaseUrl(env);
       return {
         r2: r2 && typeof r2.put === 'function' && typeof r2.get === 'function' ? r2 : null,
         kv: kv && typeof kv.get === 'function' && typeof kv.put === 'function' ? kv : null,
-        db: db && typeof db.prepare === 'function' ? db : null,
+        db: d1.master,
+        d1,
+        r2PublicCdnBaseUrl,
       };
     }
   } catch {
     // Not running inside Cloudflare Workers
   }
-  return { r2: null, kv: null, db: null };
+  return {
+    r2: null,
+    kv: null,
+    db: null,
+    d1: createSingleMasterD1Bindings(null),
+    r2PublicCdnBaseUrl: resolveR2PublicCdnBaseUrl(null),
+  };
+}
+
+export async function getPublicMediaDeliveryUrl(
+  assetId: string,
+  visibility: MediaAssetVisibility
+): Promise<string> {
+  const { r2PublicCdnBaseUrl } = await getCloudflareBindings();
+  return buildMediaDeliveryUrl(assetId, visibility, r2PublicCdnBaseUrl);
 }
 
 /**
  * Automatically ensures `media_assets` and `media_folders` tables exist in Cloudflare D1
- * so production uploads & custom folders persist immediately even if migration-002 was not run manually.
+ * so production uploads & custom folders persist immediately without manual CLI migrations.
  */
 async function ensureCloudflareMediaTables(db: CloudflareD1Like): Promise<boolean> {
-  if (initializedD1Instances.has(db)) return true;
-  try {
-    await db
-      .prepare(
-        `CREATE TABLE IF NOT EXISTS media_assets (
-          id TEXT PRIMARY KEY,
-          site_id TEXT NOT NULL,
-          owner_email TEXT NOT NULL,
-          filename TEXT NOT NULL,
-          url TEXT NOT NULL,
-          mime_type TEXT NOT NULL,
-          original_mime_type TEXT NOT NULL,
-          original_bytes INTEGER NOT NULL DEFAULT 0,
-          compressed_bytes INTEGER NOT NULL DEFAULT 0,
-          asset_kind TEXT NOT NULL DEFAULT 'image',
-          visibility TEXT NOT NULL DEFAULT 'private',
-          shared_with_json TEXT NOT NULL DEFAULT '[]',
-          metadata_json TEXT NOT NULL DEFAULT '{}',
-          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-          deleted_at TEXT,
-          purge_at TEXT,
-          deleted_by TEXT
-        )`
-      )
-      .run();
-    await db
-      .prepare('CREATE INDEX IF NOT EXISTS idx_media_owner ON media_assets(owner_email)')
-      .run();
-    await db
-      .prepare('CREATE INDEX IF NOT EXISTS idx_media_purge ON media_assets(deleted_at, purge_at)')
-      .run();
-    await db
-      .prepare(
-        `CREATE TABLE IF NOT EXISTS media_folders (
-          id TEXT PRIMARY KEY,
-          owner_email TEXT NOT NULL,
-          name TEXT NOT NULL,
-          parent_id TEXT,
-          path TEXT NOT NULL,
-          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-          updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-        )`
-      )
-      .run();
-    await db
-      .prepare(
-        'CREATE INDEX IF NOT EXISTS idx_media_folders_owner ON media_folders(owner_email)'
-      )
-      .run();
-    initializedD1Instances.add(db);
-    return true;
-  } catch {
-    return false;
-  }
+  return ensureMediaShardSchema(db);
 }
 
 async function getOptionalR2Bucket(): Promise<CloudflareR2BucketLike | null> {
@@ -687,30 +697,8 @@ export async function deleteMediaBinary(rawId: string): Promise<void> {
   }
 }
 
-declare global {
-  var __vzBuilderSitesSchemaReady: boolean | undefined;
-}
-
 async function ensureCloudflareSitesColumns(db: CloudflareD1Like): Promise<void> {
-  if (globalThis.__vzBuilderSitesSchemaReady) return;
-  const alterStatements = [
-    'ALTER TABLE sites ADD COLUMN payload_json TEXT',
-    'ALTER TABLE sites ADD COLUMN deleted_at TEXT',
-    'ALTER TABLE sites ADD COLUMN purge_at TEXT',
-    'ALTER TABLE sites ADD COLUMN deleted_by TEXT',
-    'ALTER TABLE blog_posts ADD COLUMN image_url TEXT',
-    'ALTER TABLE blog_posts ADD COLUMN short_url TEXT',
-    'ALTER TABLE marketplace_products ADD COLUMN image_url TEXT',
-    'ALTER TABLE marketplace_products ADD COLUMN short_url TEXT',
-  ];
-  for (const sql of alterStatements) {
-    try {
-      await db.prepare(sql).run();
-    } catch {
-      // Column already exists or table not yet created
-    }
-  }
-  globalThis.__vzBuilderSitesSchemaReady = true;
+  await ensureSiteShardSchema(db);
 }
 
 export function siteTimestampMs(site: SiteProject | null | undefined): number {
@@ -736,10 +724,339 @@ export function pickNewestSiteCandidate(
   return primaryTs >= secondaryTs ? primary : secondary;
 }
 
+function extractSiteAccessMembers(
+  site: SiteProject
+): Array<{ email: string; role: 'collaborator' | 'pending_transfer' }> {
+  const members: Array<{ email: string; role: 'collaborator' | 'pending_transfer' }> = [];
+  const seen = new Set<string>();
+  const ownerLower = (site.ownerEmail || 'owner@vz.gay').trim().toLowerCase();
+
+  for (const collab of site.collabShare?.collaborators ?? []) {
+    const email = (collab?.email || '').trim().toLowerCase();
+    if (!email || email === ownerLower) continue;
+    const key = `collaborator:${email}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      members.push({ email, role: 'collaborator' });
+    }
+  }
+
+  if (site.ownershipTransfer?.pending?.toEmail) {
+    const targetEmail = site.ownershipTransfer.pending.toEmail.trim().toLowerCase();
+    if (targetEmail && targetEmail !== ownerLower) {
+      const key = `pending_transfer:${targetEmail}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        members.push({ email: targetEmail, role: 'pending_transfer' });
+      }
+    }
+  }
+
+  return members;
+}
+
+async function syncSiteAccessMembersToD1(
+  db: CloudflareD1Like,
+  site: SiteProject
+): Promise<void> {
+  try {
+    await db
+      .prepare('DELETE FROM site_access_members WHERE site_id = ?')
+      .bind(site.id)
+      .run();
+    const members = extractSiteAccessMembers(site);
+    for (const m of members) {
+      await db
+        .prepare(
+          'INSERT OR IGNORE INTO site_access_members (site_id, member_email, access_role) VALUES (?, ?, ?)'
+        )
+        .bind(site.id, m.email, m.role)
+        .run();
+    }
+  } catch {
+    // Non-fatal in legacy read-only D1 schemas without site_access_members
+  }
+}
+
+async function writeSitePayloadToD1(
+  db: CloudflareD1Like,
+  site: SiteProject,
+  host: string,
+  includeChildTables: boolean
+): Promise<boolean> {
+  try {
+    await ensureCloudflareSitesColumns(db);
+    const normalizedOwnerEmail = (site.ownerEmail || 'owner@vz.gay').trim().toLowerCase();
+    const effectiveStatus = site.deletedAt ? 'draft' : site.status;
+    const serializedTheme = JSON.stringify(site.theme);
+    const serializedBlocks = JSON.stringify(site.blocks);
+    const serializedSite = JSON.stringify(site);
+
+    // Single-statement upsert (cuts D1 row writes on `sites` in half vs INSERT + UPDATE)
+    let singleUpsertOk = false;
+    try {
+      await db
+        .prepare(
+          `INSERT INTO sites (
+            id, name, service, account_mode, slug, root_domain, hostname, status,
+            owner_sub, owner_email, seo_title, seo_description, theme_json, blocks_json,
+            webhook_enabled, rss_enabled, monthly_views, created_at, updated_at, published_at,
+            payload_json, deleted_at, purge_at, deleted_by
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET
+            name = excluded.name,
+            service = excluded.service,
+            account_mode = excluded.account_mode,
+            slug = excluded.slug,
+            root_domain = excluded.root_domain,
+            hostname = excluded.hostname,
+            status = excluded.status,
+            owner_sub = excluded.owner_sub,
+            owner_email = excluded.owner_email,
+            seo_title = excluded.seo_title,
+            seo_description = excluded.seo_description,
+            theme_json = excluded.theme_json,
+            blocks_json = excluded.blocks_json,
+            webhook_enabled = excluded.webhook_enabled,
+            rss_enabled = excluded.rss_enabled,
+            monthly_views = excluded.monthly_views,
+            updated_at = excluded.updated_at,
+            published_at = excluded.published_at,
+            payload_json = excluded.payload_json,
+            deleted_at = excluded.deleted_at,
+            purge_at = excluded.purge_at,
+            deleted_by = excluded.deleted_by`
+        )
+        .bind(
+          site.id,
+          site.name,
+          site.service,
+          site.accountMode,
+          site.slug,
+          site.rootDomain,
+          host,
+          effectiveStatus,
+          normalizedOwnerEmail,
+          normalizedOwnerEmail,
+          site.seoTitle,
+          site.seoDescription,
+          serializedTheme,
+          serializedBlocks,
+          site.webhookEnabled ? 1 : 0,
+          site.rssEnabled ? 1 : 0,
+          site.monthlyViews,
+          site.createdAt,
+          site.updatedAt,
+          site.publishedAt,
+          serializedSite,
+          site.deletedAt ?? null,
+          site.purgeAt ?? null,
+          site.deletedBy ?? null
+        )
+        .run();
+      singleUpsertOk = true;
+    } catch {
+      singleUpsertOk = false;
+    }
+
+    if (!singleUpsertOk) {
+      // Fallback for legacy schemas where extended columns are unavailable
+      await db
+        .prepare(
+          `INSERT INTO sites (
+            id, name, service, account_mode, slug, root_domain, hostname, status,
+            owner_sub, owner_email, seo_title, seo_description, theme_json, blocks_json,
+            webhook_enabled, rss_enabled, monthly_views, created_at, updated_at, published_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET
+            name = excluded.name,
+            service = excluded.service,
+            account_mode = excluded.account_mode,
+            slug = excluded.slug,
+            root_domain = excluded.root_domain,
+            hostname = excluded.hostname,
+            status = excluded.status,
+            owner_sub = excluded.owner_sub,
+            owner_email = excluded.owner_email,
+            seo_title = excluded.seo_title,
+            seo_description = excluded.seo_description,
+            theme_json = excluded.theme_json,
+            blocks_json = excluded.blocks_json,
+            webhook_enabled = excluded.webhook_enabled,
+            rss_enabled = excluded.rss_enabled,
+            monthly_views = excluded.monthly_views,
+            updated_at = excluded.updated_at,
+            published_at = excluded.published_at`
+        )
+        .bind(
+          site.id,
+          site.name,
+          site.service,
+          site.accountMode,
+          site.slug,
+          site.rootDomain,
+          host,
+          effectiveStatus,
+          normalizedOwnerEmail,
+          normalizedOwnerEmail,
+          site.seoTitle,
+          site.seoDescription,
+          serializedTheme,
+          serializedBlocks,
+          site.webhookEnabled ? 1 : 0,
+          site.rssEnabled ? 1 : 0,
+          site.monthlyViews,
+          site.createdAt,
+          site.updatedAt,
+          site.publishedAt
+        )
+        .run();
+
+      try {
+        await db
+          .prepare('UPDATE sites SET payload_json = ?, deleted_at = ?, purge_at = ?, deleted_by = ? WHERE id = ?')
+          .bind(
+            serializedSite,
+            site.deletedAt ?? null,
+            site.purgeAt ?? null,
+            site.deletedBy ?? null,
+            site.id
+          )
+          .run();
+      } catch {
+        // Fallback for read-only schemas where ALTER TABLE is blocked
+      }
+    }
+
+    // Keep lightweight collaborator & pending transfer index table in sync for SQL-filtered hydration
+    await syncSiteAccessMembersToD1(db, site);
+
+    if (includeChildTables) {
+      // Only sync child tables relevant to the site's service (or when non-empty) to avoid wasted D1 writes
+      if (site.service === 'blog' || site.posts.length > 0) {
+        await db.prepare('DELETE FROM blog_posts WHERE site_id = ?').bind(site.id).run();
+        for (const post of site.posts.slice(0, 100)) {
+          try {
+            await db
+              .prepare(
+                `INSERT OR REPLACE INTO blog_posts
+                  (id, site_id, slug, title, excerpt, content, image_url, short_url, author_name, tags_json, status, source, published_at, scheduled_at, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+              )
+              .bind(
+                post.id,
+                site.id,
+                post.slug,
+                post.title,
+                post.excerpt,
+                post.content,
+                post.imageUrl ?? null,
+                post.shortUrl ?? null,
+                post.authorName,
+                JSON.stringify(post.tags ?? []),
+                post.status,
+                post.source,
+                post.publishedAt,
+                post.scheduledAt,
+                post.updatedAt
+              )
+              .run();
+          } catch {
+            await db
+              .prepare(
+                `INSERT OR REPLACE INTO blog_posts
+                  (id, site_id, slug, title, excerpt, content, author_name, tags_json, status, source, published_at, scheduled_at, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+              )
+              .bind(
+                post.id,
+                site.id,
+                post.slug,
+                post.title,
+                post.excerpt,
+                post.content,
+                post.authorName,
+                JSON.stringify(post.tags ?? []),
+                post.status,
+                post.source,
+                post.publishedAt,
+                post.scheduledAt,
+                post.updatedAt
+              )
+              .run();
+          }
+        }
+      }
+
+      if (site.service === 'business' || site.products.length > 0) {
+        await db.prepare('DELETE FROM marketplace_products WHERE site_id = ?').bind(site.id).run();
+        for (const product of site.products.slice(0, 100)) {
+          try {
+            await db
+              .prepare(
+                `INSERT OR REPLACE INTO marketplace_products
+                  (id, site_id, sku, name, category, price_idr, stock, summary, image_url, short_url, checkout_url, qris_note, status, featured, published_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+              )
+              .bind(
+                product.id,
+                site.id,
+                product.sku,
+                product.name,
+                product.category,
+                product.priceIdr,
+                product.stock,
+                product.summary,
+                product.imageUrl ?? null,
+                product.shortUrl ?? null,
+                product.checkoutUrl,
+                product.qrisNote,
+                product.status,
+                product.featured ? 1 : 0,
+                product.publishedAt
+              )
+              .run();
+          } catch {
+            await db
+              .prepare(
+                `INSERT OR REPLACE INTO marketplace_products
+                  (id, site_id, sku, name, category, price_idr, stock, summary, checkout_url, qris_note, status, featured, published_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+              )
+              .bind(
+                product.id,
+                site.id,
+                product.sku,
+                product.name,
+                product.category,
+                product.priceIdr,
+                product.stock,
+                product.summary,
+                product.checkoutUrl,
+                product.qrisNote,
+                product.status,
+                product.featured ? 1 : 0,
+                product.publishedAt
+              )
+              .run();
+          }
+        }
+      }
+    }
+
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Persists site state to Cloudflare TENANT_ROUTING_KV and BUILDER_DB (D1) so all
- * wildcard subdomains (*.kaca.blog, *.jajanan.online, *.orgz.top, *.kopi.pw)
- * resolve reliably across every edge isolate without 522 or missing-tenant errors.
+ * Persists site state to Cloudflare TENANT_ROUTING_KV and modular 6-D1 databases:
+ * - Writes full payload + child tables to the service's specialist shard
+ *   (`BUILDER_STUDIO_DB`, `BUILDER_BLOG_DB`, or `BUILDER_BUSINESS_DB`) with Auto-DDL,
+ *   automatically migrating legacy records from Master `BUILDER_DB` on save (heal-on-write).
+ * - Mirrors routing/registry metadata in Master `BUILDER_DB` for instant cross-service
+ *   hostname lock & custom domain resolution.
  */
 export async function syncSiteToCloudflareEdge(
   site: SiteProject,
@@ -749,9 +1066,13 @@ export async function syncSiteToCloudflareEdge(
   d1Synced: boolean;
   cloudRequired: boolean;
   persisted: boolean;
+  targetShard?: string;
 }> {
-  const { kv, db } = await getCloudflareBindings();
-  const cloudRequired = Boolean(kv || db);
+  const bindings = await getCloudflareBindings();
+  const { kv } = bindings;
+  const d1 = resolveBindingsD1(bindings);
+  const shardPair = getSiteShardDbPair(d1, site.service);
+  const cloudRequired = Boolean(kv || hasAnyBoundD1(d1));
   let kvSynced = false;
   let d1Synced = false;
   const host = site.hostname.trim().toLowerCase();
@@ -807,186 +1128,15 @@ export async function syncSiteToCloudflareEdge(
     }
   }
 
-  if (db) {
-    try {
-      await ensureCloudflareSitesColumns(db);
-      await db
-        .prepare(
-          `INSERT INTO sites (
-            id, name, service, account_mode, slug, root_domain, hostname, status,
-            owner_sub, owner_email, seo_title, seo_description, theme_json, blocks_json,
-            webhook_enabled, rss_enabled, monthly_views, created_at, updated_at, published_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT(id) DO UPDATE SET
-            name = excluded.name,
-            service = excluded.service,
-            account_mode = excluded.account_mode,
-            slug = excluded.slug,
-            root_domain = excluded.root_domain,
-            hostname = excluded.hostname,
-            status = excluded.status,
-            owner_sub = excluded.owner_sub,
-            owner_email = excluded.owner_email,
-            seo_title = excluded.seo_title,
-            seo_description = excluded.seo_description,
-            theme_json = excluded.theme_json,
-            blocks_json = excluded.blocks_json,
-            webhook_enabled = excluded.webhook_enabled,
-            rss_enabled = excluded.rss_enabled,
-            monthly_views = excluded.monthly_views,
-            updated_at = excluded.updated_at,
-            published_at = excluded.published_at`
-        )
-        .bind(
-          site.id,
-          site.name,
-          site.service,
-          site.accountMode,
-          site.slug,
-          site.rootDomain,
-          host,
-          site.deletedAt ? 'draft' : site.status,
-          site.ownerEmail,
-          site.ownerEmail,
-          site.seoTitle,
-          site.seoDescription,
-          JSON.stringify(site.theme),
-          JSON.stringify(site.blocks),
-          site.webhookEnabled ? 1 : 0,
-          site.rssEnabled ? 1 : 0,
-          site.monthlyViews,
-          site.createdAt,
-          site.updatedAt,
-          site.publishedAt
-        )
-        .run();
+  if (shardPair.primary) {
+    const primaryOk = await writeSitePayloadToD1(shardPair.primary, site, host, true);
+    d1Synced = primaryOk;
 
-      // Update full JSON payload & soft-delete columns (auto-migrated above)
-      try {
-        await db
-          .prepare('UPDATE sites SET payload_json = ?, deleted_at = ?, purge_at = ?, deleted_by = ? WHERE id = ?')
-          .bind(
-            JSON.stringify(site),
-            site.deletedAt ?? null,
-            site.purgeAt ?? null,
-            site.deletedBy ?? null,
-            site.id
-          )
-          .run();
-      } catch {
-        // Fallback for read-only schemas where ALTER TABLE is blocked
-      }
-
-      // Keep blog_posts and marketplace_products in sync in D1
-      await db.prepare('DELETE FROM blog_posts WHERE site_id = ?').bind(site.id).run();
-      for (const post of site.posts.slice(0, 100)) {
-        try {
-          await db
-            .prepare(
-              `INSERT OR REPLACE INTO blog_posts
-                (id, site_id, slug, title, excerpt, content, image_url, short_url, author_name, tags_json, status, source, published_at, scheduled_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-            )
-            .bind(
-              post.id,
-              site.id,
-              post.slug,
-              post.title,
-              post.excerpt,
-              post.content,
-              post.imageUrl ?? null,
-              post.shortUrl ?? null,
-              post.authorName,
-              JSON.stringify(post.tags ?? []),
-              post.status,
-              post.source,
-              post.publishedAt,
-              post.scheduledAt,
-              post.updatedAt
-            )
-            .run();
-        } catch {
-          await db
-            .prepare(
-              `INSERT OR REPLACE INTO blog_posts
-                (id, site_id, slug, title, excerpt, content, author_name, tags_json, status, source, published_at, scheduled_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-            )
-            .bind(
-              post.id,
-              site.id,
-              post.slug,
-              post.title,
-              post.excerpt,
-              post.content,
-              post.authorName,
-              JSON.stringify(post.tags ?? []),
-              post.status,
-              post.source,
-              post.publishedAt,
-              post.scheduledAt,
-              post.updatedAt
-            )
-            .run();
-        }
-      }
-
-      await db.prepare('DELETE FROM marketplace_products WHERE site_id = ?').bind(site.id).run();
-      for (const product of site.products.slice(0, 100)) {
-        try {
-          await db
-            .prepare(
-              `INSERT OR REPLACE INTO marketplace_products
-                (id, site_id, sku, name, category, price_idr, stock, summary, image_url, short_url, checkout_url, qris_note, status, featured, published_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-            )
-            .bind(
-              product.id,
-              site.id,
-              product.sku,
-              product.name,
-              product.category,
-              product.priceIdr,
-              product.stock,
-              product.summary,
-              product.imageUrl ?? null,
-              product.shortUrl ?? null,
-              product.checkoutUrl,
-              product.qrisNote,
-              product.status,
-              product.featured ? 1 : 0,
-              product.publishedAt
-            )
-            .run();
-        } catch {
-          await db
-            .prepare(
-              `INSERT OR REPLACE INTO marketplace_products
-                (id, site_id, sku, name, category, price_idr, stock, summary, checkout_url, qris_note, status, featured, published_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-            )
-            .bind(
-              product.id,
-              site.id,
-              product.sku,
-              product.name,
-              product.category,
-              product.priceIdr,
-              product.stock,
-              product.summary,
-              product.checkoutUrl,
-              product.qrisNote,
-              product.status,
-              product.featured ? 1 : 0,
-              product.publishedAt
-            )
-            .run();
-        }
-      }
-
-      d1Synced = true;
-    } catch {
-      // Ignore if D1 table isn't initialized yet
+    // Heal-on-write: keep Master Registry (`BUILDER_DB`) synchronized for global subdomain
+    // locking & custom-domain discovery without duplicating heavy child tables when sharded.
+    if (shardPair.isDedicatedShard && shardPair.fallback) {
+      const masterOk = await writeSitePayloadToD1(shardPair.fallback, site, host, false);
+      d1Synced = d1Synced || masterOk;
     }
   }
 
@@ -995,17 +1145,20 @@ export async function syncSiteToCloudflareEdge(
     d1Synced,
     cloudRequired,
     persisted: kvSynced || d1Synced,
+    targetShard: shardPair.role,
   };
 }
 
 /**
- * Permanently deletes a site from Cloudflare KV and D1 (called when emptying Recycle Bin
- * or permanently purging a site).
+ * Permanently deletes a site from Cloudflare KV and across BOTH its specialist D1 shard
+ * and Master `BUILDER_DB` (called when emptying Recycle Bin or permanently purging a site).
  */
 export async function removeSiteFromCloudflareEdge(
   site: SiteProject
 ): Promise<{ kvDeleted: boolean; d1Deleted: boolean; customHostnamesDeleted: number }> {
-  const { kv, db } = await getCloudflareBindings();
+  const bindings = await getCloudflareBindings();
+  const { kv } = bindings;
+  const d1 = resolveBindingsD1(bindings);
   let kvDeleted = false;
   let d1Deleted = false;
   let customHostnamesDeleted = 0;
@@ -1030,12 +1183,27 @@ export async function removeSiteFromCloudflareEdge(
     }
   }
 
-  if (db) {
+  const shardPair = getSiteShardDbPair(d1, site.service);
+  const targets: CloudflareD1Like[] = [];
+  if (shardPair.primary) targets.push(shardPair.primary);
+  if (shardPair.fallback && !targets.includes(shardPair.fallback)) {
+    targets.push(shardPair.fallback);
+  }
+
+  for (const targetDb of targets) {
     try {
-      await db.prepare('DELETE FROM blog_posts WHERE site_id = ?').bind(site.id).run();
-      await db.prepare('DELETE FROM marketplace_products WHERE site_id = ?').bind(site.id).run();
-      await db.prepare('DELETE FROM autopost_jobs WHERE site_id = ?').bind(site.id).run();
-      await db.prepare('DELETE FROM sites WHERE id = ?').bind(site.id).run();
+      await targetDb.prepare('DELETE FROM site_access_members WHERE site_id = ?').bind(site.id).run();
+    } catch {
+      // ignore if legacy schema lacks site_access_members
+    }
+    try {
+      await targetDb.prepare('DELETE FROM blog_posts WHERE site_id = ?').bind(site.id).run();
+      await targetDb
+        .prepare('DELETE FROM marketplace_products WHERE site_id = ?')
+        .bind(site.id)
+        .run();
+      await targetDb.prepare('DELETE FROM autopost_jobs WHERE site_id = ?').bind(site.id).run();
+      await targetDb.prepare('DELETE FROM sites WHERE id = ?').bind(site.id).run();
       d1Deleted = true;
     } catch {
       // ignore
@@ -1118,8 +1286,12 @@ function assembleMediaFromD1Row(row: Record<string, unknown>): SiteMediaAsset | 
 export async function syncMediaToCloudflareEdge(
   asset: SiteMediaAsset
 ): Promise<CloudMediaSyncResult> {
-  const { r2, kv, db } = await getCloudflareBindings();
-  const cloudRequired = Boolean(r2 || kv || db);
+  const bindings = await getCloudflareBindings();
+  const { r2, kv } = bindings;
+  const d1 = resolveBindingsD1(bindings);
+  const mediaPair = getMediaDbPair(d1);
+  const db = mediaPair.primary;
+  const cloudRequired = Boolean(r2 || kv || hasAnyBoundD1(d1));
   let d1Synced = false;
   let kvSynced = false;
 
@@ -1183,6 +1355,32 @@ export async function syncMediaToCloudflareEdge(
         )
         .run();
       d1Synced = runResult?.success !== false;
+
+      // Sync normalized `media_shares` table so SQL-filtered hydration includes "Shared With Me"
+      if (d1Synced) {
+        try {
+          await db
+            .prepare('DELETE FROM media_shares WHERE media_id = ?')
+            .bind(normalizedAsset.id)
+            .run();
+          const seenEmails = new Set<string>();
+          for (const entry of normalizedAsset.sharedWith ?? []) {
+            const sharedEmail = (entry?.email || '').trim().toLowerCase();
+            if (!sharedEmail || sharedEmail === normalizedAsset.ownerEmail || seenEmails.has(sharedEmail)) {
+              continue;
+            }
+            seenEmails.add(sharedEmail);
+            await db
+              .prepare(
+                'INSERT OR IGNORE INTO media_shares (media_id, shared_email) VALUES (?, ?)'
+              )
+              .bind(normalizedAsset.id, sharedEmail)
+              .run();
+          }
+        } catch {
+          // Non-fatal in legacy schemas without media_shares
+        }
+      }
     } catch {
       d1Synced = false;
     }
@@ -1212,7 +1410,10 @@ export async function syncMediaToCloudflareD1(asset: SiteMediaAsset): Promise<bo
 
 export async function deleteMediaFromCloudflareD1AndR2(assetId: string): Promise<void> {
   await deleteMediaBinary(assetId);
-  const { kv, db } = await getCloudflareBindings();
+  const bindings = await getCloudflareBindings();
+  const { kv } = bindings;
+  const d1 = resolveBindingsD1(bindings);
+  const mediaPair = getMediaDbPair(d1);
   if (kv) {
     try {
       await kv.delete(`media:${assetId}`);
@@ -1220,10 +1421,20 @@ export async function deleteMediaFromCloudflareD1AndR2(assetId: string): Promise
       // ignore
     }
   }
-  if (db) {
+  const targets: CloudflareD1Like[] = [];
+  if (mediaPair.primary) targets.push(mediaPair.primary);
+  if (mediaPair.fallback && !targets.includes(mediaPair.fallback)) {
+    targets.push(mediaPair.fallback);
+  }
+  for (const targetDb of targets) {
     try {
-      await ensureCloudflareMediaTables(db);
-      await db.prepare('DELETE FROM media_assets WHERE id = ?').bind(assetId).run();
+      await ensureCloudflareMediaTables(targetDb);
+      try {
+        await targetDb.prepare('DELETE FROM media_shares WHERE media_id = ?').bind(assetId).run();
+      } catch {
+        // ignore if legacy schema lacks media_shares
+      }
+      await targetDb.prepare('DELETE FROM media_assets WHERE id = ?').bind(assetId).run();
     } catch {
       // ignore
     }
@@ -1231,15 +1442,19 @@ export async function deleteMediaFromCloudflareD1AndR2(assetId: string): Promise
 }
 
 /**
- * Dual-syncs custom media folders per account to Cloudflare D1 (`media_folders`)
+ * Dual-syncs custom media folders per account to Cloudflare D1 (`BUILDER_MEDIA_DB` -> fallback `BUILDER_DB`)
  * and Cloudflare KV (`media_folders:<ownerEmail>`).
  */
 export async function syncMediaFoldersToCloudflareEdge(
   folders: MediaFolder[],
   ownerEmail: string
 ): Promise<CloudMediaSyncResult> {
-  const { r2, kv, db } = await getCloudflareBindings();
-  const cloudRequired = Boolean(r2 || kv || db);
+  const bindings = await getCloudflareBindings();
+  const { r2, kv } = bindings;
+  const d1 = resolveBindingsD1(bindings);
+  const mediaPair = getMediaDbPair(d1);
+  const db = mediaPair.primary;
+  const cloudRequired = Boolean(r2 || kv || hasAnyBoundD1(d1));
   const normalizedOwner = (ownerEmail || 'owner@vz.gay').trim().toLowerCase();
   const nowIso = new Date().toISOString();
   const normalizedFolders: MediaFolder[] = folders
@@ -1285,14 +1500,14 @@ export async function syncMediaFoldersToCloudflareEdge(
       }
 
       const existingRows = await db
-        .prepare('SELECT id FROM media_folders WHERE owner_email = ?')
+        .prepare('SELECT id FROM media_folders WHERE owner_email = ? COLLATE NOCASE')
         .bind(normalizedOwner)
         .all<{ id: string }>();
 
       for (const row of existingRows.results) {
         if (!keepIds.has(row.id)) {
           await db
-            .prepare('DELETE FROM media_folders WHERE id = ? AND owner_email = ?')
+            .prepare('DELETE FROM media_folders WHERE id = ? AND owner_email = ? COLLATE NOCASE')
             .bind(row.id, normalizedOwner)
             .run();
         }
@@ -1346,7 +1561,10 @@ export async function listAllClaimedHostnames(
     }
   }
 
-  const { kv, db } = await getCloudflareBindings();
+  const bindings = await getCloudflareBindings();
+  const { kv } = bindings;
+  const d1 = resolveBindingsD1(bindings);
+  const siteDbs = getAllUniqueSiteDbs(d1);
 
   if (kv) {
     try {
@@ -1375,7 +1593,7 @@ export async function listAllClaimedHostnames(
     }
   }
 
-  if (db) {
+  for (const db of siteDbs) {
     try {
       await ensureCloudflareSitesColumns(db);
       let rows: Array<{
@@ -1400,9 +1618,10 @@ export async function listAllClaimedHostnames(
         const h = String(row.hostname || '').trim().toLowerCase();
         if (!h) continue;
         if (row.deleted_at) {
-          recycledSet.add(h);
+          if (!activeSet.has(h)) recycledSet.add(h);
         } else {
           // Both 'published' AND 'draft' sites strictly lock their subdomain!
+          recycledSet.delete(h);
           activeSet.add(h);
         }
       }
@@ -1419,7 +1638,7 @@ export async function listAllClaimedHostnames(
 
 /**
  * Resolves whether a hostname is already claimed in Private Draft mode or Recycle Bin hold
- * across Cloudflare D1, KV (`site_claimed:<hostname>`), and local workspace store.
+ * across Cloudflare modular D1 shards + Master DB, KV (`site_claimed:<hostname>`), and local store.
  * Prevents draft or unpublished sites from ever showing as "Unclaimed / Available".
  */
 export async function findClaimedTenantStatusFromEdge(
@@ -1428,9 +1647,12 @@ export async function findClaimedTenantStatusFromEdge(
   const normalized = hostname.trim().toLowerCase();
   if (!normalized) return null;
 
-  const { kv, db } = await getCloudflareBindings();
+  const bindings = await getCloudflareBindings();
+  const { kv } = bindings;
+  const d1 = resolveBindingsD1(bindings);
+  const candidateDbs = getCandidateDbsForHostname(d1, normalized);
 
-  if (db) {
+  for (const db of candidateDbs) {
     try {
       await ensureCloudflareSitesColumns(db);
       let row: { status?: string | null; deleted_at?: string | null } | null = null;
@@ -1450,7 +1672,7 @@ export async function findClaimedTenantStatusFromEdge(
         return row.status === 'published' ? 'published' : 'draft';
       }
     } catch {
-      // Fall through to KV / local store
+      // Fall through to next D1 candidate / KV / local store
     }
   }
 
@@ -1664,18 +1886,79 @@ function mediaTimestampMs(asset: SiteMediaAsset): number {
  * and Recycle Bin items never disappear across isolates or page refreshes.
  */
 export async function hydrateMediaStoreFromEdge(
-  ownerEmail?: string | null
+  ownerEmail?: string | null,
+  baseStore?: WorkspaceStoreData
 ): Promise<WorkspaceStoreData> {
-  const store = readWorkspaceStore();
-  const { kv, db } = await getCloudflareBindings();
-  if (!kv && !db) return store;
+  const store = baseStore ?? readWorkspaceStore();
+  const bindings = await getCloudflareBindings();
+  const { kv } = bindings;
+  const d1 = resolveBindingsD1(bindings);
+  const mediaPair = getMediaDbPair(d1);
+  const mediaDbs: CloudflareD1Like[] = [];
+  if (mediaPair.primary) mediaDbs.push(mediaPair.primary);
+  if (mediaPair.fallback && !mediaDbs.includes(mediaPair.fallback)) {
+    mediaDbs.push(mediaPair.fallback);
+  }
+  if (!kv && mediaDbs.length === 0) return store;
 
   const normalizedOwner = ownerEmail?.trim().toLowerCase() || null;
   let d1ReadOk = false;
   let kvReadOk = false;
 
+  const d1MediaList: SiteMediaAsset[] = [];
+  // Read fallback (`BUILDER_DB`) first, then specialist (`BUILDER_MEDIA_DB`) so specialist wins on equal timestamps
+  for (const targetDb of [...mediaDbs].reverse()) {
+    try {
+      await ensureCloudflareMediaTables(targetDb);
+      if (normalizedOwner) {
+        // 1. Owned assets via composite index `idx_media_owner_created`
+        const ownedRes = await targetDb
+          .prepare(
+            'SELECT id, site_id, owner_email, filename, url, mime_type, original_mime_type, original_bytes, compressed_bytes, asset_kind, visibility, shared_with_json, metadata_json, created_at, deleted_at, purge_at, deleted_by FROM media_assets WHERE owner_email = ? COLLATE NOCASE ORDER BY created_at DESC LIMIT 500'
+          )
+          .bind(normalizedOwner)
+          .all<Record<string, unknown>>();
+        for (const row of ownedRes.results) {
+          const assembled = assembleMediaFromD1Row(row);
+          if (assembled) d1MediaList.push(assembled);
+        }
+
+        // 2. "Shared With Me" assets via indexed `media_shares(shared_email COLLATE NOCASE, media_id)`
+        try {
+          const sharedRes = await targetDb
+            .prepare(
+              'SELECT a.id, a.site_id, a.owner_email, a.filename, a.url, a.mime_type, a.original_mime_type, a.original_bytes, a.compressed_bytes, a.asset_kind, a.visibility, a.shared_with_json, a.metadata_json, a.created_at, a.deleted_at, a.purge_at, a.deleted_by FROM media_assets a INNER JOIN media_shares ms ON ms.media_id = a.id WHERE ms.shared_email = ? COLLATE NOCASE ORDER BY a.created_at DESC LIMIT 200'
+            )
+            .bind(normalizedOwner)
+            .all<Record<string, unknown>>();
+          for (const row of sharedRes.results) {
+            const assembled = assembleMediaFromD1Row(row);
+            if (assembled) d1MediaList.push(assembled);
+          }
+        } catch {
+          // Legacy schema without media_shares — non-fatal
+        }
+      } else {
+        // Unscoped hydration uses `idx_media_created_at`
+        const res = await targetDb
+          .prepare(
+            'SELECT id, site_id, owner_email, filename, url, mime_type, original_mime_type, original_bytes, compressed_bytes, asset_kind, visibility, shared_with_json, metadata_json, created_at, deleted_at, purge_at, deleted_by FROM media_assets ORDER BY created_at DESC LIMIT 500'
+          )
+          .all<Record<string, unknown>>();
+        for (const row of res.results) {
+          const assembled = assembleMediaFromD1Row(row);
+          if (assembled) d1MediaList.push(assembled);
+        }
+      }
+      d1ReadOk = true;
+    } catch {
+      // Non-fatal per DB
+    }
+  }
+
+  // Only fall back to KV fan-out (`kv.list` + up to 200 `kv.get`) when D1 is unavailable or errored
   const kvMediaList: SiteMediaAsset[] = [];
-  if (kv) {
+  if (kv && !d1ReadOk) {
     try {
       const list = await kv.list({ prefix: 'media:', limit: 500 });
       const fetched = await Promise.all(
@@ -1690,25 +1973,6 @@ export async function hydrateMediaStoreFromEdge(
       kvReadOk = true;
     } catch {
       kvReadOk = false;
-    }
-  }
-
-  const d1MediaList: SiteMediaAsset[] = [];
-  if (db) {
-    try {
-      await ensureCloudflareMediaTables(db);
-      const res = await db
-        .prepare(
-          'SELECT id, site_id, owner_email, filename, url, mime_type, original_mime_type, original_bytes, compressed_bytes, asset_kind, visibility, shared_with_json, metadata_json, created_at, deleted_at, purge_at, deleted_by FROM media_assets ORDER BY created_at DESC LIMIT 500'
-        )
-        .all<Record<string, unknown>>();
-      for (const row of res.results) {
-        const assembled = assembleMediaFromD1Row(row);
-        if (assembled) d1MediaList.push(assembled);
-      }
-      d1ReadOk = true;
-    } catch {
-      d1ReadOk = false;
     }
   }
 
@@ -1752,34 +2016,40 @@ export async function hydrateMediaStoreFromEdge(
         )
       : store.media ?? [];
 
-  // Hydrate custom folders (per-owner when ownerEmail is provided)
+  // Hydrate custom folders (per-owner via `idx_media_folders_owner_path` when ownerEmail is provided)
   let nextFolders = store.mediaFolders ?? [];
   if (normalizedOwner) {
-    let d1Folders: MediaFolder[] = [];
+    const folderById = new Map<string, MediaFolder>();
     let d1FolderReadOk = false;
-    if (db) {
+    for (const targetDb of [...mediaDbs].reverse()) {
       try {
-        await ensureCloudflareMediaTables(db);
-        const fRes = await db
+        await ensureCloudflareMediaTables(targetDb);
+        const fRes = await targetDb
           .prepare(
-            'SELECT id, owner_email, name, parent_id, path, created_at, updated_at FROM media_folders WHERE owner_email = ? ORDER BY path ASC LIMIT 200'
+            'SELECT id, owner_email, name, parent_id, path, created_at, updated_at FROM media_folders WHERE owner_email = ? COLLATE NOCASE ORDER BY path ASC LIMIT 200'
           )
           .bind(normalizedOwner)
           .all<Record<string, unknown>>();
-        d1Folders = fRes.results.map((r) => ({
-          id: String(r.id),
-          ownerEmail: String(r.owner_email || normalizedOwner).trim().toLowerCase(),
-          name: String(r.name || 'Folder'),
-          parentId: r.parent_id ? String(r.parent_id) : null,
-          path: normalizeFolderPath(String(r.path || '/')),
-          createdAt: String(r.created_at || new Date().toISOString()),
-          updatedAt: r.updated_at ? String(r.updated_at) : undefined,
-        }));
+        for (const r of fRes.results) {
+          const id = String(r.id);
+          folderById.set(id, {
+            id,
+            ownerEmail: String(r.owner_email || normalizedOwner).trim().toLowerCase(),
+            name: String(r.name || 'Folder'),
+            parentId: r.parent_id ? String(r.parent_id) : null,
+            path: normalizeFolderPath(String(r.path || '/')),
+            createdAt: String(r.created_at || new Date().toISOString()),
+            updatedAt: r.updated_at ? String(r.updated_at) : undefined,
+          });
+        }
         d1FolderReadOk = true;
       } catch {
-        d1FolderReadOk = false;
+        // Non-fatal
       }
     }
+    const d1Folders = Array.from(folderById.values()).sort((a, b) =>
+      a.path.localeCompare(b.path)
+    );
 
     let kvFolderSnap: { folders?: MediaFolder[]; updatedAt?: string } | null = null;
     if (kv) {
@@ -1803,27 +2073,36 @@ export async function hydrateMediaStoreFromEdge(
     } else if (kvFolderSnap && Array.isArray(kvFolderSnap.folders)) {
       nextFolders = kvFolderSnap.folders;
     }
-  } else if (db) {
-    try {
-      await ensureCloudflareMediaTables(db);
-      const fRes = await db
-        .prepare(
-          'SELECT id, owner_email, name, parent_id, path, created_at, updated_at FROM media_folders ORDER BY path ASC LIMIT 200'
-        )
-        .all<Record<string, unknown>>();
-      if (fRes.results.length > 0) {
-        nextFolders = fRes.results.map((r) => ({
-          id: String(r.id),
-          ownerEmail: String(r.owner_email || 'owner@vz.gay').trim().toLowerCase(),
-          name: String(r.name || 'Folder'),
-          parentId: r.parent_id ? String(r.parent_id) : null,
-          path: normalizeFolderPath(String(r.path || '/')),
-          createdAt: String(r.created_at || new Date().toISOString()),
-          updatedAt: r.updated_at ? String(r.updated_at) : undefined,
-        }));
+  } else if (mediaDbs.length > 0) {
+    const folderById = new Map<string, MediaFolder>();
+    for (const targetDb of [...mediaDbs].reverse()) {
+      try {
+        await ensureCloudflareMediaTables(targetDb);
+        const fRes = await targetDb
+          .prepare(
+            'SELECT id, owner_email, name, parent_id, path, created_at, updated_at FROM media_folders ORDER BY path ASC LIMIT 200'
+          )
+          .all<Record<string, unknown>>();
+        for (const r of fRes.results) {
+          const id = String(r.id);
+          folderById.set(id, {
+            id,
+            ownerEmail: String(r.owner_email || 'owner@vz.gay').trim().toLowerCase(),
+            name: String(r.name || 'Folder'),
+            parentId: r.parent_id ? String(r.parent_id) : null,
+            path: normalizeFolderPath(String(r.path || '/')),
+            createdAt: String(r.created_at || new Date().toISOString()),
+            updatedAt: r.updated_at ? String(r.updated_at) : undefined,
+          });
+        }
+      } catch {
+        // Keep default/local folders
       }
-    } catch {
-      // Keep default/local folders
+    }
+    if (folderById.size > 0) {
+      nextFolders = Array.from(folderById.values()).sort((a, b) =>
+        a.path.localeCompare(b.path)
+      );
     }
   }
 
@@ -1837,19 +2116,27 @@ export async function hydrateMediaStoreFromEdge(
 }
 
 /**
- * Fast-path single media lookup by ID across D1 (strongly consistent), KV fallback,
- * and isolate memory/local store for serving /api/media/[id] reliably across isolates.
+ * Fast-path single media lookup by ID across `BUILDER_MEDIA_DB` (primary),
+ * Master `BUILDER_DB` (legacy fallback), KV fallback, and isolate memory/local store.
  */
 export async function findMediaByIdFromEdge(id: string): Promise<SiteMediaAsset | null> {
   const safeId = sanitizeMediaId(id);
   if (!safeId) return null;
 
-  const { kv, db } = await getCloudflareBindings();
+  const bindings = await getCloudflareBindings();
+  const { kv } = bindings;
+  const d1 = resolveBindingsD1(bindings);
+  const mediaPair = getMediaDbPair(d1);
+  const mediaDbs: CloudflareD1Like[] = [];
+  if (mediaPair.primary) mediaDbs.push(mediaPair.primary);
+  if (mediaPair.fallback && !mediaDbs.includes(mediaPair.fallback)) {
+    mediaDbs.push(mediaPair.fallback);
+  }
 
-  if (db) {
+  for (const targetDb of mediaDbs) {
     try {
-      await ensureCloudflareMediaTables(db);
-      const row = await db
+      await ensureCloudflareMediaTables(targetDb);
+      const row = await targetDb
         .prepare(
           'SELECT id, site_id, owner_email, filename, url, mime_type, original_mime_type, original_bytes, compressed_bytes, asset_kind, visibility, shared_with_json, metadata_json, created_at, deleted_at, purge_at, deleted_by FROM media_assets WHERE id = ?'
         )
@@ -1860,7 +2147,7 @@ export async function findMediaByIdFromEdge(id: string): Promise<SiteMediaAsset 
         if (assembled) return assembled;
       }
     } catch {
-      // Fall through to KV / local store
+      // Fall through to fallback D1 / KV / local store
     }
   }
 
@@ -1878,16 +2165,19 @@ export async function findMediaByIdFromEdge(id: string): Promise<SiteMediaAsset 
 }
 
 /**
- * Hydrates workspace sites, media assets, and custom folders from Cloudflare D1 (BUILDER_DB)
- * and KV (TENANT_ROUTING_KV) into the current Worker isolate so sites & assets remain
- * consistent across GET /api/sites, /api/media/*, /api/trash, SSR, and /preview/[host].
+ * Hydrates workspace sites, media assets, and custom folders from Cloudflare modular 6-D1
+ * (`BUILDER_STUDIO_DB`, `BUILDER_BLOG_DB`, `BUILDER_BUSINESS_DB`, `BUILDER_MEDIA_DB`, + Master `BUILDER_DB`)
+ * and KV (`TENANT_ROUTING_KV`) into the current Worker isolate.
  */
 export async function hydrateWorkspaceStoreFromEdge(
   ownerEmail?: string | null
 ): Promise<WorkspaceStoreData> {
   const store = readWorkspaceStore();
-  const { kv, db } = await getCloudflareBindings();
-  if (!kv && !db) return store;
+  const bindings = await getCloudflareBindings();
+  const { kv } = bindings;
+  const d1 = resolveBindingsD1(bindings);
+  const siteDbs = getAllUniqueSiteDbs(d1);
+  if (!kv && siteDbs.length === 0) return store;
 
   const byId = new Map<string, SiteProject>();
   const byHost = new Map<string, string>();
@@ -1915,36 +2205,80 @@ export async function hydrateWorkspaceStoreFromEdge(
     }
   };
 
-  if (db) {
+  const normalizedOwner = ownerEmail?.trim().toLowerCase() || null;
+  let d1SiteReadOk = false;
+
+  // Query Master DB first, then specialist shards so specialist rows win ties on equal timestamps
+  const orderedSiteDbs = [...siteDbs].reverse();
+  for (const db of orderedSiteDbs) {
     try {
       await ensureCloudflareSitesColumns(db);
       let rows: Record<string, unknown>[] = [];
-      try {
-        const res = await db
-          .prepare(
-            'SELECT id, name, service, account_mode, slug, root_domain, hostname, status, owner_email, seo_title, seo_description, theme_json, blocks_json, payload_json, webhook_enabled, rss_enabled, monthly_views, created_at, updated_at, published_at, deleted_at, purge_at, deleted_by FROM sites ORDER BY updated_at DESC LIMIT 200'
-          )
-          .all<Record<string, unknown>>();
-        rows = res.results;
-      } catch {
-        const res = await db
-          .prepare(
-            'SELECT id, name, service, account_mode, slug, root_domain, hostname, status, owner_email, seo_title, seo_description, theme_json, blocks_json, webhook_enabled, rss_enabled, monthly_views, created_at, updated_at, published_at FROM sites ORDER BY updated_at DESC LIMIT 200'
-          )
-          .all<Record<string, unknown>>();
-        rows = res.results;
+      if (normalizedOwner) {
+        // 1. Owner's own sites via `idx_sites_owner_email_updated`
+        try {
+          const res = await db
+            .prepare(
+              'SELECT id, name, service, account_mode, slug, root_domain, hostname, status, owner_email, seo_title, seo_description, theme_json, blocks_json, payload_json, webhook_enabled, rss_enabled, monthly_views, created_at, updated_at, published_at, deleted_at, purge_at, deleted_by FROM sites WHERE owner_email = ? COLLATE NOCASE ORDER BY updated_at DESC LIMIT 200'
+            )
+            .bind(normalizedOwner)
+            .all<Record<string, unknown>>();
+          rows = res.results;
+        } catch {
+          const res = await db
+            .prepare(
+              'SELECT id, name, service, account_mode, slug, root_domain, hostname, status, owner_email, seo_title, seo_description, theme_json, blocks_json, webhook_enabled, rss_enabled, monthly_views, created_at, updated_at, published_at FROM sites WHERE owner_email = ? COLLATE NOCASE ORDER BY updated_at DESC LIMIT 200'
+            )
+            .bind(normalizedOwner)
+            .all<Record<string, unknown>>();
+          rows = res.results;
+        }
+
+        // 2. Collaborator & incoming ownership transfer sites via `idx_site_access_member_email`
+        try {
+          const memberRes = await db
+            .prepare(
+              'SELECT s.id, s.name, s.service, s.account_mode, s.slug, s.root_domain, s.hostname, s.status, s.owner_email, s.seo_title, s.seo_description, s.theme_json, s.blocks_json, s.payload_json, s.webhook_enabled, s.rss_enabled, s.monthly_views, s.created_at, s.updated_at, s.published_at, s.deleted_at, s.purge_at, s.deleted_by FROM sites s INNER JOIN site_access_members m ON m.site_id = s.id WHERE m.member_email = ? COLLATE NOCASE ORDER BY s.updated_at DESC LIMIT 100'
+            )
+            .bind(normalizedOwner)
+            .all<Record<string, unknown>>();
+          if (memberRes.results.length > 0) {
+            rows = [...rows, ...memberRes.results];
+          }
+        } catch {
+          // Legacy schema without site_access_members — non-fatal
+        }
+      } else {
+        // Unscoped hydration uses `idx_sites_updated_at`
+        try {
+          const res = await db
+            .prepare(
+              'SELECT id, name, service, account_mode, slug, root_domain, hostname, status, owner_email, seo_title, seo_description, theme_json, blocks_json, payload_json, webhook_enabled, rss_enabled, monthly_views, created_at, updated_at, published_at, deleted_at, purge_at, deleted_by FROM sites ORDER BY updated_at DESC LIMIT 200'
+            )
+            .all<Record<string, unknown>>();
+          rows = res.results;
+        } catch {
+          const res = await db
+            .prepare(
+              'SELECT id, name, service, account_mode, slug, root_domain, hostname, status, owner_email, seo_title, seo_description, theme_json, blocks_json, webhook_enabled, rss_enabled, monthly_views, created_at, updated_at, published_at FROM sites ORDER BY updated_at DESC LIMIT 200'
+            )
+            .all<Record<string, unknown>>();
+          rows = res.results;
+        }
       }
 
+      d1SiteReadOk = true;
       for (const row of rows) {
         const assembled = await assembleSiteFromD1Row(db, row);
         mergeSite(assembled);
       }
     } catch {
-      // Non-fatal if D1 table is still uninitialized
+      // Non-fatal if D1 shard is still uninitialized
     }
   }
 
-  if (kv) {
+  // Skip unscoped KV fan-out (up to 60 KV reads) when strongly consistent D1 succeeded for a scoped owner
+  if (kv && (!d1SiteReadOk || !normalizedOwner)) {
     try {
       const list = await kv.list({ prefix: 'site:', limit: 200 });
       await Promise.all(
@@ -1966,14 +2300,14 @@ export async function hydrateWorkspaceStoreFromEdge(
     sites: mergedSites,
   };
   globalThis.__vzBuilderMemoryStore = cloneStore(withSites);
-  return hydrateMediaStoreFromEdge(ownerEmail);
+  return hydrateMediaStoreFromEdge(ownerEmail, withSites);
 }
 
 /**
  * Strongly-consistent edge-aware lookup by hostname for /preview/[host], /api/og,
- * /api/site-icon, and /api/tenant/[host]. Reads D1 (strongly consistent) AND KV
- * and always prefers the freshest updatedAt snapshot so newly published articles
- * appear immediately without waiting for Cloudflare KV's 60s edge cache TTL.
+ * /api/site-icon, and /api/tenant/[host]. Probes the service's specialist D1 shard first,
+ * falls back to Master `BUILDER_DB` (for legacy unmigrated sites), and compares with KV
+ * so the freshest `updatedAt` snapshot always wins.
  */
 export async function findSiteByHostnameFromEdge(
   hostname: string,
@@ -1983,10 +2317,13 @@ export async function findSiteByHostnameFromEdge(
   if (!normalized) return null;
   const allowDrafts = options.includeDrafts === true;
 
-  const { kv, db } = await getCloudflareBindings();
+  const bindings = await getCloudflareBindings();
+  const { kv } = bindings;
+  const d1 = resolveBindingsD1(bindings);
+  const candidateDbs = getCandidateDbsForHostname(d1, normalized);
 
   let d1Site: SiteProject | null = null;
-  if (db) {
+  for (const db of candidateDbs) {
     try {
       await ensureCloudflareSitesColumns(db);
       let row: Record<string, unknown> | null = null;
@@ -2006,10 +2343,11 @@ export async function findSiteByHostnameFromEdge(
           .first<Record<string, unknown>>();
       }
       if (row) {
-        d1Site = await assembleSiteFromD1Row(db, row);
+        const assembled = await assembleSiteFromD1Row(db, row);
+        d1Site = pickNewestSiteCandidate(d1Site, assembled);
       }
     } catch {
-      // Fall through to KV / local store
+      // Fall through to next D1 shard / KV / local store
     }
   }
 
@@ -2060,31 +2398,236 @@ export async function findSiteByHostnameFromEdge(
 }
 
 /**
- * Updates owner_email for site-scoped media assets in Cloudflare D1 when
- * a site ownership transfer opts to include attached site media.
+ * Updates owner_email for site-scoped media assets in Cloudflare D1 (`BUILDER_MEDIA_DB`
+ * + fallback `BUILDER_DB`) when a site ownership transfer opts to include attached media.
  */
 export async function syncTransferredMediaOwnerToCloudflareEdge(
   mediaIds: string[],
   newOwnerEmail: string
 ): Promise<{ d1Updated: number }> {
   if (!mediaIds.length) return { d1Updated: 0 };
-  const { db } = await getCloudflareBindings();
-  if (!db) return { d1Updated: 0 };
+  const bindings = await getCloudflareBindings();
+  const d1 = resolveBindingsD1(bindings);
+  const mediaPair = getMediaDbPair(d1);
+  const targets: CloudflareD1Like[] = [];
+  if (mediaPair.primary) targets.push(mediaPair.primary);
+  if (mediaPair.fallback && !targets.includes(mediaPair.fallback)) {
+    targets.push(mediaPair.fallback);
+  }
+  if (targets.length === 0) return { d1Updated: 0 };
 
   const cleanOwner = newOwnerEmail.trim().toLowerCase();
   let d1Updated = 0;
   for (const id of mediaIds.slice(0, 500)) {
-    try {
-      await db
-        .prepare('UPDATE media_assets SET owner_email = ? WHERE id = ?')
-        .bind(cleanOwner, id)
-        .run();
-      d1Updated += 1;
-    } catch {
-      // Non-fatal in preview or read-only schemas
+    let updatedAny = false;
+    for (const targetDb of targets) {
+      try {
+        await ensureCloudflareMediaTables(targetDb);
+        await targetDb
+          .prepare('UPDATE media_assets SET owner_email = ? WHERE id = ?')
+          .bind(cleanOwner, id)
+          .run();
+        updatedAny = true;
+      } catch {
+        // Non-fatal in preview or read-only schemas
+      }
     }
+    if (updatedAny) d1Updated += 1;
   }
   return { d1Updated };
+}
+
+/**
+ * Persists a user's legal consent record to `BUILDER_MODERATION_DB` (fallback `BUILDER_DB`)
+ * using Auto-DDL, ensuring EULA/ToS consent survives cold starts across Workers isolates.
+ */
+export async function saveLegalConsentToCloudflareEdge(
+  record: LegalConsentRecord
+): Promise<{ d1Synced: boolean }> {
+  const bindings = await getCloudflareBindings();
+  const d1 = resolveBindingsD1(bindings);
+  const modPair = getModerationDbPair(d1);
+  if (!modPair.primary) return { d1Synced: false };
+  try {
+    await ensureModerationShardSchema(modPair.primary);
+    await modPair.primary
+      .prepare(
+        `INSERT INTO legal_consents (
+          email, legal_version, accepted_terms, accepted_privacy, accepted_at, source
+        ) VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(email) DO UPDATE SET
+          legal_version = excluded.legal_version,
+          accepted_terms = excluded.accepted_terms,
+          accepted_privacy = excluded.accepted_privacy,
+          accepted_at = excluded.accepted_at,
+          source = excluded.source`
+      )
+      .bind(
+        record.email.trim().toLowerCase(),
+        record.legalVersion,
+        record.acceptedTerms ? 1 : 0,
+        record.acceptedPrivacy ? 1 : 0,
+        record.acceptedAt,
+        record.source
+      )
+      .run();
+    return { d1Synced: true };
+  } catch {
+    return { d1Synced: false };
+  }
+}
+
+export async function findLegalConsentFromCloudflareEdge(
+  email: string,
+  requiredVersion: string
+): Promise<LegalConsentRecord | null> {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail) return null;
+  const bindings = await getCloudflareBindings();
+  const d1 = resolveBindingsD1(bindings);
+  const modPair = getModerationDbPair(d1);
+  const targets: CloudflareD1Like[] = [];
+  if (modPair.primary) targets.push(modPair.primary);
+  if (modPair.fallback && !targets.includes(modPair.fallback)) {
+    targets.push(modPair.fallback);
+  }
+  for (const targetDb of targets) {
+    try {
+      await ensureModerationShardSchema(targetDb);
+      const row = await targetDb
+        .prepare(
+          'SELECT email, legal_version, accepted_terms, accepted_privacy, accepted_at, source FROM legal_consents WHERE email = ? AND legal_version = ?'
+        )
+        .bind(cleanEmail, requiredVersion)
+        .first<Record<string, unknown>>();
+      if (row && Number(row.accepted_terms) === 1 && Number(row.accepted_privacy) === 1) {
+        return {
+          email: String(row.email || cleanEmail),
+          legalVersion: String(row.legal_version || requiredVersion),
+          acceptedTerms: true,
+          acceptedPrivacy: true,
+          acceptedAt: String(row.accepted_at || new Date().toISOString()),
+          source:
+            row.source === 'sso_onboarding' ? 'sso_onboarding' : 'create_site',
+        };
+      }
+    } catch {
+      // Fall through to fallback D1 / local store
+    }
+  }
+  return null;
+}
+
+/**
+ * Appends a structured site audit log entry into `BUILDER_MODERATION_DB` (fallback `BUILDER_DB`).
+ */
+export async function saveAuditLogToCloudflareEdge(
+  entry: AutoPostLog
+): Promise<{ d1Synced: boolean }> {
+  const bindings = await getCloudflareBindings();
+  const d1 = resolveBindingsD1(bindings);
+  const modPair = getModerationDbPair(d1);
+  if (!modPair.primary) return { d1Synced: false };
+  try {
+    await ensureModerationShardSchema(modPair.primary);
+    await modPair.primary
+      .prepare(
+        `INSERT OR REPLACE INTO site_audit_logs (
+          id, job_id, site_id, site_hostname, site_name, trigger_type, outcome, action_type, action_label, actor_email, message, executed_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        entry.id,
+        entry.jobId ?? null,
+        entry.siteId,
+        entry.siteHostname,
+        entry.siteName ?? null,
+        entry.trigger,
+        entry.outcome,
+        entry.actionType ?? null,
+        entry.actionLabel ?? null,
+        entry.actorEmail ?? null,
+        entry.message,
+        entry.executedAt
+      )
+      .run();
+    return { d1Synced: true };
+  } catch {
+    return { d1Synced: false };
+  }
+}
+
+export async function listAuditLogsFromCloudflareEdge(
+  limit: number = 150
+): Promise<AutoPostLog[]> {
+  const bindings = await getCloudflareBindings();
+  const d1 = resolveBindingsD1(bindings);
+  const modPair = getModerationDbPair(d1);
+  const targets: CloudflareD1Like[] = [];
+  if (modPair.primary) targets.push(modPair.primary);
+  if (modPair.fallback && !targets.includes(modPair.fallback)) {
+    targets.push(modPair.fallback);
+  }
+  if (targets.length === 0) return [];
+
+  const safeLimit = Math.max(1, Math.min(250, Math.floor(limit)));
+  const byId = new Map<string, AutoPostLog>();
+  for (const targetDb of [...targets].reverse()) {
+    try {
+      await ensureModerationShardSchema(targetDb);
+      const res = await targetDb
+        .prepare(
+          'SELECT id, job_id, site_id, site_hostname, site_name, trigger_type, outcome, action_type, action_label, actor_email, message, executed_at FROM site_audit_logs ORDER BY executed_at DESC LIMIT ?'
+        )
+        .bind(safeLimit)
+        .all<Record<string, unknown>>();
+      for (const row of res.results) {
+        const id = String(row.id || '').trim();
+        if (!id) continue;
+        byId.set(id, {
+          id,
+          jobId: typeof row.job_id === 'string' && row.job_id ? row.job_id : null,
+          siteId: String(row.site_id || ''),
+          siteHostname: String(row.site_hostname || ''),
+          siteName:
+            typeof row.site_name === 'string' && row.site_name
+              ? row.site_name
+              : undefined,
+          trigger:
+            row.trigger_type === 'cron' ||
+            row.trigger_type === 'manual_run' ||
+            row.trigger_type === 'webhook' ||
+            row.trigger_type === 'studio' ||
+            row.trigger_type === 'dashboard'
+              ? row.trigger_type
+              : 'studio',
+          outcome:
+            row.outcome === 'skipped' || row.outcome === 'error'
+              ? row.outcome
+              : 'success',
+          actionType:
+            typeof row.action_type === 'string' && row.action_type
+              ? (row.action_type as AutoPostLog['actionType'])
+              : undefined,
+          actionLabel:
+            typeof row.action_label === 'string' && row.action_label
+              ? row.action_label
+              : undefined,
+          actorEmail:
+            typeof row.actor_email === 'string' && row.actor_email
+              ? row.actor_email
+              : undefined,
+          message: String(row.message || ''),
+          executedAt: String(row.executed_at || new Date().toISOString()),
+        });
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+  return Array.from(byId.values())
+    .sort((a, b) => b.executedAt.localeCompare(a.executedAt))
+    .slice(0, safeLimit);
 }
 
 function sanitizeCowArchiveFileName(archiveKey: string): string {

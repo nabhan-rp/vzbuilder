@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { resolveRequestActor } from '@/lib/auth0ServerAuth';
-import { hydrateWorkspaceStoreFromEdge } from '@/lib/serverStore';
-import type { SiteProject } from '@/lib/types';
+import {
+  hydrateWorkspaceStoreFromEdge,
+  listAuditLogsFromCloudflareEdge,
+} from '@/lib/serverStore';
+import type { AutoPostLog, SiteProject } from '@/lib/types';
 
 function canActorViewSite(site: SiteProject, email: string): boolean {
   const normalized = email.trim().toLowerCase();
@@ -23,7 +26,10 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const store = await hydrateWorkspaceStoreFromEdge(actor.email);
+  const [store, d1Logs] = await Promise.all([
+    hydrateWorkspaceStoreFromEdge(actor.email),
+    listAuditLogsFromCloudflareEdge(150),
+  ]);
   const actorEmail = actor.email.trim().toLowerCase();
 
   const allowedSiteIds = new Set(
@@ -33,7 +39,16 @@ export async function GET(req: NextRequest) {
     ).map((s) => s.id)
   );
 
-  const scopedLogs = store.logs
+  const mergedById = new Map<string, AutoPostLog>();
+  for (const entry of store.logs) {
+    mergedById.set(entry.id, entry);
+  }
+  for (const entry of d1Logs) {
+    mergedById.set(entry.id, entry);
+  }
+
+  const scopedLogs = Array.from(mergedById.values())
+    .sort((a, b) => b.executedAt.localeCompare(a.executedAt))
     .filter((entry) => {
       if (actor.isLocalPreviewFallback) return true;
       if (allowedSiteIds.has(entry.siteId)) return true;

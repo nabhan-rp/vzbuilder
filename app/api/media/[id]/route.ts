@@ -9,6 +9,7 @@ import {
 import {
   deleteMediaFromCloudflareD1AndR2,
   findMediaByIdFromEdge,
+  getPublicMediaDeliveryUrl,
   hydrateMediaStoreFromEdge,
   hydrateWorkspaceStoreFromEdge,
   readMediaBinary,
@@ -92,6 +93,22 @@ export async function GET(
         { error: 'Akses ditolak. Aset media ini bersifat privat milik pengguna lain.' },
         { status: 403, headers: { 'Cache-Control': 'private, no-store' } }
       );
+    }
+
+    // Optional R2 Custom Domain CDN offload ONLY for explicitly `public_site` assets
+    // (private & shared assets always stream strictly through this authenticated route).
+    const wantsDirectStream = req.nextUrl.searchParams.get('direct') === '1';
+    if (!wantsDirectStream && assetRecord.visibility === 'public_site' && !isSoftDeleted(assetRecord)) {
+      const deliveryUrl = await getPublicMediaDeliveryUrl(assetRecord.id, 'public_site');
+      if (deliveryUrl.startsWith('https://')) {
+        return NextResponse.redirect(deliveryUrl, {
+          status: 302,
+          headers: {
+            'Cache-Control': 'public, max-age=3600',
+            'X-VZ-Media-Delivery': 'r2-cdn',
+          },
+        });
+      }
     }
 
     const media = await readMediaBinary(id);
