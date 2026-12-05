@@ -33,6 +33,10 @@ crons = ["*/5 * * * *"]
 enabled = true
 head_sampling_rate = 1
 
+# Cloudflare Workers Paid — CPU time allocation per request (30,000 ms / 30 seconds)
+[limits]
+cpu_ms = 30000
+
 [vars]
 APP_BUILDER_DOMAIN = "builder.vz.gay"
 APP_BUSINESS_DOMAIN = "business.vz.gay"

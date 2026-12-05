@@ -191,7 +191,7 @@ export default function CodeStudioZipModal({
         ...(getAuthHeaders ? await getAuthHeaders() : {}),
       };
       const controller = new AbortController();
-      const timeoutHandle = window.setTimeout(() => controller.abort(), 28_000);
+      const timeoutHandle = window.setTimeout(() => controller.abort(), 120_000);
       const res = await fetch(`/api/sites/${encodeURIComponent(site.id)}/build-export`, {
         method: 'POST',
         headers,
@@ -209,12 +209,8 @@ export default function CodeStudioZipModal({
           error?: string;
           hint?: string;
         };
-        const isCpuTimeout = res.status === 502 || res.status === 503 || res.status === 504;
         throw new Error(
-          errPayload.error ||
-            (isCpuTimeout
-              ? `Server Workers mengalami batas waktu CPU (${res.status} / error 1102/1182). Gunakan paket Cloudflare Workers Paid (CPU time 30s–5 menit) atau klik opsi Browser ZIP di atas.`
-              : `Server build gagal (${res.status}).`)
+          errPayload.error || `Server build gagal (${res.status}). Silakan coba lagi atau gunakan unduhan Browser ZIP.`
         );
       }
 
@@ -241,7 +237,7 @@ export default function CodeStudioZipModal({
       setExportFeedback({
         kind: 'error',
         text: isAbort
-          ? 'Permintaan server build melewati batas waktu. Pada Cloudflare Workers Free, CPU limit ketat (error 1102/1182) — gunakan Cloudflare Workers Paid (30s–5 menit) atau klik unduhan Browser ZIP.'
+          ? 'Permintaan server build melewati batas waktu tunggu (120 detik). Silakan ulangi atau gunakan opsi unduhan Browser ZIP.'
           : err instanceof Error
             ? err.message
             : 'Gagal menjalankan server build terisolasi.',
@@ -292,7 +288,7 @@ export default function CodeStudioZipModal({
     setImportBusy(true);
     try {
       const incoming: IncomingTransferFile[] = [];
-      for (const file of files.slice(0, 60)) {
+      for (const file of files.slice(0, 250)) {
         const text = await file.text();
         if (text.includes('\0')) continue;
         const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
@@ -703,12 +699,6 @@ export default function CodeStudioZipModal({
               )}
 
               <div className={`rounded-xl border px-4 py-3 text-[11px] space-y-1 ${cardCls} ${mutedCls}`}>
-                <p>
-                  <strong className={isDark ? 'text-slate-200' : 'text-slate-800'}>
-                    Catatan Performa Cloudflare Workers:
-                  </strong>{' '}
-                  Opsi Server Build telah dirancang ringan; bila suatu saat situs Anda sangat besar dan mengalami timeout / error 1102 atau 1182 di Workers Free, fitur ini otomatis lebih optimal pada <strong>Workers Paid (CPU time 30 detik – 5 menit)</strong>, dan Anda selalu bisa menggunakan opsi Browser ZIP kapan saja tanpa batas CPU server.
-                </p>
                 <p>
                   <strong className={isDark ? 'text-slate-200' : 'text-slate-800'}>
                     Unduh File 1-per-1 &amp; Backup .vzbk:

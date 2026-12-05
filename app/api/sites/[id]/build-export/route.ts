@@ -144,7 +144,7 @@ export async function POST(
     return NextResponse.json(
       {
         error: detail,
-        hint: 'Jika terjadi batas CPU Workers (mis. error 1102/1182 pada paket Free), gunakan unduhan Browser ZIP atau upgrade ke Cloudflare Workers Paid (CPU time 30s–5 menit).',
+        hint: 'Pastikan struktur berkas situs valid atau gunakan opsi unduhan Browser ZIP.',
       },
       { status: 500, headers: { 'Cache-Control': 'no-store' } }
     );
