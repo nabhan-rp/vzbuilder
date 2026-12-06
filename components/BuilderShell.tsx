@@ -1532,6 +1532,25 @@ export function BuilderShell({
                 mediaSyncEpochRef.current += 1;
                 setMediaFolders(nextFolders);
               }}
+              onFolderDeleted={({ deletedFolderPath, folders: nextFolders, trashedAssetIds }) => {
+                mediaSyncEpochRef.current += 1;
+                setMediaFolders(nextFolders);
+                if (trashedAssetIds.length > 0) {
+                  const trashedSet = new Set(trashedAssetIds);
+                  setMedia((prev) => {
+                    const next = prev.filter((m) => !trashedSet.has(m.id));
+                    setStorageSummary(computeAccountStorageUsage(next));
+                    return next;
+                  });
+                  setTrashedCount((prev) => prev + trashedAssetIds.length);
+                }
+                void refreshAccountMediaAndTrash();
+                showToast(
+                  trashedAssetIds.length > 0
+                    ? `Folder ${deletedFolderPath || ''} dihapus di semua perangkat. ${trashedAssetIds.length} file dipindahkan ke Recycle Bin (14 hari).`
+                    : `Folder ${deletedFolderPath || ''} dihapus di semua perangkat.`
+                );
+              }}
             />
           )}
 
@@ -1583,6 +1602,25 @@ export function BuilderShell({
               onFoldersChanged={(nextFolders) => {
                 mediaSyncEpochRef.current += 1;
                 setMediaFolders(nextFolders);
+              }}
+              onFolderDeleted={({ deletedFolderPath, folders: nextFolders, trashedAssetIds }) => {
+                mediaSyncEpochRef.current += 1;
+                setMediaFolders(nextFolders);
+                if (trashedAssetIds.length > 0) {
+                  const trashedSet = new Set(trashedAssetIds);
+                  setMedia((prev) => {
+                    const next = prev.filter((m) => !trashedSet.has(m.id));
+                    setStorageSummary(computeAccountStorageUsage(next));
+                    return next;
+                  });
+                  setTrashedCount((prev) => prev + trashedAssetIds.length);
+                }
+                void refreshAccountMediaAndTrash();
+                showToast(
+                  trashedAssetIds.length > 0
+                    ? `Folder ${deletedFolderPath || ''} dihapus di semua perangkat. ${trashedAssetIds.length} file dipindahkan ke Recycle Bin (14 hari).`
+                    : `Folder ${deletedFolderPath || ''} dihapus di semua perangkat.`
+                );
               }}
               onChangeSite={handleSiteDraftChange}
               onSaveSite={handleSaveSite}

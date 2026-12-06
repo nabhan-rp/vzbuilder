@@ -131,6 +131,12 @@ interface VisualBuilderProps {
   onMediaUpdated: (asset: SiteMediaAsset) => void;
   onMediaDeleted: (mediaId: string) => void;
   onFoldersChanged: (folders: MediaFolder[]) => void;
+  onFolderDeleted?: (payload: {
+    deletedFolderPath: string;
+    folders: MediaFolder[];
+    removedFolderIds: string[];
+    trashedAssetIds: string[];
+  }) => void;
   onChangeSite: (updated: SiteProject) => void;
   onSaveSite: (
     updated: SiteProject,
@@ -519,6 +525,7 @@ export function VisualBuilder({
   onMediaUpdated,
   onMediaDeleted,
   onFoldersChanged,
+  onFolderDeleted,
   onChangeSite,
   onSaveSite,
   onSchedulePost,
@@ -2938,6 +2945,7 @@ export function VisualBuilder({
             onMediaUpdated={onMediaUpdated}
             onMediaDeleted={onMediaDeleted}
             onFoldersChanged={onFoldersChanged}
+            onFolderDeleted={onFolderDeleted}
             attachLabel={
               selectedBlock
                 ? lang === 'id'

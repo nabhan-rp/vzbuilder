@@ -431,6 +431,13 @@ export function SharedEditorView({ shareToken, auth0Config }: SharedEditorViewPr
         }
         onMediaDeleted={(id) => setMedia((prev) => prev.filter((m) => m.id !== id))}
         onFoldersChanged={(next) => setFolders(next)}
+        onFolderDeleted={({ folders: nextFolders, trashedAssetIds }) => {
+          setFolders(nextFolders);
+          if (trashedAssetIds.length > 0) {
+            const trashedSet = new Set(trashedAssetIds);
+            setMedia((prev) => prev.filter((m) => !trashedSet.has(m.id)));
+          }
+        }}
         onChangeSite={(updated) => setSite(updated)}
         onSaveSite={handleSaveSharedSite}
         onSchedulePost={() =>

@@ -158,7 +158,7 @@ export default async function HomePage({
     const session = await verifyMediaSessionFromCookieHeader(cookieHeader, hostHeader);
     if (session?.email) {
       const callerEmail = session.email.trim().toLowerCase();
-      const rawStore = await hydrateWorkspaceStoreFromEdge();
+      const rawStore = await hydrateWorkspaceStoreFromEdge(callerEmail);
       const scopedSites = rawStore.sites.filter(
         (s) => !s.deletedAt && canActorViewSiteSsr(s, callerEmail)
       );

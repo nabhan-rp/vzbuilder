@@ -171,6 +171,7 @@ export interface MediaFolder {
   parentId: string | null;
   path: string; // e.g. "/Brand/Logo"
   ownerEmail?: string;
+  isSystemBuiltIn?: boolean;
   createdAt: string;
   updatedAt?: string;
 }

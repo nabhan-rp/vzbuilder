@@ -552,6 +552,7 @@ export function createInitialWorkspaceStore(): WorkspaceStoreData {
         name: 'Brand',
         parentId: null,
         path: '/Brand',
+        isSystemBuiltIn: true,
         createdAt: '2026-11-20T08:00:00.000Z',
       },
       {
@@ -559,6 +560,7 @@ export function createInitialWorkspaceStore(): WorkspaceStoreData {
         name: 'Produk',
         parentId: null,
         path: '/Produk',
+        isSystemBuiltIn: true,
         createdAt: '2026-11-20T08:05:00.000Z',
       },
       {
@@ -566,6 +568,7 @@ export function createInitialWorkspaceStore(): WorkspaceStoreData {
         name: 'Artikel',
         parentId: null,
         path: '/Artikel',
+        isSystemBuiltIn: true,
         createdAt: '2026-11-20T08:10:00.000Z',
       },
     ],

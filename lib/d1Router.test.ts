@@ -34,15 +34,22 @@ import {
   saveAuditLogToCloudflareEdge,
   saveLegalConsentToCloudflareEdge,
   setCloudflareBindingsOverrideForTests,
+  syncMediaFoldersToCloudflareEdge,
   syncMediaToCloudflareEdge,
   syncSiteToCloudflareEdge,
 } from './serverStore';
+import {
+  buildCascadeFolderDeletionPlan,
+  ensureBuiltInMediaFolders,
+  isImmutableBuiltInMediaFolder,
+  isReservedBuiltInFolderPath,
+} from './mediaManager';
 import {
   deleteAbuseReportRecord,
   listAbuseReportRecords,
   saveAbuseReportRecord,
 } from './abuseStore';
-import type { SiteMediaAsset, SiteProject } from './types';
+import type { MediaFolder, SiteMediaAsset, SiteProject } from './types';
 
 interface InMemoryD1Mock extends D1DatabaseLike {
   readonly name: string;
@@ -1110,6 +1117,176 @@ test('Real SQLite E2E: SQL owner_email filtering isolates tenants while preservi
     resetIsolateMemoryStoreForTests();
     masterRaw.close();
     studioRaw.close();
+    mediaRaw.close();
+  }
+});
+
+test('Media Folders: built-in folders (/Artikel, /Brand, /Produk) are strictly immutable while user folders cascade delete across primary D1, fallback D1, and KV', async () => {
+  const { d1: masterD1, raw: masterRaw } = await createRealSqliteD1Adapter();
+  const { d1: mediaD1, raw: mediaRaw } = await createRealSqliteD1Adapter();
+  const kvMap = new Map<string, string>();
+  const mockKv = {
+    async get(key: string, type?: string) {
+      const val = kvMap.get(key) ?? null;
+      if (val && type === 'json') return JSON.parse(val);
+      return val;
+    },
+    async put(key: string, value: string) {
+      kvMap.set(key, value);
+    },
+    async delete(key: string) {
+      kvMap.delete(key);
+    },
+    async list(opts?: { prefix?: string; limit?: number }) {
+      const prefix = opts?.prefix ?? '';
+      return {
+        keys: Array.from(kvMap.keys())
+          .filter((k) => k.startsWith(prefix))
+          .slice(0, opts?.limit ?? 100)
+          .map((name) => ({ name })),
+      };
+    },
+  };
+
+  try {
+    resetIsolateMemoryStoreForTests();
+    setCloudflareBindingsOverrideForTests({
+      r2: null,
+      kv: mockKv,
+      db: masterD1,
+      d1: {
+        master: masterD1,
+        studio: null,
+        blog: null,
+        business: null,
+        media: mediaD1,
+        moderation: null,
+      },
+    });
+
+    const owner = 'nabhan@vz.gay';
+
+    // 1. Built-in immutability checks
+    const seeded = ensureBuiltInMediaFolders([], owner);
+    assert.equal(seeded.length, 3);
+    for (const f of seeded) {
+      assert.equal(isImmutableBuiltInMediaFolder(f), true);
+      assert.equal(f.isSystemBuiltIn, true);
+    }
+    assert.equal(isReservedBuiltInFolderPath('/produk'), true);
+    assert.equal(isReservedBuiltInFolderPath('/Brand/'), true);
+    assert.equal(isReservedBuiltInFolderPath('/Produk/kambing'), false);
+
+    // 2. User-created nested folders (even under built-in /Produk!) are mutable & cascade-deletable
+    const userChild: MediaFolder = {
+      id: 'fld_kambing',
+      name: 'kambing',
+      parentId: 'fld_produk',
+      path: '/Produk/kambing',
+      ownerEmail: owner,
+      createdAt: '2026-12-05T10:00:00.000Z',
+    };
+    const userGrandchild: MediaFolder = {
+      id: 'fld_kambing_etawa',
+      name: 'etawa',
+      parentId: 'fld_kambing',
+      path: '/Produk/kambing/etawa',
+      ownerEmail: owner,
+      createdAt: '2026-12-05T10:01:00.000Z',
+    };
+    const allFolders = ensureBuiltInMediaFolders([...seeded, userChild, userGrandchild], owner);
+
+    // Built-in folder deletion plan is strictly marked immutable
+    const immutablePlan = buildCascadeFolderDeletionPlan(allFolders, [], 'fld_produk', owner);
+    assert.equal(immutablePlan?.isImmutable, true);
+
+    // Cascade plan counts subfolders + active owned assets (ignoring already-trashed assets)
+    const sampleMedia: SiteMediaAsset[] = [
+      {
+        id: 'med_kambing_1',
+        siteId: 'site_1',
+        ownerEmail: owner,
+        filename: 'etawa.webp',
+        url: '/api/media/med_kambing_1',
+        mimeType: 'image/webp',
+        originalMimeType: 'image/png',
+        originalBytes: 1000,
+        compressedBytes: 300,
+        width: 400,
+        height: 400,
+        preset: 'standard',
+        folderId: 'fld_kambing_etawa',
+        folderPath: '/Produk/kambing/etawa',
+        createdAt: '2026-12-05T10:02:00.000Z',
+      },
+      {
+        id: 'med_kambing_trashed',
+        siteId: 'site_1',
+        ownerEmail: owner,
+        filename: 'sudah-hapus.webp',
+        url: '/api/media/med_kambing_trashed',
+        mimeType: 'image/webp',
+        originalMimeType: 'image/png',
+        originalBytes: 1000,
+        compressedBytes: 300,
+        width: 400,
+        height: 400,
+        preset: 'standard',
+        folderId: 'fld_kambing',
+        folderPath: '/Produk/kambing',
+        deletedAt: '2026-12-05T10:03:00.000Z',
+        createdAt: '2026-12-05T10:02:00.000Z',
+      },
+    ];
+    const deletePlan = buildCascadeFolderDeletionPlan(allFolders, sampleMedia, 'fld_kambing', owner);
+    assert.ok(deletePlan);
+    assert.equal(deletePlan.isImmutable, false);
+    assert.equal(deletePlan.affectedSubfolders.length, 1);
+    assert.equal(deletePlan.affectedSubfolders[0].id, 'fld_kambing_etawa');
+    assert.equal(deletePlan.affectedAssets.length, 1);
+    assert.equal(deletePlan.affectedAssets[0].id, 'med_kambing_1');
+
+    // 3. Simulate legacy ghost row in Master DB + primary Media DB, then delete on Device A
+    await syncMediaFoldersToCloudflareEdge(allFolders, owner);
+    assert.equal(
+      masterRaw.query('SELECT id FROM media_folders WHERE id = ?').all('fld_kambing').length,
+      1
+    );
+    assert.equal(
+      mediaRaw.query('SELECT id FROM media_folders WHERE id = ?').all('fld_kambing').length,
+      1
+    );
+
+    const remainingAfterDelete = allFolders.filter(
+      (f) => !deletePlan.removedFolderIds.has(f.id)
+    );
+    const delSync = await syncMediaFoldersToCloudflareEdge(remainingAfterDelete, owner);
+    assert.equal(delSync.d1Synced, true);
+    assert.equal(delSync.kvSynced, true);
+
+    // Deleted folders must be wiped from BOTH primary Media DB AND legacy Master DB
+    assert.equal(
+      mediaRaw.query('SELECT id FROM media_folders WHERE id = ?').all('fld_kambing').length,
+      0
+    );
+    assert.equal(
+      masterRaw.query('SELECT id FROM media_folders WHERE id = ?').all('fld_kambing').length,
+      0
+    );
+    assert.equal(
+      masterRaw.query('SELECT id FROM media_folders WHERE id = ?').all('fld_kambing_etawa').length,
+      0
+    );
+
+    // 4. Device B cold hydration sees NO deleted folders while all 3 built-in folders remain intact
+    resetIsolateMemoryStoreForTests();
+    const deviceB = await hydrateMediaStoreFromEdge(owner);
+    const paths = (deviceB.mediaFolders ?? []).map((f) => f.path).sort();
+    assert.deepEqual(paths, ['/Artikel', '/Brand', '/Produk']);
+  } finally {
+    setCloudflareBindingsOverrideForTests(null);
+    resetIsolateMemoryStoreForTests();
+    masterRaw.close();
     mediaRaw.close();
   }
 });

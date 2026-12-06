@@ -37,7 +37,10 @@ import {
   sanitizeSvgContent,
 } from '@/lib/imageCompressor';
 import {
+  buildCascadeFolderDeletionPlan,
   computeSha256HexFromBytes,
+  ensureBuiltInMediaFolders,
+  isImmutableBuiltInMediaFolder,
   normalizeFolderPath,
 } from '@/lib/mediaManager';
 import { computeAccountStorageUsage } from '@/lib/recycleBin';
@@ -82,6 +85,12 @@ interface MediaLibraryPanelProps {
   onMediaUpdated?: (asset: SiteMediaAsset) => void;
   onMediaDeleted: (mediaId: string) => void;
   onFoldersChanged: (folders: MediaFolder[]) => void;
+  onFolderDeleted?: (payload: {
+    deletedFolderPath: string;
+    folders: MediaFolder[];
+    removedFolderIds: string[];
+    trashedAssetIds: string[];
+  }) => void;
   onAttachImage?: (url: string, label: string) => void;
   attachLabel?: string;
   mode?: 'workspace' | 'site-picker';
@@ -106,6 +115,7 @@ export function MediaLibraryPanel({
   onMediaUpdated,
   onMediaDeleted,
   onFoldersChanged,
+  onFolderDeleted,
   onAttachImage,
   attachLabel,
   mode = 'site-picker',
@@ -131,6 +141,10 @@ export function MediaLibraryPanel({
   // Soft-delete Cancel/Yes confirmation state
   const [deleteTarget, setDeleteTarget] = useState<SiteMediaAsset | null>(null);
   const [deletingBusy, setDeletingBusy] = useState(false);
+
+  // Folder Yes/No confirmation state
+  const [pendingDeleteFolderId, setPendingDeleteFolderId] = useState<string | null>(null);
+  const [deletingFolderBusy, setDeletingFolderBusy] = useState(false);
 
   // Asset Sharing modal state
   const [shareTarget, setShareTarget] = useState<SiteMediaAsset | null>(null);
@@ -244,23 +258,73 @@ export function MediaLibraryPanel({
     }
   };
 
-  const handleDeleteFolder = async (folderId: string) => {
+  const displayFolders = useMemo(
+    () => ensureBuiltInMediaFolders(folders, actorEmail),
+    [folders, actorEmail]
+  );
+
+  const pendingFolderPlan = useMemo(
+    () =>
+      pendingDeleteFolderId
+        ? buildCascadeFolderDeletionPlan(displayFolders, media, pendingDeleteFolderId)
+        : null,
+    [displayFolders, media, pendingDeleteFolderId]
+  );
+
+  const confirmDeleteFolder = async (folderId: string) => {
     setErrorMsg(null);
-    const authHeaders = getAuthHeaders ? await getAuthHeaders() : {};
-    const res = await fetch(`/api/media/folders?id=${encodeURIComponent(folderId)}`, {
-      method: 'DELETE',
-      headers: authHeaders,
-    });
-    const data = (await res.json()) as { folders?: MediaFolder[]; error?: string };
-    if (res.ok && data.folders) {
-      onFoldersChanged(data.folders);
-      if (selectedFolderKey === folderId) {
-        setSelectedFolderKey('all');
+    setDeletingFolderBusy(true);
+    try {
+      const authHeaders = getAuthHeaders ? await getAuthHeaders() : {};
+      const res = await fetch(`/api/media/folders?id=${encodeURIComponent(folderId)}`, {
+        method: 'DELETE',
+        headers: authHeaders,
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      const data = (await res.json()) as {
+        deleted?: boolean;
+        deletedFolderPath?: string;
+        removedFolderIds?: string[];
+        trashedAssetIds?: string[];
+        folders?: MediaFolder[];
+        error?: string;
+      };
+      if (res.ok && data.folders) {
+        const removedSet = new Set(data.removedFolderIds ?? [folderId]);
+        const trashedIds = data.trashedAssetIds ?? [];
+        if (removedSet.has(selectedFolderKey)) {
+          setSelectedFolderKey('all');
+        }
+        if (onFolderDeleted) {
+          onFolderDeleted({
+            deletedFolderPath: data.deletedFolderPath ?? '',
+            folders: data.folders,
+            removedFolderIds: data.removedFolderIds ?? [folderId],
+            trashedAssetIds: trashedIds,
+          });
+        } else {
+          onFoldersChanged(data.folders);
+          for (const tid of trashedIds) {
+            onMediaDeleted(tid);
+          }
+        }
+        setPendingDeleteFolderId(null);
+      } else {
+        setErrorMsg(
+          data.error ?? (lang === 'id' ? 'Gagal menghapus folder.' : 'Failed to delete folder.')
+        );
+        setPendingDeleteFolderId(null);
       }
-    } else {
+    } catch {
       setErrorMsg(
-        data.error ?? (lang === 'id' ? 'Gagal menghapus folder.' : 'Failed to delete folder.')
+        lang === 'id'
+          ? 'Gagal terhubung ke server saat menghapus folder.'
+          : 'Failed to reach server while deleting folder.'
       );
+      setPendingDeleteFolderId(null);
+    } finally {
+      setDeletingFolderBusy(false);
     }
   };
 
@@ -780,9 +844,10 @@ export function MediaLibraryPanel({
                 </span>
               </button>
 
-              {folders.map((folder) => {
+              {displayFolders.map((folder) => {
                 const count = media.filter((m) => m.folderId === folder.id).length;
                 const active = selectedFolderKey === folder.id;
+                const isBuiltIn = isImmutableBuiltInMediaFolder(folder);
                 return (
                   <div
                     key={folder.id}
@@ -803,14 +868,29 @@ export function MediaLibraryPanel({
                       </span>
                       <span className="font-mono text-[11px] tabular-nums shrink-0">{count}</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleDeleteFolder(folder.id)}
-                      aria-label={`Hapus folder ${folder.path}`}
-                      className="p-1 rounded text-slate-400 hover:text-red-500 cursor-pointer shrink-0"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                    </button>
+                    {isBuiltIn ? (
+                      <span
+                        title={
+                          lang === 'id'
+                            ? 'Folder bawaan terkunci penuh (tidak dapat dihapus/diubah nama)'
+                            : 'Built-in system folder (immutable)'
+                        }
+                        aria-label={`Folder bawaan ${folder.path} terkunci`}
+                        className="p-1 text-slate-400 dark:text-slate-500 shrink-0"
+                      >
+                        <Lock className="w-3 h-3" />
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        data-testid={`delete-folder-${folder.id}`}
+                        onClick={() => setPendingDeleteFolderId(folder.id)}
+                        aria-label={`Hapus folder ${folder.path}`}
+                        className="p-1 rounded text-slate-400 hover:text-red-500 cursor-pointer shrink-0"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    )}
                   </div>
                 );
               })}
@@ -839,7 +919,7 @@ export function MediaLibraryPanel({
                 className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-[11px] font-mono text-slate-700 dark:text-slate-300"
               >
                 <option value="">{lang === 'id' ? 'Induk: / (Root)' : 'Parent: / (Root)'}</option>
-                {folders.map((f) => (
+                {displayFolders.map((f) => (
                   <option key={f.id} value={f.id}>
                     Induk: {f.path}
                   </option>
@@ -1366,6 +1446,82 @@ export function MediaLibraryPanel({
         busy={deletingBusy}
         onCancel={() => setDeleteTarget(null)}
         onConfirm={() => void confirmSoftDeleteAsset()}
+      />
+
+      {/* Yes/No Confirmation Modal for Deleting User-Created Media Folder */}
+      <ConfirmDialog
+        isOpen={Boolean(pendingFolderPlan && !pendingFolderPlan.isImmutable)}
+        tone="danger"
+        title={
+          lang === 'id'
+            ? 'Hapus Folder Aset?'
+            : 'Delete Asset Folder?'
+        }
+        description={
+          lang === 'id'
+            ? `Folder "${pendingFolderPlan?.targetFolder.path ?? ''}" akan dihapus dari semua perangkat. Seluruh file aset di dalam folder (dan subfoldernya) akan dipindahkan ke Recycle Bin selama 14 hari.`
+            : `Folder "${pendingFolderPlan?.targetFolder.path ?? ''}" will be removed across all devices. Any assets inside this folder (and its subfolders) will be moved to the 14-day Recycle Bin.`
+        }
+        details={
+          pendingFolderPlan ? (
+            <div className="rounded-xl border border-slate-200 dark:border-[#232732] bg-[#FAFAFA] dark:bg-[#0B0D11] p-3.5 space-y-2 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-500 dark:text-slate-400">
+                  {lang === 'id' ? 'Target folder' : 'Target folder'}
+                </span>
+                <span className="font-mono font-semibold text-slate-900 dark:text-white truncate max-w-[240px]">
+                  {pendingFolderPlan.targetFolder.path}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-500 dark:text-slate-400">
+                  {lang === 'id' ? 'Subfolder terdampak' : 'Affected subfolders'}
+                </span>
+                <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                  {pendingFolderPlan.affectedSubfolders.length}
+                </span>
+              </div>
+              {pendingFolderPlan.affectedSubfolders.length > 0 && (
+                <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                  {pendingFolderPlan.affectedSubfolders
+                    .slice(0, 3)
+                    .map((sf) => sf.path)
+                    .join(' · ')}
+                  {pendingFolderPlan.affectedSubfolders.length > 3
+                    ? ` (+${pendingFolderPlan.affectedSubfolders.length - 3})`
+                    : ''}
+                </div>
+              )}
+              <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-200 dark:border-[#232732]">
+                <span className="text-slate-500 dark:text-slate-400">
+                  {lang === 'id'
+                    ? 'File ke Recycle Bin (14 hari)'
+                    : 'Files moved to Recycle Bin (14d)'}
+                </span>
+                <span
+                  className={`font-mono font-semibold tabular-nums ${
+                    pendingFolderPlan.affectedAssets.length > 0
+                      ? 'text-amber-600 dark:text-amber-400'
+                      : 'text-slate-900 dark:text-white'
+                  }`}
+                >
+                  {pendingFolderPlan.affectedAssets.length} file
+                </span>
+              </div>
+            </div>
+          ) : null
+        }
+        confirmLabel={lang === 'id' ? 'Ya, Hapus Folder' : 'Yes, Delete Folder'}
+        cancelLabel={lang === 'id' ? 'Tidak, Batal' : 'No, Cancel'}
+        busy={deletingFolderBusy}
+        onCancel={() => {
+          if (!deletingFolderBusy) setPendingDeleteFolderId(null);
+        }}
+        onConfirm={() => {
+          if (pendingFolderPlan && !pendingFolderPlan.isImmutable) {
+            void confirmDeleteFolder(pendingFolderPlan.targetFolder.id);
+          }
+        }}
       />
 
       {/* Asset Sharing & Isolation Modal */}

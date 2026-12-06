@@ -1,10 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { resolveRequestActor } from '@/lib/auth0ServerAuth';
 import {
+  buildCascadeFolderDeletionPlan,
   buildChildFolderPath,
+  ensureBuiltInMediaFolders,
+  isImmutableBuiltInMediaFolder,
+  isReservedBuiltInFolderPath,
   normalizeFolderPath,
   sanitizeFolderName,
 } from '@/lib/mediaManager';
+import { buildSoftDeleteMetadata } from '@/lib/recycleBin';
 import {
   hydrateMediaStoreFromEdge,
   syncMediaFoldersToCloudflareEdge,
@@ -24,8 +29,9 @@ export async function GET(req: NextRequest) {
 
   const ownerEmail = actor.email.trim().toLowerCase();
   const store = await hydrateMediaStoreFromEdge(ownerEmail);
+  const folders = ensureBuiltInMediaFolders(store.mediaFolders ?? [], ownerEmail);
   return NextResponse.json(
-    { folders: store.mediaFolders ?? [] },
+    { folders },
     { headers: { 'Cache-Control': 'no-store' } }
   );
 }
@@ -51,7 +57,7 @@ export async function POST(req: NextRequest) {
 
     const ownerEmail = actor.email.trim().toLowerCase();
     const store = await hydrateMediaStoreFromEdge(ownerEmail);
-    const folders = store.mediaFolders ?? [];
+    const folders = ensureBuiltInMediaFolders(store.mediaFolders ?? [], ownerEmail);
     const parentId =
       typeof body.parentId === 'string' && body.parentId.trim()
         ? body.parentId.trim()
@@ -65,6 +71,14 @@ export async function POST(req: NextRequest) {
     }
 
     const nextPath = buildChildFolderPath(parent?.path ?? '/', cleanName);
+    if (isReservedBuiltInFolderPath(nextPath)) {
+      return NextResponse.json(
+        {
+          error: `Folder "${nextPath}" merupakan folder bawaan sistem yang sudah tersedia dan terkunci.`,
+        },
+        { status: 409 }
+      );
+    }
     const exists = folders.some(
       (f) => normalizeFolderPath(f.path).toLowerCase() === nextPath.toLowerCase()
     );
@@ -82,13 +96,12 @@ export async function POST(req: NextRequest) {
       parentId: parent ? parent.id : null,
       path: nextPath,
       ownerEmail,
+      isSystemBuiltIn: false,
       createdAt: nowIso,
       updatedAt: nowIso,
     };
 
-    const nextFolders = [...folders, created].sort((a, b) =>
-      a.path.localeCompare(b.path)
-    );
+    const nextFolders = ensureBuiltInMediaFolders([...folders, created], ownerEmail);
 
     const syncResult = await syncMediaFoldersToCloudflareEdge(nextFolders, ownerEmail);
     if (syncResult.cloudRequired && !syncResult.persisted) {
@@ -129,10 +142,19 @@ export async function PATCH(req: NextRequest) {
 
     const ownerEmail = actor.email.trim().toLowerCase();
     const store = await hydrateMediaStoreFromEdge(ownerEmail);
-    const folders = store.mediaFolders ?? [];
+    const folders = ensureBuiltInMediaFolders(store.mediaFolders ?? [], ownerEmail);
     const target = folders.find((f) => f.id === id);
     if (!target) {
       return NextResponse.json({ error: 'Folder tidak ditemukan.' }, { status: 404 });
+    }
+
+    if (isImmutableBuiltInMediaFolder(target)) {
+      return NextResponse.json(
+        {
+          error: `Folder bawaan (${target.path}) terkunci penuh dan tidak dapat diubah namanya.`,
+        },
+        { status: 403 }
+      );
     }
 
     const parent = target.parentId
@@ -140,6 +162,13 @@ export async function PATCH(req: NextRequest) {
       : null;
     const oldPath = normalizeFolderPath(target.path);
     const newPath = buildChildFolderPath(parent?.path ?? '/', cleanName);
+
+    if (isReservedBuiltInFolderPath(newPath)) {
+      return NextResponse.json(
+        { error: `Nama "${newPath}" bertabrakan dengan folder bawaan sistem.` },
+        { status: 409 }
+      );
+    }
 
     const conflict = folders.some(
       (f) => f.id !== id && normalizeFolderPath(f.path).toLowerCase() === newPath.toLowerCase()
@@ -152,20 +181,31 @@ export async function PATCH(req: NextRequest) {
     }
 
     const nowIso = new Date().toISOString();
-    const nextFolders = folders.map((f) => {
-      if (f.id === id) {
-        return { ...f, name: cleanName, path: newPath, ownerEmail, updatedAt: nowIso };
-      }
-      if (f.path.startsWith(`${oldPath}/`)) {
-        return {
-          ...f,
-          path: `${newPath}${f.path.slice(oldPath.length)}`,
-          ownerEmail,
-          updatedAt: nowIso,
-        };
-      }
-      return f;
-    });
+    const nextFolders = ensureBuiltInMediaFolders(
+      folders.map((f) => {
+        if (f.id === id) {
+          return {
+            ...f,
+            name: cleanName,
+            path: newPath,
+            ownerEmail,
+            isSystemBuiltIn: false,
+            updatedAt: nowIso,
+          };
+        }
+        if (f.path.startsWith(`${oldPath}/`)) {
+          return {
+            ...f,
+            path: `${newPath}${f.path.slice(oldPath.length)}`,
+            ownerEmail,
+            isSystemBuiltIn: false,
+            updatedAt: nowIso,
+          };
+        }
+        return f;
+      }),
+      ownerEmail
+    );
 
     const syncResult = await syncMediaFoldersToCloudflareEdge(nextFolders, ownerEmail);
     if (syncResult.cloudRequired && !syncResult.persisted) {
@@ -222,20 +262,30 @@ export async function DELETE(req: NextRequest) {
 
   const ownerEmail = actor.email.trim().toLowerCase();
   const store = await hydrateMediaStoreFromEdge(ownerEmail);
-  const folders = store.mediaFolders ?? [];
-  const target = folders.find((f) => f.id === id);
-  if (!target) {
+  const folders = ensureBuiltInMediaFolders(store.mediaFolders ?? [], ownerEmail);
+  const plan = buildCascadeFolderDeletionPlan(
+    folders,
+    store.media ?? [],
+    id,
+    ownerEmail
+  );
+  if (!plan) {
     return NextResponse.json({ error: 'Folder tidak ditemukan.' }, { status: 404 });
   }
 
-  const targetPath = normalizeFolderPath(target.path);
-  const removedIds = new Set(
-    folders
-      .filter((f) => f.id === id || f.path.startsWith(`${targetPath}/`))
-      .map((f) => f.id)
-  );
+  if (plan.isImmutable) {
+    return NextResponse.json(
+      {
+        error: `Folder bawaan (${plan.targetFolder.path}) terkunci penuh dan tidak dapat dihapus.`,
+      },
+      { status: 403 }
+    );
+  }
 
-  const nextFolders = folders.filter((f) => !removedIds.has(f.id));
+  const nextFolders = ensureBuiltInMediaFolders(
+    folders.filter((f) => !plan.removedFolderIds.has(f.id)),
+    ownerEmail
+  );
   const syncResult = await syncMediaFoldersToCloudflareEdge(nextFolders, ownerEmail);
   if (syncResult.cloudRequired && !syncResult.persisted) {
     return NextResponse.json(
@@ -245,20 +295,48 @@ export async function DELETE(req: NextRequest) {
   }
 
   const nowIso = new Date().toISOString();
-  const movedAssets: NonNullable<typeof store.media> = [];
-  store.mediaFolders = nextFolders;
-  // Safely move any assets owned by caller from removed folders back to root '/' instead of deleting them
-  store.media = (store.media ?? []).map((asset) => {
-    const assetOwner = (asset.ownerEmail || 'owner@vz.gay').trim().toLowerCase();
-    if (assetOwner === ownerEmail && asset.folderId && removedIds.has(asset.folderId)) {
-      const moved = { ...asset, folderId: null, folderPath: '/', updatedAt: nowIso };
-      movedAssets.push(moved);
-      return moved;
-    }
-    return asset;
+  const affectedAssetIds = new Set(plan.affectedAssets.map((a) => a.id));
+  const trashedAssets: NonNullable<typeof store.media> = [];
+
+  // Move all affected assets inside deleted folder + subfolders to 14-day Recycle Bin
+  // and clear folderId/folderPath to '/' so future restore never points to a deleted folder.
+  const nextMedia = (store.media ?? []).map((asset) => {
+    if (!affectedAssetIds.has(asset.id)) return asset;
+    const softDelete = buildSoftDeleteMetadata(ownerEmail);
+    const trashedAsset = {
+      ...asset,
+      ...softDelete,
+      folderId: null,
+      folderPath: '/',
+      updatedAt: nowIso,
+    };
+    trashedAssets.push(trashedAsset);
+    return trashedAsset;
   });
 
-  await Promise.all(movedAssets.map((a) => syncMediaToCloudflareEdge(a)));
+  if (trashedAssets.length > 0) {
+    const mediaSyncResults = await Promise.all(
+      trashedAssets.map((a) => syncMediaToCloudflareEdge(a))
+    );
+    if (mediaSyncResults.some((r) => r.cloudRequired && !r.persisted)) {
+      return NextResponse.json(
+        { error: 'Gagal memindahkan aset folder ke Recycle Bin di database cloud.' },
+        { status: 503 }
+      );
+    }
+  }
+
+  store.mediaFolders = nextFolders;
+  store.media = nextMedia;
   writeWorkspaceStore(store);
-  return NextResponse.json({ deleted: true, id, folders: store.mediaFolders });
+
+  return NextResponse.json({
+    deleted: true,
+    id,
+    deletedFolderPath: plan.targetFolder.path,
+    removedFolderIds: Array.from(plan.removedFolderIds),
+    trashedAssetIds: trashedAssets.map((a) => a.id),
+    trashedCount: trashedAssets.length,
+    folders: store.mediaFolders,
+  });
 }

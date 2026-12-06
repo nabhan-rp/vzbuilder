@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { AlertTriangle, Trash2, X } from 'lucide-react';
 import { validateEmptyTrashConfirmation } from '@/lib/recycleBin';
 
@@ -18,6 +18,7 @@ interface ConfirmDialogProps {
   requiredTypedPhrase?: string;
   typedPromptLabel?: string;
   busy?: boolean;
+  details?: ReactNode;
   onConfirm: (typedPhrase?: string) => void;
   onCancel: () => void;
 }
@@ -32,6 +33,7 @@ export function ConfirmDialog({
   requiredTypedPhrase,
   typedPromptLabel,
   busy = false,
+  details,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
@@ -91,6 +93,8 @@ export function ConfirmDialog({
               <X className="w-4 h-4" />
             </button>
           </div>
+
+          {details}
 
           {isTypedMode && requiredTypedPhrase && (
             <div className="p-3.5 rounded-xl bg-red-50/70 dark:bg-red-950/25 border border-red-200 dark:border-red-900/50 space-y-2.5">

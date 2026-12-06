@@ -23,7 +23,10 @@ import {
   DEFAULT_BLOG_FIXED_CAP_FALLBACK,
   LEGACY_BLOG_DAILY_FAIR_USE_LIMIT,
 } from './domainRules';
-import { normalizeFolderPath } from './mediaManager';
+import {
+  ensureBuiltInMediaFolders,
+  normalizeFolderPath,
+} from './mediaManager';
 import { isEligibleForAutoPurge } from './recycleBin';
 import { createInitialWorkspaceStore } from './seedData';
 import type {
@@ -1453,69 +1456,79 @@ export async function syncMediaFoldersToCloudflareEdge(
   const { r2, kv } = bindings;
   const d1 = resolveBindingsD1(bindings);
   const mediaPair = getMediaDbPair(d1);
-  const db = mediaPair.primary;
+  const targetDbs: CloudflareD1Like[] = [];
+  if (mediaPair.primary) targetDbs.push(mediaPair.primary);
+  if (mediaPair.fallback && !targetDbs.includes(mediaPair.fallback)) {
+    targetDbs.push(mediaPair.fallback);
+  }
   const cloudRequired = Boolean(r2 || kv || hasAnyBoundD1(d1));
   const normalizedOwner = (ownerEmail || 'owner@vz.gay').trim().toLowerCase();
   const nowIso = new Date().toISOString();
-  const normalizedFolders: MediaFolder[] = folders
+  const normalizedFolders: MediaFolder[] = ensureBuiltInMediaFolders(folders, normalizedOwner)
     .map((f) => ({
       ...f,
       ownerEmail: normalizedOwner,
       path: normalizeFolderPath(f.path),
-      updatedAt: f.updatedAt || nowIso,
+      updatedAt: f.isSystemBuiltIn ? nowIso : f.updatedAt || nowIso,
     }))
     .sort((a, b) => a.path.localeCompare(b.path));
 
   let d1Synced = false;
   let kvSynced = false;
 
-  if (db) {
-    try {
-      await ensureCloudflareMediaTables(db);
-      const keepIds = new Set(normalizedFolders.map((f) => f.id));
-
-      for (const folder of normalizedFolders) {
-        await db
-          .prepare(
-            `INSERT INTO media_folders (
-              id, owner_email, name, parent_id, path, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(id) DO UPDATE SET
-              owner_email = excluded.owner_email,
-              name = excluded.name,
-              parent_id = excluded.parent_id,
-              path = excluded.path,
-              updated_at = excluded.updated_at`
-          )
-          .bind(
-            folder.id,
-            normalizedOwner,
-            folder.name,
-            folder.parentId ?? null,
-            folder.path,
-            folder.createdAt || nowIso,
-            folder.updatedAt || nowIso
-          )
-          .run();
-      }
-
-      const existingRows = await db
-        .prepare('SELECT id FROM media_folders WHERE owner_email = ? COLLATE NOCASE')
-        .bind(normalizedOwner)
-        .all<{ id: string }>();
-
-      for (const row of existingRows.results) {
-        if (!keepIds.has(row.id)) {
-          await db
-            .prepare('DELETE FROM media_folders WHERE id = ? AND owner_email = ? COLLATE NOCASE')
-            .bind(row.id, normalizedOwner)
+  if (targetDbs.length > 0) {
+    const keepIds = new Set(normalizedFolders.map((f) => f.id));
+    for (let idx = 0; idx < targetDbs.length; idx += 1) {
+      const targetDb = targetDbs[idx];
+      try {
+        await ensureCloudflareMediaTables(targetDb);
+        for (const folder of normalizedFolders) {
+          await targetDb
+            .prepare(
+              `INSERT INTO media_folders (
+                id, owner_email, name, parent_id, path, created_at, updated_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(id) DO UPDATE SET
+                owner_email = excluded.owner_email,
+                name = excluded.name,
+                parent_id = excluded.parent_id,
+                path = excluded.path,
+                updated_at = excluded.updated_at`
+            )
+            .bind(
+              folder.id,
+              normalizedOwner,
+              folder.name,
+              folder.parentId ?? null,
+              folder.path,
+              folder.createdAt || nowIso,
+              folder.updatedAt || nowIso
+            )
             .run();
         }
-      }
 
-      d1Synced = true;
-    } catch {
-      d1Synced = false;
+        const existingRows = await targetDb
+          .prepare('SELECT id FROM media_folders WHERE owner_email = ? COLLATE NOCASE')
+          .bind(normalizedOwner)
+          .all<{ id: string }>();
+
+        for (const row of existingRows.results) {
+          if (!keepIds.has(row.id)) {
+            await targetDb
+              .prepare('DELETE FROM media_folders WHERE id = ? AND owner_email = ? COLLATE NOCASE')
+              .bind(row.id, normalizedOwner)
+              .run();
+          }
+        }
+
+        if (idx === 0) {
+          d1Synced = true;
+        }
+      } catch {
+        if (idx === 0) {
+          d1Synced = false;
+        }
+      }
     }
   }
 
@@ -2016,12 +2029,18 @@ export async function hydrateMediaStoreFromEdge(
         )
       : store.media ?? [];
 
-  // Hydrate custom folders (per-owner via `idx_media_folders_owner_path` when ownerEmail is provided)
-  let nextFolders = store.mediaFolders ?? [];
+  // Hydrate custom + immutable built-in folders (per-owner via `idx_media_folders_owner_path`)
+  let nextFolders = ensureBuiltInMediaFolders(store.mediaFolders ?? [], normalizedOwner ?? undefined);
   if (normalizedOwner) {
-    const folderById = new Map<string, MediaFolder>();
-    let d1FolderReadOk = false;
-    for (const targetDb of [...mediaDbs].reverse()) {
+    const primaryFolderById = new Map<string, MediaFolder>();
+    const fallbackFolderById = new Map<string, MediaFolder>();
+    let primaryReadOk = false;
+    let fallbackReadOk = false;
+
+    const readFoldersFromDb = async (
+      targetDb: CloudflareD1Like,
+      dest: Map<string, MediaFolder>
+    ): Promise<boolean> => {
       try {
         await ensureCloudflareMediaTables(targetDb);
         const fRes = await targetDb
@@ -2031,10 +2050,12 @@ export async function hydrateMediaStoreFromEdge(
           .bind(normalizedOwner)
           .all<Record<string, unknown>>();
         for (const r of fRes.results) {
+          const rowOwner = String(r.owner_email || normalizedOwner).trim().toLowerCase();
+          if (rowOwner !== normalizedOwner) continue;
           const id = String(r.id);
-          folderById.set(id, {
+          dest.set(id, {
             id,
-            ownerEmail: String(r.owner_email || normalizedOwner).trim().toLowerCase(),
+            ownerEmail: rowOwner,
             name: String(r.name || 'Folder'),
             parentId: r.parent_id ? String(r.parent_id) : null,
             path: normalizeFolderPath(String(r.path || '/')),
@@ -2042,14 +2063,35 @@ export async function hydrateMediaStoreFromEdge(
             updatedAt: r.updated_at ? String(r.updated_at) : undefined,
           });
         }
-        d1FolderReadOk = true;
+        return true;
       } catch {
-        // Non-fatal
+        return false;
       }
+    };
+
+    if (mediaPair.primary) {
+      primaryReadOk = await readFoldersFromDb(mediaPair.primary, primaryFolderById);
     }
-    const d1Folders = Array.from(folderById.values()).sort((a, b) =>
-      a.path.localeCompare(b.path)
-    );
+    if (mediaPair.fallback && mediaPair.fallback !== mediaPair.primary) {
+      fallbackReadOk = await readFoldersFromDb(mediaPair.fallback, fallbackFolderById);
+    }
+
+    const d1FolderReadOk = primaryReadOk || fallbackReadOk;
+    // When primary D1 already holds rows for this owner, do NOT resurrect stale fallback rows
+    const d1FoldersRaw: MediaFolder[] =
+      primaryReadOk && primaryFolderById.size > 0
+        ? Array.from(primaryFolderById.values())
+        : Array.from(
+            new Map<string, MediaFolder>([
+              ...fallbackFolderById.entries(),
+              ...primaryFolderById.entries(),
+            ]).values()
+          );
+
+    const d1MaxUpdatedMs = d1FoldersRaw.reduce((max, f) => {
+      const ts = Date.parse(f.updatedAt || f.createdAt || '1970-01-01');
+      return Number.isFinite(ts) && ts > max ? ts : max;
+    }, 0);
 
     let kvFolderSnap: { folders?: MediaFolder[]; updatedAt?: string } | null = null;
     if (kv) {
@@ -2068,10 +2110,16 @@ export async function hydrateMediaStoreFromEdge(
       }
     }
 
-    if (d1FolderReadOk && d1Folders.length > 0) {
-      nextFolders = d1Folders;
-    } else if (kvFolderSnap && Array.isArray(kvFolderSnap.folders)) {
-      nextFolders = kvFolderSnap.folders;
+    const kvUpdatedMs = kvFolderSnap?.updatedAt ? Date.parse(kvFolderSnap.updatedAt) : 0;
+    const kvIsStrictlyNewer =
+      Boolean(kvFolderSnap && Array.isArray(kvFolderSnap.folders)) &&
+      Number.isFinite(kvUpdatedMs) &&
+      kvUpdatedMs > d1MaxUpdatedMs;
+
+    if (kvFolderSnap && Array.isArray(kvFolderSnap.folders) && (!d1FolderReadOk || kvIsStrictlyNewer || d1FoldersRaw.length === 0)) {
+      nextFolders = ensureBuiltInMediaFolders(kvFolderSnap.folders, normalizedOwner);
+    } else if (d1FolderReadOk) {
+      nextFolders = ensureBuiltInMediaFolders(d1FoldersRaw, normalizedOwner);
     }
   } else if (mediaDbs.length > 0) {
     const folderById = new Map<string, MediaFolder>();
@@ -2100,9 +2148,7 @@ export async function hydrateMediaStoreFromEdge(
       }
     }
     if (folderById.size > 0) {
-      nextFolders = Array.from(folderById.values()).sort((a, b) =>
-        a.path.localeCompare(b.path)
-      );
+      nextFolders = ensureBuiltInMediaFolders(Array.from(folderById.values()));
     }
   }
 
