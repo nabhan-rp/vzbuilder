@@ -1,12 +1,26 @@
 import crypto from 'node:crypto';
 import type { NextRequest } from 'next/server';
-import { normalizeAuth0Domain } from './auth0Helpers';
+import {
+  DEFAULT_VZ_OIDC_CLIENT_ID,
+  normalizeAuth0Domain,
+} from './auth0Helpers';
+import {
+  buildDualIdentityCandidates,
+  type DualIdentityContext,
+} from './identityOwnership';
 import {
   buildScopedCookieName,
   COOKIE_BASE_MEDIA_SESSION,
 } from './scopedStorage';
 import { getActiveCloudflareEnv } from './cloudflareContext';
 import { getCloudflareBindings } from './serverStore';
+import {
+  extractDualIdentityFromClaims,
+  fetchVzUserinfoProfile,
+  normalizeVzIssuerUrl,
+  verifyVzOidcJwt,
+  type ServiceBindingFetcherLike,
+} from './vzOidcServer';
 
 export const DEFAULT_ABUSE_OWNER_EMAIL = 'nabhanraflipratama.id@gmail.com';
 const USERINFO_CACHE_TTL_MS = 60_000;
@@ -15,6 +29,9 @@ const USERINFO_CACHE_MAX_ENTRIES = 50;
 interface CachedUserinfoEntry {
   email: string;
   name: string;
+  sub: string;
+  legacySub: string | null;
+  vzMail: string | null;
   emailVerified: boolean;
   expiresAt: number;
 }
@@ -67,7 +84,6 @@ async function resolveOrCreateClusterSessionKey(): Promise<string | null> {
   const { db, kv } = await getCloudflareBindings();
   if (!db && !kv) return null;
 
-  // 1. Strongly consistent Cloudflare D1 lookup first (eliminates cold-isolate race & KV propagation lag)
   if (db) {
     try {
       if (!globalThis.__vzBuilderSystemMetaInit) {
@@ -95,7 +111,6 @@ async function resolveOrCreateClusterSessionKey(): Promise<string | null> {
         return existing.meta_value;
       }
 
-      // Check KV in case a key was previously persisted there
       let candidate = '';
       if (kv) {
         try {
@@ -119,12 +134,12 @@ async function resolveOrCreateClusterSessionKey(): Promise<string | null> {
         .bind(CLUSTER_SIGNING_KEY_D1, candidate, new Date().toISOString())
         .run();
 
-      // Re-read canonical winner in case two isolates raced during first cold start
       const winner = await db
         .prepare('SELECT meta_value FROM builder_system_meta WHERE meta_key = ?1')
         .bind(CLUSTER_SIGNING_KEY_D1)
         .first<{ meta_value?: string }>();
-      const finalKey = winner?.meta_value && winner.meta_value.length >= 32 ? winner.meta_value : candidate;
+      const finalKey =
+        winner?.meta_value && winner.meta_value.length >= 32 ? winner.meta_value : candidate;
       globalThis.__vzBuilderClusterSessionSecret = finalKey;
       if (kv) {
         kv.put(CLUSTER_SIGNING_KEY_KV, finalKey).catch(() => {});
@@ -135,7 +150,6 @@ async function resolveOrCreateClusterSessionKey(): Promise<string | null> {
     }
   }
 
-  // 2. Cloudflare KV fallback when D1 is not bound or temporarily unreachable
   if (kv) {
     try {
       const fromKv = await kv.get(CLUSTER_SIGNING_KEY_KV, 'text');
@@ -167,29 +181,29 @@ async function resolveSessionSigningKey(): Promise<string> {
     return '';
   };
 
-  // 1. Prefer dedicated SESSION_COOKIE_SECRET; otherwise derive deterministically from existing
-  // server-only Worker secrets so multi-isolate Workers verify cookies consistently without hardcoding.
   const explicit = pick('SESSION_COOKIE_SECRET');
   if (explicit) {
     return crypto.createHash('sha256').update(`vz-session-v1:${explicit}`).digest('hex');
   }
 
   const derivedSeed =
+    pick('INTERNAL_RPC_SECRET') ||
     pick('AUTOPOST_WEBHOOK_SECRET') ||
     pick('BREVO_API_KEY') ||
     pick('GEMINI_API_KEY');
-  if (derivedSeed && derivedSeed !== 'YOUR_RANDOM_WEBHOOK_SECRET' && derivedSeed !== 'MY_GEMINI_API_KEY') {
+  if (
+    derivedSeed &&
+    derivedSeed !== 'YOUR_RANDOM_WEBHOOK_SECRET' &&
+    derivedSeed !== 'MY_GEMINI_API_KEY'
+  ) {
     return crypto.createHash('sha256').update(`vz-session-derived-v1:${derivedSeed}`).digest('hex');
   }
 
-  // 2. Shared cluster-wide random key stored in Cloudflare D1 + KV so ALL Worker isolates
-  // agree on the exact same HMAC secret even when no custom env secret is configured.
   const clusterKey = await resolveOrCreateClusterSessionKey();
   if (clusterKey) {
     return crypto.createHash('sha256').update(`vz-session-cluster-v1:${clusterKey}`).digest('hex');
   }
 
-  // 3. Single-process local dev fallback
   if (!globalThis.__vzBuilderEphemeralSessionSecret) {
     globalThis.__vzBuilderEphemeralSessionSecret = crypto.randomBytes(32).toString('hex');
   }
@@ -199,12 +213,29 @@ async function resolveSessionSigningKey(): Promise<string> {
 export interface SignedSessionPayload {
   email: string;
   name: string;
+  sub?: string;
+  legacySub?: string | null;
+  vzMail?: string | null;
   exp: number;
   v: 1;
 }
 
+export interface VerifiedMediaSession {
+  email: string;
+  name: string;
+  sub?: string | null;
+  legacySub?: string | null;
+  vzMail?: string | null;
+}
+
 export function signSessionCookieValue(
-  payload: { email: string; name: string },
+  payload: {
+    email: string;
+    name: string;
+    sub?: string | null;
+    legacySub?: string | null;
+    vzMail?: string | null;
+  },
   secret: string,
   nowMs: number = Date.now(),
   ttlMs: number = MEDIA_SESSION_TTL_MS
@@ -213,14 +244,14 @@ export function signSessionCookieValue(
   const body: SignedSessionPayload = {
     email: normalizedEmail,
     name: (payload.name || normalizedEmail.split('@')[0] || 'User').trim().slice(0, 80),
+    ...(payload.sub ? { sub: payload.sub.trim().slice(0, 128) } : {}),
+    ...(payload.legacySub ? { legacySub: payload.legacySub.trim().slice(0, 128) } : {}),
+    ...(payload.vzMail ? { vzMail: payload.vzMail.trim().toLowerCase().slice(0, 120) } : {}),
     exp: nowMs + ttlMs,
     v: 1,
   };
   const encoded = Buffer.from(JSON.stringify(body), 'utf8').toString('base64url');
-  const sig = crypto
-    .createHmac('sha256', secret)
-    .update(encoded)
-    .digest('base64url');
+  const sig = crypto.createHmac('sha256', secret).update(encoded).digest('base64url');
   return `${encoded}.${sig}`;
 }
 
@@ -228,7 +259,7 @@ export function verifySessionCookieValue(
   rawCookieValue: string | null | undefined,
   secret: string,
   nowMs: number = Date.now()
-): { email: string; name: string } | null {
+): VerifiedMediaSession | null {
   if (!rawCookieValue || !secret) return null;
   const parts = rawCookieValue.trim().split('.');
   if (parts.length !== 2) return null;
@@ -237,10 +268,7 @@ export function verifySessionCookieValue(
     return null;
   }
 
-  const expectedSig = crypto
-    .createHmac('sha256', secret)
-    .update(encoded)
-    .digest('base64url');
+  const expectedSig = crypto.createHmac('sha256', secret).update(encoded).digest('base64url');
 
   const providedBuf = Buffer.from(providedSig, 'utf8');
   const expectedBuf = Buffer.from(expectedSig, 'utf8');
@@ -264,13 +292,23 @@ export function verifySessionCookieValue(
     ) {
       return null;
     }
-    return {
+    const result: VerifiedMediaSession = {
       email: decoded.email.trim().toLowerCase(),
       name:
         typeof decoded.name === 'string' && decoded.name.trim()
           ? decoded.name.trim()
           : decoded.email.split('@')[0] || 'User',
     };
+    if (typeof decoded.sub === 'string' && decoded.sub.trim()) {
+      result.sub = decoded.sub.trim();
+    }
+    if (typeof decoded.legacySub === 'string' && decoded.legacySub.trim()) {
+      result.legacySub = decoded.legacySub.trim();
+    }
+    if (typeof decoded.vzMail === 'string' && decoded.vzMail.trim()) {
+      result.vzMail = decoded.vzMail.trim().toLowerCase();
+    }
+    return result;
   } catch {
     return null;
   }
@@ -300,6 +338,9 @@ export function extractCookieValue(
 export async function createSignedMediaSessionCookieValue(payload: {
   email: string;
   name: string;
+  sub?: string | null;
+  legacySub?: string | null;
+  vzMail?: string | null;
 }): Promise<string> {
   const secret = await resolveSessionSigningKey();
   return signSessionCookieValue(payload, secret);
@@ -308,7 +349,7 @@ export async function createSignedMediaSessionCookieValue(payload: {
 export async function verifyMediaSessionFromCookieHeader(
   cookieHeader: string | null | undefined,
   rawHost?: string | null
-): Promise<{ email: string; name: string } | null> {
+): Promise<VerifiedMediaSession | null> {
   if (!cookieHeader) return null;
   const names = getScopedMediaSessionCookieNames(rawHost);
   const orderedNames = rawHost
@@ -328,7 +369,7 @@ export async function verifyMediaSessionFromCookieHeader(
 
 export async function verifyMediaSessionFromRequest(
   req: NextRequest
-): Promise<{ email: string; name: string } | null> {
+): Promise<VerifiedMediaSession | null> {
   const host = (req.headers.get('x-forwarded-host') || req.headers.get('host') || '')
     .split(',')[0]
     .trim()
@@ -395,9 +436,6 @@ export function buildMediaSessionSetCookieHeader(
   if (isCrossSiteIframe) {
     return `${names.hostScoped}=${encodeURIComponent(cookieValue)}; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${maxAgeSec}`;
   }
-  // Hostname-prefixed, strict host-only __Host- cookie on production HTTPS (*.vz.gay):
-  // completely isolated from desk.vz.gay / games.vz.gay / business.vz.gay / go-blog.vz.gay
-  // and reliably sent on same-origin <img>, <audio>, PDF, and top-level "Open in New Tab".
   return `${names.hostScoped}=${encodeURIComponent(cookieValue)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAgeSec}`;
 }
 
@@ -453,20 +491,47 @@ export function extractBearerToken(authHeader: string | null): string | null {
 }
 
 export function isVerifiedOwnerProfile(
-  profile: { email?: unknown; email_verified?: unknown; emailVerified?: unknown } | null | undefined,
+  profile: {
+    email?: unknown;
+    vzMail?: unknown;
+    vz_mail?: unknown;
+    email_verified?: unknown;
+    emailVerified?: unknown;
+  } | null | undefined,
   expectedOwnerEmail: string = DEFAULT_ABUSE_OWNER_EMAIL
 ): boolean {
   if (!profile) return false;
-  const email = typeof profile.email === 'string' ? profile.email.trim().toLowerCase() : '';
   const target = expectedOwnerEmail.trim().toLowerCase();
-  if (!email || !target) return false;
+  if (!target) return false;
   const verified = profile.email_verified === true || profile.emailVerified === true;
-  return verified && email === target;
+  if (!verified) return false;
+  const email = typeof profile.email === 'string' ? profile.email.trim().toLowerCase() : '';
+  const vzMail =
+    typeof profile.vzMail === 'string'
+      ? profile.vzMail.trim().toLowerCase()
+      : typeof profile.vz_mail === 'string'
+        ? profile.vz_mail.trim().toLowerCase()
+        : '';
+  return email === target || (Boolean(vzMail) && vzMail === target);
 }
 
-async function resolveServerAuth0Settings(): Promise<{
-  auth0Domain: string;
+function asServiceBindingFetcher(candidate: unknown): ServiceBindingFetcherLike | null {
+  if (
+    candidate &&
+    typeof candidate === 'object' &&
+    typeof (candidate as ServiceBindingFetcherLike).fetch === 'function'
+  ) {
+    return candidate as ServiceBindingFetcherLike;
+  }
+  return null;
+}
+
+export async function resolveServerVzAccountsSettings(): Promise<{
+  issuerUrl: string;
+  clientId: string;
+  clientSecret: string;
   ownerEmail: string;
+  vzAccountsBinding: ServiceBindingFetcherLike | null;
 }> {
   const cfEnv = await getActiveCloudflareEnv();
 
@@ -478,14 +543,26 @@ async function resolveServerAuth0Settings(): Promise<{
     return '';
   };
 
-  const auth0Domain = normalizeAuth0Domain(
-    pick('AUTH0_DOMAIN') || pick('NEXT_PUBLIC_AUTH0_DOMAIN')
+  const domain = normalizeAuth0Domain(
+    pick('VZ_ACCOUNTS_URL') ||
+      pick('NEXT_PUBLIC_VZ_ACCOUNTS_URL') ||
+      pick('AUTH0_DOMAIN') ||
+      pick('NEXT_PUBLIC_AUTH0_DOMAIN')
   );
+  const issuerUrl = normalizeVzIssuerUrl(domain);
+  const clientId =
+    pick('VZ_OIDC_CLIENT_ID') ||
+    pick('NEXT_PUBLIC_VZ_OIDC_CLIENT_ID') ||
+    pick('AUTH0_CLIENT_ID') ||
+    pick('NEXT_PUBLIC_AUTH0_CLIENT_ID') ||
+    DEFAULT_VZ_OIDC_CLIENT_ID;
+  const clientSecret = pick('VZ_OIDC_CLIENT_SECRET');
   const ownerEmail = (pick('ABUSE_OWNER_EMAIL') || DEFAULT_ABUSE_OWNER_EMAIL)
     .trim()
     .toLowerCase();
+  const vzAccountsBinding = asServiceBindingFetcher(cfEnv?.VZACCOUNTS);
 
-  return { auth0Domain, ownerEmail };
+  return { issuerUrl, clientId, clientSecret, ownerEmail, vzAccountsBinding };
 }
 
 export type OwnerAuthVerificationResult =
@@ -493,16 +570,33 @@ export type OwnerAuthVerificationResult =
   | { ok: false; status: 401 | 403; error: string };
 
 export type UserAuthVerificationResult =
-  | { ok: true; email: string; name: string; sub: string; emailVerified: boolean; authMethod: 'auth0_bearer' }
+  | {
+      ok: true;
+      email: string;
+      name: string;
+      sub: string;
+      legacySub: string | null;
+      vzMail: string | null;
+      identity: DualIdentityContext;
+      emailVerified: boolean;
+      authMethod: 'vz_oidc_jwt';
+    }
   | { ok: false; status: 401; error: string };
 
-async function fetchVerifiedAuth0Profile(
-  token: string
-): Promise<UserAuthVerificationResult> {
-  const { auth0Domain } = await resolveServerAuth0Settings();
+/**
+ * Verifies a Bearer token issued by `https://accounts.vz.gay`:
+ * 1) Cryptographically verifies JWT signature against `/.well-known/jwks.json`
+ *    (preferring Cloudflare Service Binding `VZACCOUNTS`, falling back to HTTPS).
+ * 2) If the verified access token omits `email` (as VZ Accounts access tokens contain
+ *    `sub`, `aud`, `scope`), enriches user profile via `/oauth/userinfo` (again via
+ *    `VZACCOUNTS` binding first, falling back to HTTPS) and caches for 60s.
+ * 3) Extracts full dual-identity fields (`vzSub`, `legacyAuth0Sub`, `primaryEmail`, `vzMail`).
+ */
+async function fetchVerifiedVzProfile(token: string): Promise<UserAuthVerificationResult> {
+  const { issuerUrl, clientId, vzAccountsBinding } = await resolveServerVzAccountsSettings();
   const tokenHash = crypto
     .createHash('sha256')
-    .update(`${auth0Domain}:${token}`)
+    .update(`${issuerUrl}:${token}`)
     .digest('hex');
 
   const cache = getUserinfoCache();
@@ -514,83 +608,97 @@ async function fetchVerifiedAuth0Profile(
       ok: true,
       email: cached.email,
       name: cached.name,
-      sub: `auth0|${tokenHash.slice(0, 12)}`,
+      sub: cached.sub,
+      legacySub: cached.legacySub,
+      vzMail: cached.vzMail,
+      identity: {
+        vzSub: cached.sub,
+        legacyAuth0Sub: cached.legacySub,
+        primaryEmail: cached.email,
+        vzMail: cached.vzMail,
+      },
       emailVerified: cached.emailVerified,
-      authMethod: 'auth0_bearer',
+      authMethod: 'vz_oidc_jwt',
     };
   }
 
   if (cached) cache.delete(tokenHash);
 
-  const userinfoUrl = `https://${auth0Domain}/userinfo`;
-  try {
-    const res = await fetch(userinfoUrl, {
-      method: 'GET',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: 'application/json',
-      },
-      cache: 'no-store',
-    });
+  const jwtCheck = await verifyVzOidcJwt(token, {
+    issuer: issuerUrl,
+    expectedAudience: clientId || undefined,
+    jwksFetcher: vzAccountsBinding,
+  });
 
-    if (!res.ok) {
-      return {
-        ok: false,
-        status: 401,
-        error: 'Sesi Auth0 SSO tidak valid atau sudah kedaluwarsa. Silakan masuk ulang.',
-      };
-    }
-
-    const data = (await res.json()) as {
-      sub?: unknown;
-      email?: unknown;
-      name?: unknown;
-      nickname?: unknown;
-      email_verified?: unknown;
-    };
-
-    const email = typeof data.email === 'string' ? data.email.trim().toLowerCase() : '';
-    const name =
-      (typeof data.name === 'string' && data.name.trim()) ||
-      (typeof data.nickname === 'string' && data.nickname.trim()) ||
-      email;
-    const sub = typeof data.sub === 'string' && data.sub.trim() ? data.sub.trim() : `auth0|${tokenHash.slice(0, 12)}`;
-    const emailVerified = data.email_verified === true;
-
-    if (!email) {
-      return {
-        ok: false,
-        status: 401,
-        error: 'Akun Auth0 SSO tidak memiliki alamat email yang valid.',
-      };
-    }
-
-    if (cache.size >= USERINFO_CACHE_MAX_ENTRIES) {
-      const oldestKey = cache.keys().next().value;
-      if (oldestKey) cache.delete(oldestKey);
-    }
-    cache.set(tokenHash, {
-      email,
-      name,
-      emailVerified,
-      expiresAt: now + USERINFO_CACHE_TTL_MS,
-    });
-
-    return {
-      ok: true,
-      email,
-      name,
-      sub,
-      emailVerified,
-      authMethod: 'auth0_bearer',
-    };
-  } catch {
+  if (!jwtCheck.ok) {
     return {
       ok: false,
       status: 401,
-      error: 'Gagal memverifikasi sesi Auth0 SSO ke server identitas.',
+      error: 'Sesi Akun VZ tidak valid atau sudah kedaluwarsa. Silakan masuk ulang.',
     };
   }
+
+  let claims: Record<string, unknown> = { ...jwtCheck.claims };
+  let identity = jwtCheck.identity;
+
+  // VZ Accounts access tokens are compact JWTs (`sub`, `aud`, `scope`), so enrich with /oauth/userinfo
+  if (!identity.primaryEmail && !identity.vzMail) {
+    const userinfo = await fetchVzUserinfoProfile(token, {
+      issuer: issuerUrl,
+      fetcher: vzAccountsBinding,
+    });
+    if (userinfo) {
+      claims = { ...claims, ...userinfo };
+      identity = extractDualIdentityFromClaims(claims);
+    }
+  }
+
+  const email = identity.primaryEmail || identity.vzMail || '';
+  if (!email) {
+    return {
+      ok: false,
+      status: 401,
+      error: 'Akun VZ tidak memiliki alamat email terverifikasi.',
+    };
+  }
+
+  const name =
+    (typeof claims.name === 'string' && claims.name.trim()) ||
+    (typeof claims.preferred_username === 'string' && claims.preferred_username.trim()) ||
+    email;
+  const sub = identity.vzSub || jwtCheck.claims.sub;
+  const emailVerified = claims.email_verified === true;
+
+  if (cache.size >= USERINFO_CACHE_MAX_ENTRIES) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey) cache.delete(oldestKey);
+  }
+  cache.set(tokenHash, {
+    email,
+    name,
+    sub,
+    legacySub: identity.legacyAuth0Sub ?? null,
+    vzMail: identity.vzMail ?? null,
+    emailVerified,
+    expiresAt: now + USERINFO_CACHE_TTL_MS,
+  });
+
+  return {
+    ok: true,
+    email,
+    name,
+    sub,
+    legacySub: identity.legacyAuth0Sub ?? null,
+    vzMail: identity.vzMail ?? null,
+    identity: {
+      vzSub: sub,
+      legacyAuth0Sub: identity.legacyAuth0Sub ?? null,
+      primaryEmail: email,
+      vzMail: identity.vzMail ?? null,
+    },
+    emailVerified,
+    authMethod: 'vz_oidc_jwt',
+  };
 }
 
 export async function verifyUserAuth0Request(
@@ -601,10 +709,10 @@ export async function verifyUserAuth0Request(
     return {
       ok: false,
       status: 401,
-      error: 'Token Auth0 SSO diperlukan.',
+      error: 'Token Akun VZ diperlukan.',
     };
   }
-  return fetchVerifiedAuth0Profile(token);
+  return fetchVerifiedVzProfile(token);
 }
 
 export function isLocalPreviewHost(hostHeader: string | null): boolean {
@@ -616,19 +724,30 @@ export interface ResolvedRequestActor {
   authenticated: boolean;
   email: string | null;
   name: string | null;
+  sub?: string | null;
+  legacySub?: string | null;
+  vzMail?: string | null;
+  identity: DualIdentityContext;
   verifiedByAuth0: boolean;
+  verifiedByVzAccounts?: boolean;
   isLocalPreviewFallback: boolean;
 }
 
+const EMPTY_IDENTITY: DualIdentityContext = {
+  vzSub: null,
+  legacyAuth0Sub: null,
+  primaryEmail: null,
+  vzMail: null,
+};
+
 /**
  * Resolves the caller's identity securely:
- * 1) If an Authorization: Bearer token is present, ALWAYS verify it against Auth0 /userinfo.
- *    If the token is invalid, reject (authenticated: false).
- * 2) For read-only requests (GET/HEAD) without Authorization header (such as <img>, <audio>,
- *    or "Open in New Tab" on private /api/media/[id]), verify the HMAC-signed HttpOnly session cookie.
- *    State-mutating methods (POST/PUT/PATCH/DELETE) never rely on cookies alone (prevents CSRF).
- * 3) If NO Bearer token or cookie is present AND Auth0 is NOT configured on localhost preview,
- *    allow local workspace email header (`x-vz-actor-email`) strictly for local dev preview.
+ * 1) If an Authorization: Bearer token is present, ALWAYS verify it cryptographically
+ *    via Akun VZ JWKS (`accounts.vz.gay/.well-known/jwks.json` or `VZACCOUNTS` binding).
+ * 2) For read-only requests (GET/HEAD) without Authorization header, verify the
+ *    HMAC-signed HttpOnly host-scoped session cookie.
+ * 3) On localhost preview without explicit OIDC client override, fall back cleanly for
+ *    local workspace testing.
  */
 export async function resolveRequestActor(
   req: NextRequest,
@@ -642,7 +761,12 @@ export async function resolveRequestActor(
         authenticated: false,
         email: null,
         name: null,
+        sub: null,
+        legacySub: null,
+        vzMail: null,
+        identity: EMPTY_IDENTITY,
         verifiedByAuth0: false,
+        verifiedByVzAccounts: false,
         isLocalPreviewFallback: false,
       };
     }
@@ -650,7 +774,12 @@ export async function resolveRequestActor(
       authenticated: true,
       email: verified.email,
       name: verified.name,
+      sub: verified.sub,
+      legacySub: verified.legacySub,
+      vzMail: verified.vzMail,
+      identity: verified.identity,
       verifiedByAuth0: true,
+      verifiedByVzAccounts: true,
       isLocalPreviewFallback: false,
     };
   }
@@ -660,25 +789,36 @@ export async function resolveRequestActor(
   if (options.allowReadOnlyCookie !== false && isReadOnlyMethod) {
     const cookieActor = await verifyMediaSessionFromRequest(req);
     if (cookieActor) {
+      const identity: DualIdentityContext = {
+        vzSub: cookieActor.sub ?? null,
+        legacyAuth0Sub: cookieActor.legacySub ?? null,
+        primaryEmail: cookieActor.email,
+        vzMail: cookieActor.vzMail ?? null,
+      };
       return {
         authenticated: true,
         email: cookieActor.email,
         name: cookieActor.name,
+        sub: cookieActor.sub ?? null,
+        legacySub: cookieActor.legacySub ?? null,
+        vzMail: cookieActor.vzMail ?? null,
+        identity,
         verifiedByAuth0: true,
+        verifiedByVzAccounts: true,
         isLocalPreviewFallback: false,
       };
     }
   }
 
   const host = req.headers.get('x-forwarded-host') || req.headers.get('host');
-  const auth0Configured = Boolean(
-    (process.env.NEXT_PUBLIC_AUTH0_CLIENT_ID || '').trim()
+  const explicitOidcClientConfigured = Boolean(
+    (process.env.NEXT_PUBLIC_VZ_OIDC_CLIENT_ID || process.env.NEXT_PUBLIC_AUTH0_CLIENT_ID || '').trim()
   );
 
   if (
     options.allowLocalhostFallback !== false &&
     isLocalPreviewHost(host) &&
-    !auth0Configured
+    !explicitOidcClientConfigured
   ) {
     const localHeaderEmail = (req.headers.get('x-vz-actor-email') || '').trim().toLowerCase();
     const fallbackEmail =
@@ -689,7 +829,17 @@ export async function resolveRequestActor(
       authenticated: true,
       email: fallbackEmail,
       name: fallbackEmail.split('@')[0] || 'Local Owner',
+      sub: null,
+      legacySub: null,
+      vzMail: null,
+      identity: {
+        vzSub: null,
+        legacyAuth0Sub: null,
+        primaryEmail: fallbackEmail,
+        vzMail: null,
+      },
       verifiedByAuth0: false,
+      verifiedByVzAccounts: false,
       isLocalPreviewFallback: true,
     };
   }
@@ -698,7 +848,12 @@ export async function resolveRequestActor(
     authenticated: false,
     email: null,
     name: null,
+    sub: null,
+    legacySub: null,
+    vzMail: null,
+    identity: EMPTY_IDENTITY,
     verifiedByAuth0: false,
+    verifiedByVzAccounts: false,
     isLocalPreviewFallback: false,
   };
 }
@@ -711,17 +866,22 @@ export async function verifyOwnerAuth0Request(
     return {
       ok: false,
       status: 401,
-      error: 'Autentikasi Auth0 SSO diperlukan untuk mengakses Kotak Masuk Abuse.',
+      error: 'Autentikasi Akun VZ diperlukan untuk mengakses Kotak Masuk Abuse.',
     };
   }
 
-  const { ownerEmail } = await resolveServerAuth0Settings();
-  const verifiedProfile = await fetchVerifiedAuth0Profile(token);
+  const { ownerEmail } = await resolveServerVzAccountsSettings();
+  const verifiedProfile = await fetchVerifiedVzProfile(token);
   if (!verifiedProfile.ok) {
     return verifiedProfile;
   }
 
-  if (!isVerifiedOwnerProfile(verifiedProfile, ownerEmail)) {
+  const candidates = buildDualIdentityCandidates(verifiedProfile.identity);
+  const ownerMatches =
+    isVerifiedOwnerProfile(verifiedProfile, ownerEmail) ||
+    (verifiedProfile.emailVerified && candidates.emails.includes(ownerEmail));
+
+  if (!ownerMatches) {
     return {
       ok: false,
       status: 403,

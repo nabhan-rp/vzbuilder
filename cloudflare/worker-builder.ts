@@ -78,6 +78,12 @@ interface WorkerEnv {
   /** Optional public R2 Custom Domain CDN base URL (https://...) */
   R2_PUBLIC_CDN_BASE_URL?: string;
   COLLAB_ROOM_DO?: DurableObjectNamespaceLike;
+  /** Service Binding to Akun VZ OIDC Worker (`vzaccounts`) for zero-latency JWKS & token verification */
+  VZACCOUNTS?: FetcherLike;
+  VZ_ACCOUNTS_URL?: string;
+  VZ_OIDC_CLIENT_ID?: string;
+  VZ_OIDC_CLIENT_SECRET?: string;
+  INTERNAL_RPC_SECRET?: string;
   AUTH0_DOMAIN?: string;
   AUTH0_CLIENT_ID?: string;
   AUTOPOST_WEBHOOK_SECRET?: string;
@@ -593,6 +599,26 @@ const worker = {
     ctx: ExecutionContextLike
   ): Promise<Response> {
     const url = new URL(request.url);
+
+    // 0. Fast-path Internal Service-to-Service RPC routes (e.g. `vzdashboard` calling
+    //    `https://internal.vz.gay/internal/v1/user-summary` via Service Binding).
+    //    Bypass tenant KV lookup and forward straight to OpenNext with canonical portal Host.
+    if (url.pathname.startsWith('/internal/')) {
+      const internalUrl = new URL(request.url);
+      internalUrl.hostname = 'builder.vz.gay';
+      const internalHeaders = new Headers(request.headers);
+      internalHeaders.set('Host', 'builder.vz.gay');
+      return openNextWorker.fetch(
+        new Request(internalUrl.toString(), {
+          method: request.method,
+          headers: internalHeaders,
+          body: request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body,
+        }),
+        env,
+        ctx
+      );
+    }
+
     const effectiveHost = resolveEffectiveHostname(request, url);
 
     // 1. Protect `demo.jajanan.online` so the self-hosted demo on jajananonline.pages.dev stays live

@@ -312,6 +312,14 @@ export function TopBar({
                   </span>
                   <div className="flex items-center gap-2.5 font-mono shrink-0">
                     <a
+                      href="https://myaccount.vz.gay"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-blue-600 dark:text-blue-400 hover:underline"
+                    >
+                      myaccount.vz.gay
+                    </a>
+                    <a
                       href="https://mail.vz.gay"
                       target="_blank"
                       rel="noopener noreferrer"

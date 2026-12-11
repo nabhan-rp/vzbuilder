@@ -6,6 +6,7 @@ import {
 } from '@/lib/codeStudioTransfer';
 import { hydrateWorkspaceStoreFromEdge } from '@/lib/serverStore';
 import { DEFAULT_CUSTOM_CODE, sanitizeCustomCode } from '@/lib/templates';
+import { canActorEditSite } from '@/lib/tenantVisibility';
 import type { SiteProject } from '@/lib/types';
 import { createZipArchive } from '@/lib/zipCodec';
 
@@ -20,15 +21,7 @@ function canActorBuildExportSite(
   site: SiteProject,
   actor: Awaited<ReturnType<typeof resolveRequestActor>>
 ): boolean {
-  if (!actor.authenticated || !actor.email) return false;
-  const actorEmail = actor.email.trim().toLowerCase();
-  if (actor.isLocalPreviewFallback || site.ownerEmail.trim().toLowerCase() === actorEmail) {
-    return true;
-  }
-  const collab = site.collabShare?.collaborators?.find(
-    (c) => c.email.trim().toLowerCase() === actorEmail
-  );
-  return Boolean(collab && (collab.role === 'editor' || collab.role === 'owner'));
+  return canActorEditSite(site, actor);
 }
 
 /**
@@ -51,7 +44,7 @@ export async function POST(
       );
     }
 
-    const store = await hydrateWorkspaceStoreFromEdge();
+    const store = await hydrateWorkspaceStoreFromEdge(actor.identity);
     const site = store.sites.find((s) => s.id === id && !s.deletedAt);
     if (!site) {
       return NextResponse.json({ error: 'Situs tidak ditemukan.' }, { status: 404 });

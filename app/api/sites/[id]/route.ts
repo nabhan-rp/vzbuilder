@@ -5,6 +5,10 @@ import {
   detectSiteMutationAuditEvents,
 } from '@/lib/auditLog';
 import { resolveRequestActor } from '@/lib/auth0ServerAuth';
+import {
+  canIdentityViewSite,
+  matchesDualIdentityOwnership,
+} from '@/lib/identityOwnership';
 import { sanitizeAnalyticsConfig } from '@/lib/analyticsEngine';
 import { getEffectiveCollabShareConfig } from '@/lib/collabEngine';
 import { broadcastSiteMutationToRoom } from '@/lib/collabRoomHub';
@@ -54,19 +58,15 @@ export async function GET(
   }
 
   const actor = await resolveRequestActor(req);
-  const actorEmail = actor.email?.trim().toLowerCase() ?? '';
   const isOwner =
     actor.authenticated &&
     (actor.isLocalPreviewFallback ||
-      site.ownerEmail.trim().toLowerCase() === actorEmail);
+      matchesDualIdentityOwnership(
+        { ownerSub: site.ownerSub, ownerEmail: site.ownerEmail },
+        actor.identity
+      ));
   const isCollaborator =
-    actor.authenticated &&
-    Boolean(
-      actorEmail &&
-        site.collabShare?.collaborators?.some(
-          (c) => c.email.trim().toLowerCase() === actorEmail
-        )
-    );
+    actor.authenticated && !isOwner && canIdentityViewSite(site, actor.identity);
 
   if (site.status !== 'published' || site.deletedAt) {
     if (!actor.authenticated) {
@@ -120,8 +120,10 @@ export async function PATCH(
       );
     }
     const isOwner =
-      current.ownerEmail.trim().toLowerCase() === actor.email.trim().toLowerCase() ||
-      actor.isLocalPreviewFallback;
+      matchesDualIdentityOwnership(
+        { ownerSub: current.ownerSub, ownerEmail: current.ownerEmail },
+        actor.identity
+      ) || actor.isLocalPreviewFallback;
     if (!isOwner) {
       return NextResponse.json(
         { error: 'Akses ditolak. Hanya pemilik situs yang dapat mengubah pengaturan utama situs ini.' },
@@ -437,8 +439,10 @@ export async function DELETE(
 
   const target = store.sites[index];
   const isOwner =
-    target.ownerEmail.trim().toLowerCase() === actor.email.trim().toLowerCase() ||
-    actor.isLocalPreviewFallback;
+    matchesDualIdentityOwnership(
+      { ownerSub: target.ownerSub, ownerEmail: target.ownerEmail },
+      actor.identity
+    ) || actor.isLocalPreviewFallback;
   if (!isOwner) {
     return NextResponse.json(
       { error: 'Akses ditolak. Hanya pemilik situs yang dapat menghapus situs ini.' },

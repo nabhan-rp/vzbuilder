@@ -20,6 +20,10 @@ import {
   resolvePendingOwnershipTransferRejection,
   validateOwnershipTransferRequest,
 } from '@/lib/siteOwnershipTransfer';
+import {
+  matchesDualIdentityOwnership,
+  type DualIdentityContext,
+} from '@/lib/identityOwnership';
 import type { SiteOwnershipTransferMode, SiteProject } from '@/lib/types';
 
 function constantTimeTokenMatch(expected: string, provided: string): boolean {
@@ -31,10 +35,21 @@ function constantTimeTokenMatch(expected: string, provided: string): boolean {
 
 function isVerifiedSiteOwner(
   site: SiteProject,
-  actor: { authenticated: boolean; email: string | null; isLocalPreviewFallback?: boolean }
+  actor: {
+    authenticated: boolean;
+    email: string | null;
+    identity?: DualIdentityContext | null;
+    isLocalPreviewFallback?: boolean;
+  }
 ): boolean {
   if (!actor.authenticated) return false;
   if (actor.isLocalPreviewFallback) return true;
+  if (actor.identity) {
+    return matchesDualIdentityOwnership(
+      { ownerEmail: site.ownerEmail, ownerSub: site.ownerSub },
+      actor.identity
+    );
+  }
   if (!actor.email) return false;
   return normalizeTransferEmail(site.ownerEmail) === normalizeTransferEmail(actor.email);
 }
@@ -57,7 +72,7 @@ export async function GET(
     );
   }
 
-  const store = await hydrateWorkspaceStoreFromEdge(actor.email);
+  const store = await hydrateWorkspaceStoreFromEdge(actor.identity);
   const index = store.sites.findIndex((s) => s.id === id && !s.deletedAt);
   if (index === -1) {
     return NextResponse.json(
@@ -68,9 +83,11 @@ export async function GET(
 
   const site = store.sites[index];
   const state = getEffectiveOwnershipTransferState(site);
-  const actorEmail = normalizeTransferEmail(actor.email);
   const isOwner = isVerifiedSiteOwner(site, actor);
-  const isRecipient = Boolean(state.pending && state.pending.toEmail === actorEmail);
+  const isRecipient = Boolean(
+    state.pending &&
+      matchesDualIdentityOwnership({ ownerEmail: state.pending.toEmail }, actor.identity)
+  );
 
   if (!isOwner && !isRecipient) {
     return NextResponse.json(
@@ -106,7 +123,7 @@ export async function POST(
       );
     }
 
-    const store = await hydrateWorkspaceStoreFromEdge(actor.email);
+    const store = await hydrateWorkspaceStoreFromEdge(actor.identity);
     const index = store.sites.findIndex((s) => s.id === id && !s.deletedAt);
     if (index === -1) {
       return NextResponse.json(
@@ -139,6 +156,7 @@ export async function POST(
         targetEmail,
         confirmationHostname,
         actorEmail: actor.email,
+        actorIdentity: actor.identity,
         isLocalPreviewFallback: actor.isLocalPreviewFallback,
       });
 
@@ -391,7 +409,10 @@ export async function POST(
 
       const providedToken =
         typeof body.transferToken === 'string' ? body.transferToken.trim() : '';
-      const isRecipientByEmail = actorEmail === pending.toEmail;
+      const isRecipientByEmail = matchesDualIdentityOwnership(
+        { ownerEmail: pending.toEmail },
+        actor.identity
+      );
       const isLocalPreviewWithToken =
         Boolean(actor.isLocalPreviewFallback) &&
         constantTimeTokenMatch(pending.token, providedToken);

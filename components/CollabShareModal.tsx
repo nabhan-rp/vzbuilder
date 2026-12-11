@@ -226,7 +226,7 @@ export function CollabShareModal({
                   : `Share Editor & Real-Time Collaboration — ${site.name}`}
               </h2>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">
-                {site.hostname} · Durable Object Room (desk.vz.gay sync) · No-Index SEO
+                {site.hostname} · Ruang Kolaborasi Real-Time · Privat (No-Index)
               </p>
             </div>
           </div>

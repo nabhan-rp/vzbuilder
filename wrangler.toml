@@ -13,6 +13,11 @@ binding = "ASSETS"
 binding = "WORKER_SELF_REFERENCE"
 service = "vzbuilder"
 
+# Service Binding to Akun VZ OIDC Provider (`vzaccounts`) for fast internal JWKS & token verification
+[[services]]
+binding = "VZACCOUNTS"
+service = "vzaccounts"
+
 # Non-conflicting routes owned directly by `vzbuilder`:
 # - Canonical 3-in-1 portal hosts are more specific than `*.vz.gay/*` (on vz-wildcard-proxy), so Cloudflare allows both cleanly.
 # - All 4 tenant wildcards (`*.kaca.blog/*`, `*.kopi.pw/*`, `*.orgz.top/*`, `*.jajanan.online/*`)
@@ -56,9 +61,12 @@ cpu_ms = 30000
 APP_BUILDER_DOMAIN = "builder.vz.gay"
 APP_BUSINESS_DOMAIN = "business.vz.gay"
 APP_BLOG_DOMAIN = "go-blog.vz.gay"
-# Auth0 SPA Public Config (Custom Domain accounts.vz.gay)
-AUTH0_DOMAIN = "accounts.vz.gay"
-AUTH0_CLIENT_ID = "4IL73jyKVqyeEjCDCNwFppA1wPHbftsf"
+# Akun VZ OIDC PKCE (S256) Public Config (accounts.vz.gay & myaccount.vz.gay)
+VZ_ACCOUNTS_URL = "https://accounts.vz.gay"
+VZ_OIDC_CLIENT_ID = "vzbuilder"
+NEXT_PUBLIC_VZ_ACCOUNTS_URL = "https://accounts.vz.gay"
+NEXT_PUBLIC_VZ_OIDC_CLIENT_ID = "vzbuilder"
+NEXT_PUBLIC_VZ_MYACCOUNT_URL = "https://myaccount.vz.gay"
 # Brevo Transactional Abuse Mailer Public Defaults (API key stored as Cloudflare Secret)
 BREVO_SENDER_EMAIL = "noreply@imy.li"
 BREVO_SENDER_NAME = "VZ Builder Trust & Safety"
@@ -138,7 +146,8 @@ bindings = [
 tag = "v1"
 new_sqlite_classes = ["SiteCollabRoom"]
 #
-# Secrets (set via `npx wrangler secret put`):
+# Secrets (set via `npx wrangler secret put` or Cloudflare Dashboard -> Workers -> Settings -> Variables & Secrets):
+# - INTERNAL_RPC_SECRET (shared secret with vzdashboard for /internal/v1/user-summary)
 # - AUTOPOST_WEBHOOK_SECRET
 # - BREVO_API_KEY
 # - ABUSE_OWNER_EMAIL (optional override; defaults to primary ecosystem owner)

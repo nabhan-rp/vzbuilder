@@ -1149,11 +1149,11 @@ export function SiteAddonsPanel({
               <div className="flex items-center gap-2">
                 <Cloud className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
                 <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
-                  Konfigurasi Multi-CDN Opsional (Pendamping Cloudflare R2 Utama)
+                  Konfigurasi Multi-CDN Opsional (Pendamping Penyimpanan Utama)
                 </h3>
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Penyimpanan utama tetap menggunakan Cloudflare D1, R2, dan KV. Anda dapat mengatur tautan mirror Multi-CDN opsional untuk blok Kalender &amp; Unduhan atau katalog berkas besar.
+                Penyimpanan utama dikelola otomatis di cloud vz.gay. Anda dapat mengatur tautan mirror Multi-CDN opsional untuk blok Kalender &amp; Unduhan atau katalog berkas besar.
               </p>
             </div>
 
@@ -1175,7 +1175,7 @@ export function SiteAddonsPanel({
                   }
                   className="w-full px-3 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] bg-[#FAFAFA] dark:bg-[#0B0D11] text-xs"
                 >
-                  <option value="cloudflare_r2">Cloudflare R2 (Utama)</option>
+                  <option value="cloudflare_r2">VZ Cloud Storage (Utama)</option>
                   <option value="s3_compatible">S3-Compatible Object Storage</option>
                   <option value="gdrive_cdn">Google Drive Public CDN Link</option>
                   <option value="cloudinary">Cloudinary Media CDN</option>
@@ -1183,7 +1183,7 @@ export function SiteAddonsPanel({
               </div>
               <div>
                 <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Domain Publik Cloudflare R2
+                  Domain Publik CDN Utama
                 </label>
                 <input
                   type="text"

@@ -670,15 +670,15 @@ export function SiteVersionHistoryModal({
                       <Archive className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
                       <span>
                         {lang === 'id'
-                          ? `Arsip Gzip Cloudflare R2 (${history?.archiveChunks.length ?? 0} bundel)`
-                          : `Cloudflare R2 Gzip Archives (${history?.archiveChunks.length ?? 0} chunks)`}
+                          ? `Arsip Riwayat Terkompresi (${history?.archiveChunks.length ?? 0} bundel)`
+                          : `Compressed History Archives (${history?.archiveChunks.length ?? 0} chunks)`}
                       </span>
                     </div>
                     {!history || history.archiveChunks.length === 0 ? (
                       <p className="text-xs text-slate-500 dark:text-slate-400">
                         {lang === 'id'
-                          ? 'Semua revisi saat ini masih berada pada Hot Delta Tier (< 25 revisi). Revisi lama otomatis dikompresi Gzip ke Cloudflare R2 begitu melewati batas Hot Tier tanpa batas jumlah riwayat.'
-                          : 'All revisions are currently in the Hot Delta Tier (< 25 revisions). Older revisions automatically Gzip-archive to Cloudflare R2 with unlimited retention.'}
+                          ? 'Semua revisi saat ini masih berada pada penyimpanan cepat (< 25 revisi). Revisi lama otomatis diarsipkan terkompresi di penyimpanan cloud tanpa batas jumlah riwayat.'
+                          : 'All revisions are currently in fast storage (< 25 revisions). Older revisions are automatically archived in cloud storage with unlimited retention.'}
                       </p>
                     ) : (
                       <div className="divide-y divide-slate-200 dark:divide-[#232732] rounded-lg border border-slate-200 dark:border-[#232732]">

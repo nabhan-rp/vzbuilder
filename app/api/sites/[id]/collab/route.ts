@@ -22,6 +22,7 @@ import {
   syncSiteToCloudflareEdge,
   writeWorkspaceStore,
 } from '@/lib/serverStore';
+import { matchesDualIdentityOwnership, type DualIdentityContext } from '@/lib/identityOwnership';
 import type {
   CollaboratorRole,
   PublicShareAccessMode,
@@ -29,9 +30,19 @@ import type {
   SiteProject,
 } from '@/lib/types';
 
-function isSiteOwner(site: SiteProject, actorEmail: string | null): boolean {
-  if (!actorEmail) return false;
-  return site.ownerEmail.trim().toLowerCase() === actorEmail.trim().toLowerCase();
+function isSiteOwner(
+  site: SiteProject,
+  actorIdentity: DualIdentityContext | null | undefined,
+  fallbackEmail: string | null
+): boolean {
+  if (actorIdentity) {
+    return matchesDualIdentityOwnership(
+      { ownerEmail: site.ownerEmail, ownerSub: site.ownerSub },
+      actorIdentity
+    );
+  }
+  if (!fallbackEmail) return false;
+  return site.ownerEmail.trim().toLowerCase() === fallbackEmail.trim().toLowerCase();
 }
 
 export async function GET(
@@ -55,7 +66,7 @@ export async function GET(
 
   const actor = await resolveRequestActor(req);
   const providedToken = req.nextUrl.searchParams.get('shareToken')?.trim() || '';
-  const owner = actor.authenticated && isSiteOwner(site, actor.email);
+  const owner = actor.authenticated && isSiteOwner(site, actor.identity, actor.email);
 
   // Only verified site owner may read full collabShare (including shareToken & collaborator emails)
   if (!owner) {
@@ -136,7 +147,7 @@ export async function POST(
     const body = (await req.json()) as Record<string, unknown>;
     const action = typeof body.action === 'string' ? body.action : '';
     const actor = await resolveRequestActor(req);
-    const owner = actor.authenticated && isSiteOwner(site, actor.email);
+    const owner = actor.authenticated && isSiteOwner(site, actor.identity, actor.email);
 
     const shareToken =
       typeof body.shareToken === 'string' ? body.shareToken.trim() : '';

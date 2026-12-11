@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { resolveRequestActor } from '@/lib/auth0ServerAuth';
+import { matchesDualIdentityOwnership } from '@/lib/identityOwnership';
 import { normalizeFolderPath } from '@/lib/mediaManager';
 import {
   buildSoftDeleteMetadata,
@@ -45,7 +46,7 @@ export async function GET(
   if (assetRecord) {
     // Soft-deleted assets in Recycle Bin are not publicly accessible
     const actor = await resolveRequestActor(req);
-    let access = canUserAccessMediaAsset(assetRecord, actor.email, {
+    let access = canUserAccessMediaAsset(assetRecord, actor.identity, {
       isPublicSiteEmbed: false,
     });
 
@@ -76,7 +77,7 @@ export async function GET(
             s.advancedDesign?.ogImageUrl?.includes(mediaRef))
       );
       if (isReferencedByPublishedSite) {
-        access = canUserAccessMediaAsset(assetRecord, actor.email, {
+        access = canUserAccessMediaAsset(assetRecord, actor.identity, {
           isPublicSiteEmbed: true,
         });
       }
@@ -159,7 +160,7 @@ export async function PATCH(
       filename?: string;
       visibility?: MediaAssetVisibility;
     };
-    const store = await hydrateMediaStoreFromEdge(actor.email);
+    const store = await hydrateMediaStoreFromEdge(actor.identity);
     const currentMedia = store.media ?? [];
     const index = currentMedia.findIndex((m) => m.id === id);
     if (index === -1) {
@@ -167,8 +168,10 @@ export async function PATCH(
     }
 
     const existing = currentMedia[index];
-    const ownerEmail = (existing.ownerEmail || 'owner@vz.gay').trim().toLowerCase();
-    if (ownerEmail !== actor.email.trim().toLowerCase()) {
+    if (
+      !actor.isLocalPreviewFallback &&
+      !matchesDualIdentityOwnership({ ownerEmail: existing.ownerEmail }, actor.identity)
+    ) {
       return NextResponse.json(
         { error: 'Akses ditolak. Hanya pemilik aset yang dapat mengubah file ini.' },
         { status: 403 }
@@ -248,7 +251,7 @@ export async function DELETE(
 
   const { id } = await context.params;
   const permanent = req.nextUrl.searchParams.get('permanent') === 'true';
-  const store = await hydrateMediaStoreFromEdge(actor.email);
+  const store = await hydrateMediaStoreFromEdge(actor.identity);
   const currentMedia = store.media ?? [];
   const index = currentMedia.findIndex((m) => m.id === id);
   if (index === -1) {
@@ -256,8 +259,10 @@ export async function DELETE(
   }
 
   const existing = currentMedia[index];
-  const ownerEmail = (existing.ownerEmail || 'owner@vz.gay').trim().toLowerCase();
-  if (ownerEmail !== actor.email.trim().toLowerCase()) {
+  if (
+    !actor.isLocalPreviewFallback &&
+    !matchesDualIdentityOwnership({ ownerEmail: existing.ownerEmail }, actor.identity)
+  ) {
     return NextResponse.json(
       { error: 'Akses ditolak. Hanya pemilik aset yang dapat menghapus file ini.' },
       { status: 403 }

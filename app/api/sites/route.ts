@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { appendAuditLogs, createSiteAuditLogEntry } from '@/lib/auditLog';
 import { resolveRequestActor } from '@/lib/auth0ServerAuth';
+import { canIdentityViewSite } from '@/lib/identityOwnership';
 import {
   DEFAULT_BLOG_DAILY_FAIR_USE_LIMIT,
   DEFAULT_BLOG_FIXED_CAP_FALLBACK,
@@ -164,19 +165,11 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const store = await hydrateWorkspaceStoreFromEdge(actor.email);
+  const store = await hydrateWorkspaceStoreFromEdge(actor.identity);
   const actorEmail = actor.email.trim().toLowerCase();
   const visibleSites = actor.isLocalPreviewFallback
     ? store.sites
-    : store.sites.filter(
-        (s) =>
-          s.ownerEmail.trim().toLowerCase() === actorEmail ||
-          Boolean(
-            s.collabShare?.collaborators?.some(
-              (c) => c.email.trim().toLowerCase() === actorEmail
-            )
-          )
-      );
+    : store.sites.filter((s) => canIdentityViewSite(s, actor.identity));
   const activeSites = filterActiveSites(visibleSites);
   const trashedSites = filterTrashedSites(visibleSites);
   const incomingTransfers = listIncomingSiteTransfersForActor(store.sites, actorEmail, {
@@ -362,6 +355,7 @@ export async function POST(req: NextRequest) {
       rootDomain: requestedRoot,
       hostname: validation.hostname,
       status: initialStatus,
+      ownerSub: actor.sub || undefined,
       ownerEmail,
       seoTitle: `${name} · ${validation.hostname}`,
       seoDescription: seoDesc,

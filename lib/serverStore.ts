@@ -24,6 +24,11 @@ import {
   LEGACY_BLOG_DAILY_FAIR_USE_LIMIT,
 } from './domainRules';
 import {
+  buildDualIdentityCandidates,
+  buildSqlInClause,
+  type DualIdentityContext,
+} from './identityOwnership';
+import {
   ensureBuiltInMediaFolders,
   normalizeFolderPath,
 } from './mediaManager';
@@ -839,7 +844,7 @@ async function writeSitePayloadToD1(
           site.rootDomain,
           host,
           effectiveStatus,
-          normalizedOwnerEmail,
+          (site.ownerSub && site.ownerSub.trim()) || normalizedOwnerEmail,
           normalizedOwnerEmail,
           site.seoTitle,
           site.seoDescription,
@@ -1769,6 +1774,8 @@ async function assembleSiteFromD1Row(
     if (full && full.id && full.hostname) {
       return {
         ...full,
+        ownerSub:
+          (typeof row.owner_sub === 'string' && row.owner_sub.trim()) || full.ownerSub,
         status: (row.status as SiteProject['status']) || full.status,
         deletedAt:
           typeof row.deleted_at === 'string' && row.deleted_at
@@ -1832,6 +1839,7 @@ async function assembleSiteFromD1Row(
     rootDomain: (row.root_domain as SiteProject['rootDomain']) || 'kaca.blog',
     hostname,
     status: row.status === 'draft' ? 'draft' : 'published',
+    ownerSub: typeof row.owner_sub === 'string' && row.owner_sub.trim() ? row.owner_sub.trim() : undefined,
     ownerEmail: String(row.owner_email || 'owner@vz.gay'),
     seoTitle: String(row.seo_title || row.name || hostname),
     seoDescription: String(row.seo_description || ''),
@@ -1899,7 +1907,7 @@ function mediaTimestampMs(asset: SiteMediaAsset): number {
  * and Recycle Bin items never disappear across isolates or page refreshes.
  */
 export async function hydrateMediaStoreFromEdge(
-  ownerEmail?: string | null,
+  ownerIdentity?: string | DualIdentityContext | null,
   baseStore?: WorkspaceStoreData
 ): Promise<WorkspaceStoreData> {
   const store = baseStore ?? readWorkspaceStore();
@@ -1914,7 +1922,9 @@ export async function hydrateMediaStoreFromEdge(
   }
   if (!kv && mediaDbs.length === 0) return store;
 
-  const normalizedOwner = ownerEmail?.trim().toLowerCase() || null;
+  const identityCandidates = buildDualIdentityCandidates(ownerIdentity);
+  const normalizedOwner = identityCandidates.primaryEmail;
+  const emailClause = buildSqlInClause(identityCandidates.emails);
   let d1ReadOk = false;
   let kvReadOk = false;
 
@@ -1923,26 +1933,30 @@ export async function hydrateMediaStoreFromEdge(
   for (const targetDb of [...mediaDbs].reverse()) {
     try {
       await ensureCloudflareMediaTables(targetDb);
-      if (normalizedOwner) {
-        // 1. Owned assets via composite index `idx_media_owner_created`
+      if (emailClause.params.length > 0) {
+        // 1. Owned assets across all linked user emails (`primaryEmail`, `vzMail`)
+        const ownedSql =
+          emailClause.params.length === 1
+            ? 'SELECT id, site_id, owner_email, filename, url, mime_type, original_mime_type, original_bytes, compressed_bytes, asset_kind, visibility, shared_with_json, metadata_json, created_at, deleted_at, purge_at, deleted_by FROM media_assets WHERE owner_email = ? COLLATE NOCASE ORDER BY created_at DESC LIMIT 500'
+            : `SELECT id, site_id, owner_email, filename, url, mime_type, original_mime_type, original_bytes, compressed_bytes, asset_kind, visibility, shared_with_json, metadata_json, created_at, deleted_at, purge_at, deleted_by FROM media_assets WHERE LOWER(owner_email) IN (${emailClause.placeholders}) ORDER BY created_at DESC LIMIT 500`;
         const ownedRes = await targetDb
-          .prepare(
-            'SELECT id, site_id, owner_email, filename, url, mime_type, original_mime_type, original_bytes, compressed_bytes, asset_kind, visibility, shared_with_json, metadata_json, created_at, deleted_at, purge_at, deleted_by FROM media_assets WHERE owner_email = ? COLLATE NOCASE ORDER BY created_at DESC LIMIT 500'
-          )
-          .bind(normalizedOwner)
+          .prepare(ownedSql)
+          .bind(...emailClause.params)
           .all<Record<string, unknown>>();
         for (const row of ownedRes.results) {
           const assembled = assembleMediaFromD1Row(row);
           if (assembled) d1MediaList.push(assembled);
         }
 
-        // 2. "Shared With Me" assets via indexed `media_shares(shared_email COLLATE NOCASE, media_id)`
+        // 2. "Shared With Me" assets across all linked user emails
         try {
+          const sharedSql =
+            emailClause.params.length === 1
+              ? 'SELECT a.id, a.site_id, a.owner_email, a.filename, a.url, a.mime_type, a.original_mime_type, a.original_bytes, a.compressed_bytes, a.asset_kind, a.visibility, a.shared_with_json, a.metadata_json, a.created_at, a.deleted_at, a.purge_at, a.deleted_by FROM media_assets a INNER JOIN media_shares ms ON ms.media_id = a.id WHERE ms.shared_email = ? COLLATE NOCASE ORDER BY a.created_at DESC LIMIT 200'
+              : `SELECT a.id, a.site_id, a.owner_email, a.filename, a.url, a.mime_type, a.original_mime_type, a.original_bytes, a.compressed_bytes, a.asset_kind, a.visibility, a.shared_with_json, a.metadata_json, a.created_at, a.deleted_at, a.purge_at, a.deleted_by FROM media_assets a INNER JOIN media_shares ms ON ms.media_id = a.id WHERE LOWER(ms.shared_email) IN (${emailClause.placeholders}) ORDER BY a.created_at DESC LIMIT 200`;
           const sharedRes = await targetDb
-            .prepare(
-              'SELECT a.id, a.site_id, a.owner_email, a.filename, a.url, a.mime_type, a.original_mime_type, a.original_bytes, a.compressed_bytes, a.asset_kind, a.visibility, a.shared_with_json, a.metadata_json, a.created_at, a.deleted_at, a.purge_at, a.deleted_by FROM media_assets a INNER JOIN media_shares ms ON ms.media_id = a.id WHERE ms.shared_email = ? COLLATE NOCASE ORDER BY a.created_at DESC LIMIT 200'
-            )
-            .bind(normalizedOwner)
+            .prepare(sharedSql)
+            .bind(...emailClause.params)
             .all<Record<string, unknown>>();
           for (const row of sharedRes.results) {
             const assembled = assembleMediaFromD1Row(row);
@@ -2043,15 +2057,17 @@ export async function hydrateMediaStoreFromEdge(
     ): Promise<boolean> => {
       try {
         await ensureCloudflareMediaTables(targetDb);
+        const folderSql =
+          emailClause.params.length === 1
+            ? 'SELECT id, owner_email, name, parent_id, path, created_at, updated_at FROM media_folders WHERE owner_email = ? COLLATE NOCASE ORDER BY path ASC LIMIT 200'
+            : `SELECT id, owner_email, name, parent_id, path, created_at, updated_at FROM media_folders WHERE LOWER(owner_email) IN (${emailClause.placeholders}) ORDER BY path ASC LIMIT 200`;
         const fRes = await targetDb
-          .prepare(
-            'SELECT id, owner_email, name, parent_id, path, created_at, updated_at FROM media_folders WHERE owner_email = ? COLLATE NOCASE ORDER BY path ASC LIMIT 200'
-          )
-          .bind(normalizedOwner)
+          .prepare(folderSql)
+          .bind(...emailClause.params)
           .all<Record<string, unknown>>();
         for (const r of fRes.results) {
           const rowOwner = String(r.owner_email || normalizedOwner).trim().toLowerCase();
-          if (rowOwner !== normalizedOwner) continue;
+          if (!identityCandidates.emails.includes(rowOwner)) continue;
           const id = String(r.id);
           dest.set(id, {
             id,
@@ -2216,7 +2232,7 @@ export async function findMediaByIdFromEdge(id: string): Promise<SiteMediaAsset 
  * and KV (`TENANT_ROUTING_KV`) into the current Worker isolate.
  */
 export async function hydrateWorkspaceStoreFromEdge(
-  ownerEmail?: string | null
+  ownerIdentity?: string | DualIdentityContext | null
 ): Promise<WorkspaceStoreData> {
   const store = readWorkspaceStore();
   const bindings = await getCloudflareBindings();
@@ -2251,7 +2267,11 @@ export async function hydrateWorkspaceStoreFromEdge(
     }
   };
 
-  const normalizedOwner = ownerEmail?.trim().toLowerCase() || null;
+  const identityCandidates = buildDualIdentityCandidates(ownerIdentity);
+  const hasScopedIdentity =
+    identityCandidates.emails.length > 0 || identityCandidates.allOwnerSubCandidates.length > 0;
+  const emailClause = buildSqlInClause(identityCandidates.emails);
+  const subClause = buildSqlInClause(identityCandidates.allOwnerSubCandidates);
   let d1SiteReadOk = false;
 
   // Query Master DB first, then specialist shards so specialist rows win ties on equal timestamps
@@ -2260,53 +2280,75 @@ export async function hydrateWorkspaceStoreFromEdge(
     try {
       await ensureCloudflareSitesColumns(db);
       let rows: Record<string, unknown>[] = [];
-      if (normalizedOwner) {
-        // 1. Owner's own sites via `idx_sites_owner_email_updated`
+      if (hasScopedIdentity) {
+        // 1. Owner's own sites matching dual identity (`owner_email` & `owner_sub`)
+        const whereParts: string[] = [];
+        const bindParams: string[] = [];
+        if (emailClause.params.length === 1 && subClause.params.length <= 1 && identityCandidates.subs.length === 0) {
+          // Fast-path single email hits `idx_sites_owner_email_updated`
+          whereParts.push('owner_email = ? COLLATE NOCASE');
+          bindParams.push(emailClause.params[0]);
+        } else {
+          if (emailClause.params.length > 0) {
+            whereParts.push(`LOWER(owner_email) IN (${emailClause.placeholders})`);
+            bindParams.push(...emailClause.params);
+          }
+          if (subClause.params.length > 0) {
+            whereParts.push(`LOWER(owner_sub) IN (${subClause.placeholders})`);
+            bindParams.push(...subClause.params);
+          }
+        }
+        const whereSql = whereParts.join(' OR ');
+
         try {
           const res = await db
             .prepare(
-              'SELECT id, name, service, account_mode, slug, root_domain, hostname, status, owner_email, seo_title, seo_description, theme_json, blocks_json, payload_json, webhook_enabled, rss_enabled, monthly_views, created_at, updated_at, published_at, deleted_at, purge_at, deleted_by FROM sites WHERE owner_email = ? COLLATE NOCASE ORDER BY updated_at DESC LIMIT 200'
+              `SELECT id, name, service, account_mode, slug, root_domain, hostname, status, owner_sub, owner_email, seo_title, seo_description, theme_json, blocks_json, payload_json, webhook_enabled, rss_enabled, monthly_views, created_at, updated_at, published_at, deleted_at, purge_at, deleted_by FROM sites WHERE ${whereSql} ORDER BY updated_at DESC LIMIT 200`
             )
-            .bind(normalizedOwner)
+            .bind(...bindParams)
             .all<Record<string, unknown>>();
           rows = res.results;
         } catch {
           const res = await db
             .prepare(
-              'SELECT id, name, service, account_mode, slug, root_domain, hostname, status, owner_email, seo_title, seo_description, theme_json, blocks_json, webhook_enabled, rss_enabled, monthly_views, created_at, updated_at, published_at FROM sites WHERE owner_email = ? COLLATE NOCASE ORDER BY updated_at DESC LIMIT 200'
+              `SELECT id, name, service, account_mode, slug, root_domain, hostname, status, owner_sub, owner_email, seo_title, seo_description, theme_json, blocks_json, webhook_enabled, rss_enabled, monthly_views, created_at, updated_at, published_at FROM sites WHERE ${whereSql} ORDER BY updated_at DESC LIMIT 200`
             )
-            .bind(normalizedOwner)
+            .bind(...bindParams)
             .all<Record<string, unknown>>();
           rows = res.results;
         }
 
-        // 2. Collaborator & incoming ownership transfer sites via `idx_site_access_member_email`
-        try {
-          const memberRes = await db
-            .prepare(
-              'SELECT s.id, s.name, s.service, s.account_mode, s.slug, s.root_domain, s.hostname, s.status, s.owner_email, s.seo_title, s.seo_description, s.theme_json, s.blocks_json, s.payload_json, s.webhook_enabled, s.rss_enabled, s.monthly_views, s.created_at, s.updated_at, s.published_at, s.deleted_at, s.purge_at, s.deleted_by FROM sites s INNER JOIN site_access_members m ON m.site_id = s.id WHERE m.member_email = ? COLLATE NOCASE ORDER BY s.updated_at DESC LIMIT 100'
-            )
-            .bind(normalizedOwner)
-            .all<Record<string, unknown>>();
-          if (memberRes.results.length > 0) {
-            rows = [...rows, ...memberRes.results];
+        // 2. Collaborator & incoming ownership transfer sites across all linked emails
+        if (emailClause.params.length > 0) {
+          try {
+            const memberSql =
+              emailClause.params.length === 1
+                ? 'SELECT s.id, s.name, s.service, s.account_mode, s.slug, s.root_domain, s.hostname, s.status, s.owner_sub, s.owner_email, s.seo_title, s.seo_description, s.theme_json, s.blocks_json, s.payload_json, s.webhook_enabled, s.rss_enabled, s.monthly_views, s.created_at, s.updated_at, s.published_at, s.deleted_at, s.purge_at, s.deleted_by FROM sites s INNER JOIN site_access_members m ON m.site_id = s.id WHERE m.member_email = ? COLLATE NOCASE ORDER BY s.updated_at DESC LIMIT 100'
+                : `SELECT s.id, s.name, s.service, s.account_mode, s.slug, s.root_domain, s.hostname, s.status, s.owner_sub, s.owner_email, s.seo_title, s.seo_description, s.theme_json, s.blocks_json, s.payload_json, s.webhook_enabled, s.rss_enabled, s.monthly_views, s.created_at, s.updated_at, s.published_at, s.deleted_at, s.purge_at, s.deleted_by FROM sites s INNER JOIN site_access_members m ON m.site_id = s.id WHERE LOWER(m.member_email) IN (${emailClause.placeholders}) ORDER BY s.updated_at DESC LIMIT 100`;
+            const memberRes = await db
+              .prepare(memberSql)
+              .bind(...emailClause.params)
+              .all<Record<string, unknown>>();
+            if (memberRes.results.length > 0) {
+              rows = [...rows, ...memberRes.results];
+            }
+          } catch {
+            // Legacy schema without site_access_members — non-fatal
           }
-        } catch {
-          // Legacy schema without site_access_members — non-fatal
         }
       } else {
         // Unscoped hydration uses `idx_sites_updated_at`
         try {
           const res = await db
             .prepare(
-              'SELECT id, name, service, account_mode, slug, root_domain, hostname, status, owner_email, seo_title, seo_description, theme_json, blocks_json, payload_json, webhook_enabled, rss_enabled, monthly_views, created_at, updated_at, published_at, deleted_at, purge_at, deleted_by FROM sites ORDER BY updated_at DESC LIMIT 200'
+              'SELECT id, name, service, account_mode, slug, root_domain, hostname, status, owner_sub, owner_email, seo_title, seo_description, theme_json, blocks_json, payload_json, webhook_enabled, rss_enabled, monthly_views, created_at, updated_at, published_at, deleted_at, purge_at, deleted_by FROM sites ORDER BY updated_at DESC LIMIT 200'
             )
             .all<Record<string, unknown>>();
           rows = res.results;
         } catch {
           const res = await db
             .prepare(
-              'SELECT id, name, service, account_mode, slug, root_domain, hostname, status, owner_email, seo_title, seo_description, theme_json, blocks_json, webhook_enabled, rss_enabled, monthly_views, created_at, updated_at, published_at FROM sites ORDER BY updated_at DESC LIMIT 200'
+              'SELECT id, name, service, account_mode, slug, root_domain, hostname, status, owner_sub, owner_email, seo_title, seo_description, theme_json, blocks_json, webhook_enabled, rss_enabled, monthly_views, created_at, updated_at, published_at FROM sites ORDER BY updated_at DESC LIMIT 200'
             )
             .all<Record<string, unknown>>();
           rows = res.results;
@@ -2324,7 +2366,7 @@ export async function hydrateWorkspaceStoreFromEdge(
   }
 
   // Skip unscoped KV fan-out (up to 60 KV reads) when strongly consistent D1 succeeded for a scoped owner
-  if (kv && (!d1SiteReadOk || !normalizedOwner)) {
+  if (kv && (!d1SiteReadOk || !hasScopedIdentity)) {
     try {
       const list = await kv.list({ prefix: 'site:', limit: 200 });
       await Promise.all(
@@ -2346,7 +2388,7 @@ export async function hydrateWorkspaceStoreFromEdge(
     sites: mergedSites,
   };
   globalThis.__vzBuilderMemoryStore = cloneStore(withSites);
-  return hydrateMediaStoreFromEdge(ownerEmail, withSites);
+  return hydrateMediaStoreFromEdge(ownerIdentity, withSites);
 }
 
 /**

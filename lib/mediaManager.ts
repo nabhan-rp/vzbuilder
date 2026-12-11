@@ -1,3 +1,7 @@
+import {
+  matchesDualIdentityOwnership,
+  type DualIdentityContext,
+} from './identityOwnership';
 import type { MediaFolder, SiteMediaAsset } from './types';
 
 export interface BuiltInMediaFolderSpec {
@@ -126,7 +130,7 @@ export function buildCascadeFolderDeletionPlan(
   folders: readonly MediaFolder[],
   media: readonly SiteMediaAsset[],
   targetFolderId: string,
-  ownerEmail?: string
+  ownerEmailOrIdentity?: string | DualIdentityContext | null
 ): CascadeFolderDeletionPlan | null {
   const target = folders.find((f) => f.id === targetFolderId);
   if (!target) return null;
@@ -172,12 +176,13 @@ export function buildCascadeFolderDeletionPlan(
     removedFolders.map((f) => normalizeFolderPath(f.path).toLowerCase())
   );
 
-  const normalizedOwner = ownerEmail ? ownerEmail.trim().toLowerCase() : null;
   const affectedAssets = media.filter((asset) => {
     if (asset.deletedAt) return false;
-    if (normalizedOwner) {
-      const assetOwner = (asset.ownerEmail || 'owner@vz.gay').trim().toLowerCase();
-      if (assetOwner !== normalizedOwner) return false;
+    if (ownerEmailOrIdentity) {
+      const assetOwner = asset.ownerEmail || 'owner@vz.gay';
+      if (!matchesDualIdentityOwnership({ ownerEmail: assetOwner }, ownerEmailOrIdentity)) {
+        return false;
+      }
     }
     if (asset.folderId && removedFolderIds.has(asset.folderId)) {
       return true;

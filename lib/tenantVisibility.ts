@@ -1,8 +1,14 @@
+import {
+  canIdentityEditSite,
+  canIdentityViewSite,
+  type DualIdentityContext,
+} from './identityOwnership';
 import type { SiteProject } from './types';
 
 export interface SiteAccessActor {
   authenticated: boolean;
   email: string | null;
+  identity?: DualIdentityContext | null;
   isLocalPreviewFallback?: boolean;
 }
 
@@ -12,13 +18,14 @@ export interface PreviewAccessDecision {
   reason: 'ok' | 'not_found' | 'deleted' | 'draft_public_subdomain' | 'draft_unauthorized';
 }
 
-function normalizeEmail(email: string | null | undefined): string {
-  return (email ?? '').trim().toLowerCase();
+function resolveActorIdentity(actor: SiteAccessActor): DualIdentityContext {
+  if (actor.identity) return actor.identity;
+  return { primaryEmail: actor.email };
 }
 
 /**
- * Returns true if the authenticated actor owns the site or is explicitly listed
- * as an invited collaborator (viewer or editor) on the site.
+ * Returns true if the authenticated actor owns the site (via vzSub, legacyAuth0Sub,
+ * primaryEmail, or vzMail) or is explicitly listed as an invited collaborator.
  */
 export function canActorViewSite(
   site: SiteProject,
@@ -26,16 +33,12 @@ export function canActorViewSite(
 ): boolean {
   if (!actor || !actor.authenticated) return false;
   if (actor.isLocalPreviewFallback) return true;
-  const actorEmail = normalizeEmail(actor.email);
-  if (!actorEmail) return false;
-  if (normalizeEmail(site.ownerEmail) === actorEmail) return true;
-  return Boolean(
-    site.collabShare?.collaborators?.some((c) => normalizeEmail(c.email) === actorEmail)
-  );
+  return canIdentityViewSite(site, resolveActorIdentity(actor));
 }
 
 /**
- * Returns true if the authenticated actor owns the site or is listed with 'editor' role.
+ * Returns true if the authenticated actor owns the site (via dual-identity matching)
+ * or is listed with 'editor' role.
  */
 export function canActorEditSite(
   site: SiteProject,
@@ -43,14 +46,7 @@ export function canActorEditSite(
 ): boolean {
   if (!actor || !actor.authenticated) return false;
   if (actor.isLocalPreviewFallback) return true;
-  const actorEmail = normalizeEmail(actor.email);
-  if (!actorEmail) return false;
-  if (normalizeEmail(site.ownerEmail) === actorEmail) return true;
-  return Boolean(
-    site.collabShare?.collaborators?.some(
-      (c) => normalizeEmail(c.email) === actorEmail && c.role === 'editor'
-    )
-  );
+  return canIdentityEditSite(site, resolveActorIdentity(actor));
 }
 
 /**

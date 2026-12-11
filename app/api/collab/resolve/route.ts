@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { resolveRequestActor } from '@/lib/auth0ServerAuth';
 import { evaluateSharedEditorAccess } from '@/lib/collabEngine';
 import { listActiveRoomParticipants } from '@/lib/collabRoomHub';
+import { matchesDualIdentityOwnership } from '@/lib/identityOwnership';
 import { canUserAccessMediaAsset } from '@/lib/recycleBin';
 import { readWorkspaceStore } from '@/lib/serverStore';
 
@@ -62,8 +63,11 @@ export async function GET(req: NextRequest) {
 
   // Strip sensitive owner-only collaborator directory before returning site snapshot to non-owners
   const isOwner =
-    Boolean(verifiedVisitorEmail) &&
-    matchedSite.ownerEmail.trim().toLowerCase() === verifiedVisitorEmail!.trim().toLowerCase();
+    actor.verifiedByAuth0 &&
+    matchesDualIdentityOwnership(
+      { ownerEmail: matchedSite.ownerEmail, ownerSub: matchedSite.ownerSub },
+      actor.identity
+    );
 
   const sanitizedSite = isOwner
     ? matchedSite
@@ -81,9 +85,13 @@ export async function GET(req: NextRequest) {
   const accessibleMedia = (store.media ?? []).filter((asset) => {
     if (asset.deletedAt) return false;
     if (asset.siteId !== matchedSite.id) return false;
-    return canUserAccessMediaAsset(asset, verifiedVisitorEmail, {
-      isPublicSiteEmbed: asset.visibility === 'public_site',
-    }).allowed;
+    return canUserAccessMediaAsset(
+      asset,
+      actor.verifiedByAuth0 ? actor.identity : undefined,
+      {
+        isPublicSiteEmbed: asset.visibility === 'public_site',
+      }
+    ).allowed;
   });
 
   return NextResponse.json(

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { resolveRequestActor } from '@/lib/auth0ServerAuth';
+import { matchesDualIdentityOwnership } from '@/lib/identityOwnership';
 import {
   computeDaysRemainingBeforePurge,
   EMPTY_TRASH_CONFIRMATION_PHRASE,
@@ -32,22 +33,21 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const callerEmail = actor.email.trim().toLowerCase();
-  const store = await hydrateWorkspaceStoreFromEdge(callerEmail);
+  const store = await hydrateWorkspaceStoreFromEdge(actor.identity);
 
-  const matchesOwner = (ownerEmail?: string | null) =>
+  const matchesSiteOwner = (ownerSub?: string | null, ownerEmail?: string | null) =>
     actor.isLocalPreviewFallback ||
-    (ownerEmail || 'nabhan@vz.gay').trim().toLowerCase() === callerEmail;
+    matchesDualIdentityOwnership({ ownerSub, ownerEmail }, actor.identity);
 
   const trashedSites = store.sites
-    .filter((s) => isSoftDeleted(s) && matchesOwner(s.ownerEmail))
+    .filter((s) => isSoftDeleted(s) && matchesSiteOwner(s.ownerSub, s.ownerEmail))
     .map((s) => ({
       ...s,
       daysRemaining: computeDaysRemainingBeforePurge(s),
     }));
 
   const trashedMedia = (store.media ?? [])
-    .filter((m) => isSoftDeleted(m) && matchesOwner(m.ownerEmail))
+    .filter((m) => isSoftDeleted(m) && matchesSiteOwner(null, m.ownerEmail))
     .map((m) => ({
       ...m,
       daysRemaining: computeDaysRemainingBeforePurge(m),
@@ -93,7 +93,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Parameter Recycle Bin tidak valid.' }, { status: 400 });
     }
 
-    const store = await hydrateWorkspaceStoreFromEdge(callerEmail);
+    const store = await hydrateWorkspaceStoreFromEdge(actor.identity);
 
     if (body.itemType === 'site') {
       const idx = store.sites.findIndex((s) => s.id === id && isSoftDeleted(s));
@@ -103,7 +103,10 @@ export async function POST(req: NextRequest) {
       const target = store.sites[idx];
       if (
         !actor.isLocalPreviewFallback &&
-        (target.ownerEmail || 'nabhan@vz.gay').trim().toLowerCase() !== callerEmail
+        !matchesDualIdentityOwnership(
+          { ownerSub: target.ownerSub, ownerEmail: target.ownerEmail },
+          actor.identity
+        )
       ) {
         return NextResponse.json({ error: 'Akses ditolak.' }, { status: 403 });
       }
@@ -146,7 +149,7 @@ export async function POST(req: NextRequest) {
       const target = mediaList[idx];
       if (
         !actor.isLocalPreviewFallback &&
-        (target.ownerEmail || 'nabhan@vz.gay').trim().toLowerCase() !== callerEmail
+        !matchesDualIdentityOwnership({ ownerEmail: target.ownerEmail }, actor.identity)
       ) {
         return NextResponse.json({ error: 'Akses ditolak.' }, { status: 403 });
       }
@@ -211,18 +214,17 @@ export async function DELETE(req: NextRequest) {
       );
     }
 
-    const callerEmail = actor.email.trim().toLowerCase();
-    const store = await hydrateWorkspaceStoreFromEdge(callerEmail);
+    const store = await hydrateWorkspaceStoreFromEdge(actor.identity);
 
-    const matchesOwner = (ownerEmail?: string | null) =>
+    const matchesOwner = (ownerSub?: string | null, ownerEmail?: string | null) =>
       actor.isLocalPreviewFallback ||
-      (ownerEmail || 'nabhan@vz.gay').trim().toLowerCase() === callerEmail;
+      matchesDualIdentityOwnership({ ownerSub, ownerEmail }, actor.identity);
 
     const sitesToPurge = store.sites.filter(
-      (s) => isSoftDeleted(s) && matchesOwner(s.ownerEmail)
+      (s) => isSoftDeleted(s) && matchesOwner(s.ownerSub, s.ownerEmail)
     );
     const mediaToPurge = (store.media ?? []).filter(
-      (m) => isSoftDeleted(m) && matchesOwner(m.ownerEmail)
+      (m) => isSoftDeleted(m) && matchesOwner(null, m.ownerEmail)
     );
 
     const purgedSiteIds = new Set(sitesToPurge.map((s) => s.id));

@@ -1,3 +1,8 @@
+import {
+  buildDualIdentityCandidates,
+  matchesMediaOwnershipOrShare,
+  type DualIdentityContext,
+} from './identityOwnership';
 import type { SiteMediaAsset, SiteProject, StorageUsageSummary } from './types';
 
 export const RECYCLE_BIN_RETENTION_DAYS = 14;
@@ -61,28 +66,26 @@ export function validateEmptyTrashConfirmation(
 
 export function canUserAccessMediaAsset(
   asset: SiteMediaAsset,
-  requesterEmail: string | null | undefined,
+  requesterIdentity: string | DualIdentityContext | null | undefined,
   options: { isPublicSiteEmbed?: boolean } = {}
 ): { allowed: boolean; accessRole: 'owner' | 'shared_use' | 'shared_view' | 'public_site' | 'denied' } {
+  const candidates = buildDualIdentityCandidates(requesterIdentity);
+  const { isOwner, isShared } = matchesMediaOwnershipOrShare(asset, requesterIdentity);
+
   if (isSoftDeleted(asset)) {
-    const normalizedRequester = requesterEmail?.trim().toLowerCase() || '';
-    const normalizedOwner = asset.ownerEmail?.trim().toLowerCase() || '';
-    if (normalizedRequester && normalizedOwner && normalizedRequester === normalizedOwner) {
+    if (isOwner) {
       return { allowed: true, accessRole: 'owner' };
     }
     return { allowed: false, accessRole: 'denied' };
   }
 
-  const normalizedRequester = requesterEmail?.trim().toLowerCase() || '';
-  const normalizedOwner = asset.ownerEmail?.trim().toLowerCase() || '';
-
-  if (normalizedRequester && normalizedOwner && normalizedRequester === normalizedOwner) {
+  if (isOwner) {
     return { allowed: true, accessRole: 'owner' };
   }
 
-  if (normalizedRequester && Array.isArray(asset.sharedWith)) {
-    const shareEntry = asset.sharedWith.find(
-      (entry) => entry.email.trim().toLowerCase() === normalizedRequester
+  if (isShared && Array.isArray(asset.sharedWith)) {
+    const shareEntry = asset.sharedWith.find((entry) =>
+      candidates.emails.includes(entry.email.trim().toLowerCase())
     );
     if (shareEntry) {
       return {
@@ -102,24 +105,22 @@ export function canUserAccessMediaAsset(
 
 export function computeAccountStorageUsage(
   allMedia: SiteMediaAsset[],
-  ownerEmail?: string | null,
+  ownerIdentity?: string | DualIdentityContext | null,
   quotaBytes: number = DEFAULT_ACCOUNT_STORAGE_QUOTA_BYTES
 ): StorageUsageSummary {
-  const normalizedOwner = (ownerEmail || '').trim().toLowerCase();
+  const candidates = buildDualIdentityCandidates(ownerIdentity);
+  const hasFilter = candidates.emails.length > 0 || candidates.subs.length > 0;
+  const normalizedOwner = candidates.primaryEmail || '';
 
-  const owned = normalizedOwner
-    ? allMedia.filter(
-        (item) => (item.ownerEmail || '').trim().toLowerCase() === normalizedOwner
-      )
+  const owned = hasFilter
+    ? allMedia.filter((item) => matchesMediaOwnershipOrShare(item, ownerIdentity).isOwner)
     : allMedia;
-  const sharedWithMe = normalizedOwner
-    ? allMedia.filter(
-        (item) =>
-          !isSoftDeleted(item) &&
-          (item.ownerEmail || '').trim().toLowerCase() !== normalizedOwner &&
-          Array.isArray(item.sharedWith) &&
-          item.sharedWith.some((s) => s.email.trim().toLowerCase() === normalizedOwner)
-      )
+  const sharedWithMe = hasFilter
+    ? allMedia.filter((item) => {
+        if (isSoftDeleted(item)) return false;
+        const match = matchesMediaOwnershipOrShare(item, ownerIdentity);
+        return !match.isOwner && match.isShared;
+      })
     : [];
 
   let activeBytes = 0;

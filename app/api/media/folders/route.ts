@@ -9,6 +9,7 @@ import {
   normalizeFolderPath,
   sanitizeFolderName,
 } from '@/lib/mediaManager';
+import { matchesDualIdentityOwnership } from '@/lib/identityOwnership';
 import { buildSoftDeleteMetadata } from '@/lib/recycleBin';
 import {
   hydrateMediaStoreFromEdge,
@@ -28,7 +29,7 @@ export async function GET(req: NextRequest) {
   }
 
   const ownerEmail = actor.email.trim().toLowerCase();
-  const store = await hydrateMediaStoreFromEdge(ownerEmail);
+  const store = await hydrateMediaStoreFromEdge(actor.identity);
   const folders = ensureBuiltInMediaFolders(store.mediaFolders ?? [], ownerEmail);
   return NextResponse.json(
     { folders },
@@ -56,7 +57,7 @@ export async function POST(req: NextRequest) {
     }
 
     const ownerEmail = actor.email.trim().toLowerCase();
-    const store = await hydrateMediaStoreFromEdge(ownerEmail);
+    const store = await hydrateMediaStoreFromEdge(actor.identity);
     const folders = ensureBuiltInMediaFolders(store.mediaFolders ?? [], ownerEmail);
     const parentId =
       typeof body.parentId === 'string' && body.parentId.trim()
@@ -141,7 +142,7 @@ export async function PATCH(req: NextRequest) {
     }
 
     const ownerEmail = actor.email.trim().toLowerCase();
-    const store = await hydrateMediaStoreFromEdge(ownerEmail);
+    const store = await hydrateMediaStoreFromEdge(actor.identity);
     const folders = ensureBuiltInMediaFolders(store.mediaFolders ?? [], ownerEmail);
     const target = folders.find((f) => f.id === id);
     if (!target) {
@@ -218,8 +219,8 @@ export async function PATCH(req: NextRequest) {
     const updatedAssets: NonNullable<typeof store.media> = [];
     store.mediaFolders = nextFolders;
     store.media = (store.media ?? []).map((asset) => {
-      const assetOwner = (asset.ownerEmail || 'owner@vz.gay').trim().toLowerCase();
-      if (assetOwner !== ownerEmail) return asset;
+      const assetOwner = asset.ownerEmail || 'owner@vz.gay';
+      if (!matchesDualIdentityOwnership({ ownerEmail: assetOwner }, actor.identity)) return asset;
       const assetPath = normalizeFolderPath(asset.folderPath);
       if (asset.folderId === id || assetPath === oldPath) {
         const nextAsset = { ...asset, folderPath: newPath, updatedAt: nowIso };
@@ -261,13 +262,13 @@ export async function DELETE(req: NextRequest) {
   }
 
   const ownerEmail = actor.email.trim().toLowerCase();
-  const store = await hydrateMediaStoreFromEdge(ownerEmail);
+  const store = await hydrateMediaStoreFromEdge(actor.identity);
   const folders = ensureBuiltInMediaFolders(store.mediaFolders ?? [], ownerEmail);
   const plan = buildCascadeFolderDeletionPlan(
     folders,
     store.media ?? [],
     id,
-    ownerEmail
+    actor.identity
   );
   if (!plan) {
     return NextResponse.json({ error: 'Folder tidak ditemukan.' }, { status: 404 });

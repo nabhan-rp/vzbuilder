@@ -24,8 +24,14 @@ export default async function SharedEditorPage({
 }) {
   const { token } = await params;
   const auth0Config = resolveAuth0Config({
-    domain: process.env.NEXT_PUBLIC_AUTH0_DOMAIN,
-    clientId: process.env.NEXT_PUBLIC_AUTH0_CLIENT_ID,
+    domain:
+      process.env.NEXT_PUBLIC_VZ_ACCOUNTS_URL ||
+      process.env.VZ_ACCOUNTS_URL ||
+      process.env.NEXT_PUBLIC_AUTH0_DOMAIN,
+    clientId:
+      process.env.NEXT_PUBLIC_VZ_OIDC_CLIENT_ID ||
+      process.env.VZ_OIDC_CLIENT_ID ||
+      process.env.NEXT_PUBLIC_AUTH0_CLIENT_ID,
   });
   return <SharedEditorView shareToken={token} auth0Config={auth0Config} />;
 }

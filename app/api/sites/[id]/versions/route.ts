@@ -17,6 +17,7 @@ import {
   writeSiteCowHistoryOnServer,
   writeWorkspaceStore,
 } from '@/lib/serverStore';
+import { canActorEditSite, canActorViewSite } from '@/lib/tenantVisibility';
 import type {
   CowRevisionActionType,
   SiteCowVersionHistory,
@@ -27,25 +28,9 @@ function canActorAccessSite(
   site: SiteProject,
   actor: Awaited<ReturnType<typeof resolveRequestActor>>
 ): { canView: boolean; canEdit: boolean } {
-  if (!actor.authenticated || !actor.email) {
-    return { canView: false, canEdit: false };
-  }
-  const actorEmail = actor.email.trim().toLowerCase();
-  const isOwner =
-    actor.isLocalPreviewFallback ||
-    site.ownerEmail.trim().toLowerCase() === actorEmail;
-  if (isOwner) {
-    return { canView: true, canEdit: true };
-  }
-  const collab = site.collabShare?.collaborators?.find(
-    (c) => c.email.trim().toLowerCase() === actorEmail
-  );
-  if (!collab) {
-    return { canView: false, canEdit: false };
-  }
   return {
-    canView: true,
-    canEdit: collab.role === 'editor' || collab.role === 'owner',
+    canView: canActorViewSite(site, actor),
+    canEdit: canActorEditSite(site, actor),
   };
 }
 
@@ -80,7 +65,7 @@ export async function GET(
       );
     }
 
-    const store = await hydrateWorkspaceStoreFromEdge();
+    const store = await hydrateWorkspaceStoreFromEdge(actor.identity);
     const site = store.sites.find((s) => s.id === id && !s.deletedAt);
     if (!site) {
       return NextResponse.json({ error: 'Situs tidak ditemukan.' }, { status: 404 });
@@ -158,7 +143,7 @@ export async function POST(
       );
     }
 
-    const store = await hydrateWorkspaceStoreFromEdge();
+    const store = await hydrateWorkspaceStoreFromEdge(actor.identity);
     const index = store.sites.findIndex((s) => s.id === id && !s.deletedAt);
     if (index === -1) {
       return NextResponse.json({ error: 'Situs tidak ditemukan.' }, { status: 404 });

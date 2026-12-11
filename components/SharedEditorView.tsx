@@ -42,7 +42,7 @@ export function SharedEditorView({ shareToken, auth0Config }: SharedEditorViewPr
     email: '',
     name: '',
     sub: '',
-    provider: 'auth0_galbay',
+    provider: 'vz_accounts',
   });
   const [authReady, setAuthReady] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
@@ -132,7 +132,7 @@ export function SharedEditorView({ shareToken, auth0Config }: SharedEditorViewPr
         setRoleLabel(resolveData.roleLabel ?? 'Akses Ditolak');
         setErrorReason(
           resolveData.error ??
-            'Tautan berbagi editor tidak aktif atau membutuhkan login SSO accounts.vz.gay yang terdaftar.'
+            'Tautan berbagi editor tidak aktif atau membutuhkan masuk dengan Akun VZ yang terdaftar.'
         );
         return;
       }
@@ -167,7 +167,7 @@ export function SharedEditorView({ shareToken, auth0Config }: SharedEditorViewPr
         notify(`Masuk sebagai ${res.user.email || res.user.name}`);
       }
     } catch {
-      notify('Gagal memulai login SSO accounts.vz.gay.');
+      notify('Gagal memulai masuk dengan Akun VZ.');
     } finally {
       setAuthBusy(false);
     }
@@ -269,12 +269,12 @@ export function SharedEditorView({ shareToken, auth0Config }: SharedEditorViewPr
             {errorReason}
           </p>
 
-          {/* Verified Auth0 SSO Login (never trusts unverified manual email strings) */}
+          {/* Verified Akun VZ Login (never trusts unverified manual email strings) */}
           <div className="pt-3 border-t border-slate-200 dark:border-[#232732] space-y-2.5">
             <p className="text-xs text-slate-600 dark:text-slate-300">
               {user.isAuthenticated
                 ? `Anda masuk sebagai ${user.email}, namun email ini belum terdaftar sebagai kolaborator situs ini.`
-                : 'Diundang via Email Login SSO (accounts.vz.gay)? Masuk menggunakan akun SSO terverifikasi untuk membuka akses.'}
+                : 'Diundang melalui Akun VZ? Masuk menggunakan Akun VZ terverifikasi untuk membuka akses.'}
             </p>
             {!user.isAuthenticated && (
               <button
@@ -288,7 +288,7 @@ export function SharedEditorView({ shareToken, auth0Config }: SharedEditorViewPr
                 ) : (
                   <LogIn className="w-3.5 h-3.5" />
                 )}
-                <span>Masuk dengan SSO (accounts.vz.gay)</span>
+                <span>Masuk dengan Akun VZ</span>
               </button>
             )}
           </div>
@@ -365,7 +365,7 @@ export function SharedEditorView({ shareToken, auth0Config }: SharedEditorViewPr
               className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2A303E] text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1C212E] cursor-pointer"
             >
               <LogIn className="w-3.5 h-3.5 text-blue-600" />
-              <span>Masuk SSO</span>
+              <span>Masuk Akun VZ</span>
             </button>
           )}
 

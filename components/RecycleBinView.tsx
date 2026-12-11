@@ -487,8 +487,8 @@ export function RecycleBinView({
         }
         description={
           lang === 'id'
-            ? `Semua ${sites.length} situs dan ${media.length} aset media (${formatBytesCompact(totalMediaTrashBytes)}) di Recycle Bin akan dihapus permanen dari Database (D1), Routing (KV), dan Cloudflare R2. Data tidak dapat dipulihkan lagi.`
-            : `All ${sites.length} sites and ${media.length} media assets (${formatBytesCompact(totalMediaTrashBytes)}) in the Recycle Bin will be permanently erased from D1, KV, and R2. This cannot be undone.`
+            ? `Semua ${sites.length} situs dan ${media.length} aset media (${formatBytesCompact(totalMediaTrashBytes)}) di Recycle Bin akan dihapus permanen dari penyimpanan cloud. Data tidak dapat dipulihkan lagi.`
+            : `All ${sites.length} sites and ${media.length} media assets (${formatBytesCompact(totalMediaTrashBytes)}) in the Recycle Bin will be permanently erased from cloud storage. This cannot be undone.`
         }
         requiredTypedPhrase={EMPTY_TRASH_CONFIRMATION_PHRASE}
         confirmLabel={

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { resolveRequestActor } from '@/lib/auth0ServerAuth';
+import { matchesMediaOwnershipOrShare } from '@/lib/identityOwnership';
 import {
   evaluateMediaUploadGate,
   MAX_COMPRESSED_AUDIO_BYTES,
@@ -48,36 +49,33 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const callerEmail = actor.email.trim().toLowerCase();
   const siteId = req.nextUrl.searchParams.get('siteId');
   const scope = req.nextUrl.searchParams.get('scope');
   const folderId = req.nextUrl.searchParams.get('folderId');
-  const store = await hydrateMediaStoreFromEdge(callerEmail);
+  const store = await hydrateMediaStoreFromEdge(actor.identity);
   const allMedia = store.media ?? [];
   const folders = store.mediaFolders ?? [];
 
-  // Strictly isolate media per user account:
+  // Strictly isolate media per user account (matching primaryEmail + vzMail dual identity):
   // 1) Owned active assets
   const ownedActive = allMedia.filter(
     (m) =>
       !isSoftDeleted(m) &&
-      (m.ownerEmail || 'owner@vz.gay').trim().toLowerCase() === callerEmail
+      matchesMediaOwnershipOrShare(m, actor.identity).isOwner
   );
 
-  // 2) Assets explicitly shared with caller's SSO email ("Shared With Me")
-  const sharedWithMe = allMedia.filter(
-    (m) =>
-      !isSoftDeleted(m) &&
-      (m.ownerEmail || '').trim().toLowerCase() !== callerEmail &&
-      Array.isArray(m.sharedWith) &&
-      m.sharedWith.some((entry) => entry.email.trim().toLowerCase() === callerEmail)
-  );
+  // 2) Assets explicitly shared with any of caller's linked emails ("Shared With Me")
+  const sharedWithMe = allMedia.filter((m) => {
+    if (isSoftDeleted(m)) return false;
+    const match = matchesMediaOwnershipOrShare(m, actor.identity);
+    return !match.isOwner && match.isShared;
+  });
 
   // 3) Trashed assets owned by caller (14-day Recycle Bin)
   const trashedMedia = allMedia.filter(
     (m) =>
       isSoftDeleted(m) &&
-      (m.ownerEmail || 'owner@vz.gay').trim().toLowerCase() === callerEmail
+      matchesMediaOwnershipOrShare(m, actor.identity).isOwner
   );
 
   let filtered = ownedActive;
@@ -90,7 +88,7 @@ export async function GET(req: NextRequest) {
     filtered = filtered.filter((m) => m.folderId === folderId);
   }
 
-  const storageSummary = computeAccountStorageUsage(allMedia, callerEmail);
+  const storageSummary = computeAccountStorageUsage(allMedia, actor.identity);
 
   return NextResponse.json(
     {

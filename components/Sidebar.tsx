@@ -22,6 +22,7 @@ import {
   Sun,
   Trash2,
 } from 'lucide-react';
+import { resolveVzAccountPortalUrl } from '@/lib/auth0Helpers';
 import { UI_COPY } from '@/lib/i18n';
 import { getPortalBrandMeta } from '@/lib/serviceBrand';
 import type {
@@ -431,6 +432,18 @@ export function Sidebar({
           <span>{t.portalVz}</span>
           <ExternalLink className="w-3.5 h-3.5" />
         </a>
+        <a
+          href={resolveVzAccountPortalUrl()}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="w-full flex items-center justify-between px-3 py-1.5 rounded-lg text-xs font-medium text-blue-700 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/30 transition-colors"
+        >
+          <span className="inline-flex items-center gap-2">
+            <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+            <span>{lang === 'id' ? 'Akun VZ' : 'VZ Account'}</span>
+          </span>
+          <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+        </a>
         <button
           type="button"
           onClick={() => {
@@ -439,7 +452,7 @@ export function Sidebar({
           }}
           className="w-full flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#1A1F2B] transition-colors cursor-pointer"
         >
-          <ShieldCheck className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+          <ShieldCheck className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
           <span>{t.ssoAccount}</span>
         </button>
       </div>

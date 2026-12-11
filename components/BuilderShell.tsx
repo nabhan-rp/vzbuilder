@@ -230,7 +230,7 @@ export function BuilderShell({
     email: '',
     name: '',
     sub: '',
-    provider: 'auth0_galbay',
+    provider: 'vz_accounts',
   });
   const [rawAuth0Profile, setRawAuth0Profile] = useState<Auth0RawProfile | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
@@ -1850,7 +1850,7 @@ export function BuilderShell({
               setAuthError(
                 err instanceof Error
                   ? err.message
-                  : 'Gagal memulai login SSO. Pastikan Allowed URLs sudah ditambahkan.'
+                  : 'Gagal memulai masuk dengan Akun VZ. Silakan coba lagi.'
               );
             })
             .finally(() => {
@@ -1876,7 +1876,7 @@ export function BuilderShell({
               setAuthError(
                 err instanceof Error
                   ? err.message
-                  : 'Gagal memulai pendaftaran SSO. Pastikan Allowed URLs sudah ditambahkan.'
+                  : 'Gagal memulai pendaftaran Akun VZ. Silakan coba lagi.'
               );
             })
             .finally(() => {
@@ -1892,7 +1892,7 @@ export function BuilderShell({
             email: '',
             name: '',
             sub: '',
-            provider: 'auth0_galbay',
+            provider: 'vz_accounts',
           });
           setRawAuth0Profile(null);
           void fetch('/api/auth/session', {
@@ -1903,11 +1903,11 @@ export function BuilderShell({
             .catch(() => {})
             .then(() => logoutFromAuth0({ domain: auth0Domain, clientId: auth0ClientId }))
             .then(() => {
-              showToast('Sesi SSO telah keluar.');
+              showToast('Sesi Akun VZ telah keluar.');
             })
             .catch((err: unknown) => {
               setAuthError(
-                err instanceof Error ? err.message : 'Gagal keluar dari sesi SSO.'
+                err instanceof Error ? err.message : 'Gagal keluar dari sesi Akun VZ.'
               );
             })
             .finally(() => {

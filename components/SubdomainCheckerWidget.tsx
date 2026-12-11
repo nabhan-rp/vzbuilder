@@ -141,19 +141,17 @@ export function SubdomainCheckerWidget({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div>
           <h2 className="font-display text-sm sm:text-base font-bold text-slate-900 dark:text-white">
-            {isId
-              ? 'Cek Ketersediaan Subdomain & Guard Sistem'
-              : 'Subdomain Availability Checker & System Guard'}
+            {isId ? 'Cek Ketersediaan Subdomain' : 'Subdomain Availability Checker'}
           </h2>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
             {isId
-              ? 'Verifikasi anti-flapping lintas Database Internal, Guard Reserved, DNS-over-HTTPS, dan HTTP 404/Unclaimed dengan retry otomatis 1×.'
-              : 'Anti-flapping verification across Internal DB, Reserved Guard, DNS-over-HTTPS, and HTTP 404/Unclaimed detection with 1× auto-retry.'}
+              ? 'Periksa apakah nama subdomain pilihan Anda masih tersedia sebelum membuat situs baru.'
+              : 'Check whether your preferred subdomain name is available before creating a new site.'}
           </p>
         </div>
-        <span className="inline-flex items-center gap-1.5 text-[11px] font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
+        <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
           <ShieldCheck className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-          <span>DNS + HTTP Smart + Retry 1×</span>
+          <span>{isId ? 'Verifikasi instan' : 'Instant check'}</span>
         </span>
       </div>
 

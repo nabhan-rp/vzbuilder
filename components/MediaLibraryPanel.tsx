@@ -1436,8 +1436,8 @@ export function MediaLibraryPanel({
         }
         description={
           lang === 'id'
-            ? `Aset "${deleteTarget?.filename ?? ''}" (${formatBytesCompact(deleteTarget?.compressedBytes ?? 0)}) akan dipindahkan ke Recycle Bin selama 14 hari sebelum dihapus permanen dari Database dan Cloudflare R2.`
-            : `Asset "${deleteTarget?.filename ?? ''}" will be moved to the Recycle Bin for 14 days before permanent deletion from Database and R2.`
+            ? `Aset "${deleteTarget?.filename ?? ''}" (${formatBytesCompact(deleteTarget?.compressedBytes ?? 0)}) akan dipindahkan ke Recycle Bin selama 14 hari sebelum dihapus permanen dari penyimpanan cloud.`
+            : `Asset "${deleteTarget?.filename ?? ''}" will be moved to the Recycle Bin for 14 days before permanent deletion from cloud storage.`
         }
         confirmLabel={
           lang === 'id' ? 'Ya, Pindahkan ke Recycle Bin' : 'Yes, Move to Recycle Bin'

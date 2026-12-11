@@ -37,16 +37,25 @@ async function resolvePreviewActor(
     return {
       authenticated: true,
       email: session.email,
+      identity: {
+        vzSub: session.sub ?? null,
+        legacyAuth0Sub: session.legacySub ?? null,
+        primaryEmail: session.email,
+        vzMail: session.vzMail ?? null,
+      },
       isLocalPreviewFallback: false,
     };
   }
 
-  // Strictly limit unconfigured local dev preview fallback to localhost without Auth0 configured
-  const auth0Configured = Boolean((process.env.NEXT_PUBLIC_AUTH0_CLIENT_ID || '').trim());
-  if (isLocalDevHost(hostHeader) && !auth0Configured) {
+  // Strictly limit unconfigured local dev preview fallback to localhost without OIDC explicitly configured
+  const oidcConfigured = Boolean(
+    (process.env.NEXT_PUBLIC_VZ_OIDC_CLIENT_ID || process.env.NEXT_PUBLIC_AUTH0_CLIENT_ID || '').trim()
+  );
+  if (isLocalDevHost(hostHeader) && !oidcConfigured) {
     return {
       authenticated: true,
       email: 'nabhan@vz.gay',
+      identity: { primaryEmail: 'nabhan@vz.gay' },
       isLocalPreviewFallback: true,
     };
   }

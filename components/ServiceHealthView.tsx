@@ -219,8 +219,8 @@ export function ServiceHealthView({ lang }: ServiceHealthViewProps) {
           </h1>
           <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
             {isId
-              ? 'Pemantauan langsung DNS wildcard subdomain, ketersediaan Cloudflare Worker portal ekosistem vz.gay, dan kesiapan endpoint API inti.'
-              : 'Real-time monitoring of wildcard subdomain DNS zones, vz.gay portal Worker availability, and core API endpoints.'}
+              ? 'Pemantauan langsung DNS wildcard subdomain, ketersediaan portal ekosistem vz.gay, dan kesiapan layanan inti.'
+              : 'Real-time monitoring of wildcard subdomain DNS zones, vz.gay portal availability, and core platform services.'}
           </p>
         </div>
 
@@ -345,11 +345,11 @@ export function ServiceHealthView({ lang }: ServiceHealthViewProps) {
           />
 
           <HealthTableSection
-            title={isId ? 'Worker & Portal Availability' : 'Worker & Portal Availability'}
+            title={isId ? 'Ketersediaan Portal Utama' : 'Portal Availability'}
             subtitle={
               isId
-                ? 'Ketersediaan HTTP langsung pada tiga host portal utama ekosistem vz.gay'
-                : 'Live HTTP availability across the three canonical vz.gay portal Workers'
+                ? 'Ketersediaan langsung pada tiga portal utama ekosistem vz.gay'
+                : 'Live availability across the three canonical vz.gay portals'
             }
             icon={Server}
             items={snapshot.workers}
@@ -357,11 +357,11 @@ export function ServiceHealthView({ lang }: ServiceHealthViewProps) {
           />
 
           <HealthTableSection
-            title={isId ? 'Core API Endpoints' : 'Core API Endpoints'}
+            title={isId ? 'Layanan Inti Platform' : 'Core Platform Services'}
             subtitle={
               isId
-                ? 'Kesiapan endpoint internal workspace, guard subdomain, auto-posting, dan legal consent'
-                : 'Readiness of internal workspace, subdomain guard, auto-posting, and legal consent APIs'
+                ? 'Kesiapan ruang kerja, pemeriksa subdomain, auto-posting, dan kepatuhan legal'
+                : 'Readiness of workspace, subdomain checker, auto-posting, and legal compliance services'
             }
             icon={Webhook}
             items={snapshot.apiEndpoints}

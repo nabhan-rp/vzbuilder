@@ -1,41 +1,31 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { resolveRequestActor } from '@/lib/auth0ServerAuth';
+import { matchesDualIdentityOwnership } from '@/lib/identityOwnership';
 import {
   hydrateWorkspaceStoreFromEdge,
   listAuditLogsFromCloudflareEdge,
 } from '@/lib/serverStore';
-import type { AutoPostLog, SiteProject } from '@/lib/types';
-
-function canActorViewSite(site: SiteProject, email: string): boolean {
-  const normalized = email.trim().toLowerCase();
-  if (!normalized) return false;
-  if ((site.ownerEmail || '').trim().toLowerCase() === normalized) return true;
-  return Boolean(
-    site.collabShare?.collaborators?.some(
-      (c) => c.email.trim().toLowerCase() === normalized
-    )
-  );
-}
+import { canActorViewSite } from '@/lib/tenantVisibility';
+import type { AutoPostLog } from '@/lib/types';
 
 export async function GET(req: NextRequest) {
   const actor = await resolveRequestActor(req);
   if (!actor.authenticated || !actor.email) {
     return NextResponse.json(
-      { error: 'Autentikasi akun SSO diperlukan untuk melihat Audit Log.' },
+      { error: 'Autentikasi Akun VZ diperlukan untuk melihat Audit Log.' },
       { status: 401, headers: { 'Cache-Control': 'private, no-store' } }
     );
   }
 
   const [store, d1Logs] = await Promise.all([
-    hydrateWorkspaceStoreFromEdge(actor.email),
+    hydrateWorkspaceStoreFromEdge(actor.identity),
     listAuditLogsFromCloudflareEdge(150),
   ]);
-  const actorEmail = actor.email.trim().toLowerCase();
 
   const allowedSiteIds = new Set(
     (actor.isLocalPreviewFallback
       ? store.sites
-      : store.sites.filter((s) => canActorViewSite(s, actorEmail))
+      : store.sites.filter((s) => canActorViewSite(s, actor))
     ).map((s) => s.id)
   );
 
@@ -52,7 +42,10 @@ export async function GET(req: NextRequest) {
     .filter((entry) => {
       if (actor.isLocalPreviewFallback) return true;
       if (allowedSiteIds.has(entry.siteId)) return true;
-      return Boolean(entry.actorEmail && entry.actorEmail.trim().toLowerCase() === actorEmail);
+      return Boolean(
+        entry.actorEmail &&
+          matchesDualIdentityOwnership({ ownerEmail: entry.actorEmail }, actor.identity)
+      );
     })
     .slice(0, 150);
 

@@ -71,7 +71,7 @@ interface InteractiveBlockProps {
 }
 
 const CDN_PROVIDER_LABELS: Record<MultiCdnProviderId, string> = {
-  cloudflare_r2: 'Cloudflare R2 CDN',
+  cloudflare_r2: 'VZ Cloud CDN',
   s3_compatible: 'S3 Object Storage',
   gdrive_cdn: 'Google Drive CDN',
   cloudinary: 'Cloudinary Media CDN',
@@ -901,7 +901,7 @@ function CalendarDownloadsBlockView({
         {items.map((item) => {
           const providerId =
             item.cdnProvider || addons.multiCdn.preferredProvider || 'cloudflare_r2';
-          const cdnLabel = CDN_PROVIDER_LABELS[providerId] || 'Cloudflare R2 CDN';
+          const cdnLabel = CDN_PROVIDER_LABELS[providerId] || 'VZ Cloud CDN';
           return (
             <div
               key={item.id}

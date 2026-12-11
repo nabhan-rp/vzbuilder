@@ -11,6 +11,10 @@ import {
   getEffectiveCollabShareConfig,
   validateCollaboratorSsoEmail,
 } from './collabEngine';
+import {
+  matchesDualIdentityOwnership,
+  type DualIdentityContext,
+} from './identityOwnership';
 import type {
   IncomingSiteTransferSummary,
   ServiceType,
@@ -77,6 +81,7 @@ export interface OwnershipTransferValidationInput {
   targetEmail: string;
   confirmationHostname: string;
   actorEmail: string;
+  actorIdentity?: DualIdentityContext | null;
   isLocalPreviewFallback?: boolean;
 }
 
@@ -114,7 +119,16 @@ export function validateOwnershipTransferRequest(
 
   const currentOwner = normalizeTransferEmail(input.site.ownerEmail);
   const actor = normalizeTransferEmail(input.actorEmail);
-  const isOwner = Boolean(actor && actor === currentOwner) || Boolean(input.isLocalPreviewFallback);
+  const isOwner =
+    Boolean(input.isLocalPreviewFallback) ||
+    Boolean(actor && actor === currentOwner) ||
+    Boolean(
+      input.actorIdentity &&
+        matchesDualIdentityOwnership(
+          { ownerEmail: input.site.ownerEmail, ownerSub: input.site.ownerSub },
+          input.actorIdentity
+        )
+    );
 
   if (!isOwner) {
     return {

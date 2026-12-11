@@ -36,7 +36,7 @@ export async function POST(
       hostname?: string;
       cnameTarget?: string;
     };
-    const store = await hydrateWorkspaceStoreFromEdge(actor.email);
+    const store = await hydrateWorkspaceStoreFromEdge(actor.identity);
     const index = store.sites.findIndex((s) => s.id === id && !s.deletedAt);
     if (index === -1) {
       return NextResponse.json({ error: 'Situs tidak ditemukan.' }, { status: 404 });
@@ -117,7 +117,7 @@ export async function PATCH(
       action?: 'verify' | 'set_primary' | 'set_cname_target';
       cnameTarget?: string;
     };
-    const store = await hydrateWorkspaceStoreFromEdge(actor.email);
+    const store = await hydrateWorkspaceStoreFromEdge(actor.identity);
     const index = store.sites.findIndex((s) => s.id === id && !s.deletedAt);
     if (index === -1) {
       return NextResponse.json({ error: 'Situs tidak ditemukan.' }, { status: 404 });
@@ -294,7 +294,7 @@ export async function DELETE(
     return NextResponse.json({ error: 'Parameter domainId wajib diisi.' }, { status: 400 });
   }
 
-  const store = await hydrateWorkspaceStoreFromEdge(actor.email);
+  const store = await hydrateWorkspaceStoreFromEdge(actor.identity);
   const index = store.sites.findIndex((s) => s.id === id && !s.deletedAt);
   if (index === -1) {
     return NextResponse.json({ error: 'Situs tidak ditemukan.' }, { status: 404 });

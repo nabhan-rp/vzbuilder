@@ -855,7 +855,7 @@ test('Auth0 helpers normalize config, parse redirect callbacks/errors, sanitize 
   assert.equal(mapped.isAuthenticated, true);
   assert.equal(mapped.email, 'nabhan@vz.gay');
   assert.equal(mapped.emailVerified, true);
-  assert.equal(mapped.provider, 'auth0_galbay');
+  assert.equal(mapped.provider, 'vz_accounts');
   assert.equal(mapped.picture, 'https://cdn.auth0.com/avatars/nr.png');
 
   const emptyMapped = mapAuth0UserProfile(undefined);

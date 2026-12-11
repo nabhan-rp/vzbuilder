@@ -9,11 +9,15 @@ import {
   Loader2,
   LogIn,
   LogOut,
+  Mail,
   ShieldCheck,
   UserPlus,
   X,
 } from 'lucide-react';
-import type { Auth0RawProfile } from '@/lib/auth0Helpers';
+import {
+  resolveVzAccountPortalUrl,
+  type Auth0RawProfile,
+} from '@/lib/auth0Helpers';
 import type { AuthSessionUser, Language } from '@/lib/types';
 
 interface Auth0ModalProps {
@@ -31,7 +35,7 @@ interface Auth0ModalProps {
   onClose: () => void;
 }
 
-const ACCOUNT_PORTAL_URL = process.env.NEXT_PUBLIC_ACCOUNT_PORTAL_URL || '';
+const ACCOUNT_PORTAL_URL = resolveVzAccountPortalUrl();
 
 export function Auth0Modal({
   isOpen,
@@ -62,12 +66,23 @@ export function Auth0Modal({
 
   if (!isOpen) return null;
 
+  const vzMailDisplay =
+    user.vzMail ||
+    (typeof rawProfile?.vz_mail === 'string' && rawProfile.vz_mail.trim()
+      ? rawProfile.vz_mail.trim()
+      : null);
+  const usernameDisplay =
+    user.username ||
+    (typeof rawProfile?.preferred_username === 'string' && rawProfile.preferred_username.trim()
+      ? rawProfile.preferred_username.trim()
+      : null);
+
   return (
     <div
       className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
-      aria-label={lang === 'id' ? 'Panel Akun SSO' : 'SSO Account Panel'}
+      aria-label={lang === 'id' ? 'Akun VZ' : 'VZ Account'}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) {
           onClose();
@@ -78,10 +93,10 @@ export function Auth0Modal({
         <div className="flex items-start justify-between gap-4">
           <div>
             <p className="font-mono text-xs text-blue-600 dark:text-blue-400">
-              Single Sign-On · vz.gay
+              accounts.vz.gay
             </p>
             <h2 className="mt-1 font-display text-lg font-bold text-slate-900 dark:text-white">
-              {lang === 'id' ? 'Akun Ekosistem vz.gay' : 'vz.gay Ecosystem Account'}
+              {lang === 'id' ? 'Akun VZ' : 'VZ Account'}
             </h2>
           </div>
           <button
@@ -96,8 +111,8 @@ export function Auth0Modal({
 
         <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
           {lang === 'id'
-            ? 'Satu akun SSO menghubungkan akses Anda di builder.vz.gay, business.vz.gay, go-blog.vz.gay, dan layanan ekosistem vz.gay lainnya.'
-            : 'One SSO account connects your access across builder.vz.gay, business.vz.gay, go-blog.vz.gay, and other vz.gay services.'}
+            ? 'Satu Akun VZ menghubungkan akses Anda di builder.vz.gay, business.vz.gay, go-blog.vz.gay, dan seluruh layanan ekosistem vz.gay.'
+            : 'One VZ Account connects your workspace across builder.vz.gay, business.vz.gay, go-blog.vz.gay, and all vz.gay services.'}
         </p>
 
         {authError && (
@@ -121,7 +136,7 @@ export function Auth0Modal({
         {authLoading ? (
           <div className="p-5 rounded-xl bg-[#FAFAFA] dark:bg-[#0B0D11] border border-slate-200 dark:border-[#232732] flex items-center justify-center gap-2.5 text-xs text-slate-600 dark:text-slate-300">
             <Loader2 className="w-4 h-4 animate-spin text-blue-600 dark:text-blue-400" />
-            <span>{lang === 'id' ? 'Memeriksa sesi SSO...' : 'Checking SSO session...'}</span>
+            <span>{lang === 'id' ? 'Memeriksa sesi Akun VZ...' : 'Checking VZ Account session...'}</span>
           </div>
         ) : user.isAuthenticated ? (
           <div className="space-y-3">
@@ -162,17 +177,15 @@ export function Auth0Modal({
               </div>
 
               <div className="flex flex-wrap items-center gap-2 pt-1">
-                {ACCOUNT_PORTAL_URL && (
-                  <a
-                    href={ACCOUNT_PORTAL_URL}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium whitespace-nowrap"
-                  >
-                    <span>{lang === 'id' ? 'Kelola Akun' : 'Manage Account'}</span>
-                    <ExternalLink className="w-3.5 h-3.5" />
-                  </a>
-                )}
+                <a
+                  href={ACCOUNT_PORTAL_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium whitespace-nowrap"
+                >
+                  <span>{lang === 'id' ? 'Kelola Akun VZ' : 'Manage VZ Account'}</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
                 <button
                   type="button"
                   disabled={authBusy}
@@ -189,28 +202,66 @@ export function Auth0Modal({
               </div>
             </div>
 
-            {rawProfile && (
-              <div className="rounded-xl border border-slate-200 dark:border-[#232732] overflow-hidden">
-                <button
-                  type="button"
-                  onClick={() => setShowProfileDetails((prev) => !prev)}
-                  aria-expanded={showProfileDetails}
-                  className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#1A1F2B] cursor-pointer"
-                >
-                  <span>{lang === 'id' ? 'Detail Profil Pengguna' : 'User Profile Details'}</span>
-                  <ChevronDown
-                    className={`w-3.5 h-3.5 transition-transform ${
-                      showProfileDetails ? 'rotate-180' : ''
-                    }`}
-                  />
-                </button>
-                {showProfileDetails && (
-                  <pre className="px-3.5 py-3 bg-[#FAFAFA] dark:bg-[#0B0D11] border-t border-slate-200 dark:border-[#232732] text-[11px] font-mono text-slate-700 dark:text-slate-300 overflow-x-auto max-h-48">
-                    {JSON.stringify(rawProfile, null, 2)}
-                  </pre>
-                )}
-              </div>
-            )}
+            <div className="rounded-xl border border-slate-200 dark:border-[#232732] overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setShowProfileDetails((prev) => !prev)}
+                aria-expanded={showProfileDetails}
+                className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#1A1F2B] cursor-pointer"
+              >
+                <span>{lang === 'id' ? 'Ringkasan Identitas Akun' : 'Account Identity Summary'}</span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform ${
+                    showProfileDetails ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+              {showProfileDetails && (
+                <dl className="px-3.5 py-3 bg-[#FAFAFA] dark:bg-[#0B0D11] border-t border-slate-200 dark:border-[#232732] space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <dt className="text-slate-500 dark:text-slate-400">
+                      {lang === 'id' ? 'Email Utama' : 'Primary Email'}
+                    </dt>
+                    <dd className="font-mono text-slate-800 dark:text-slate-200 truncate">
+                      {user.email || '—'}
+                    </dd>
+                  </div>
+                  {vzMailDisplay && (
+                    <div className="flex items-center justify-between gap-2">
+                      <dt className="text-slate-500 dark:text-slate-400 inline-flex items-center gap-1">
+                        <Mail className="w-3 h-3" />
+                        <span>VZ Mail</span>
+                      </dt>
+                      <dd className="font-mono text-blue-600 dark:text-blue-400 truncate">
+                        {vzMailDisplay}
+                      </dd>
+                    </div>
+                  )}
+                  {usernameDisplay && (
+                    <div className="flex items-center justify-between gap-2">
+                      <dt className="text-slate-500 dark:text-slate-400">Username</dt>
+                      <dd className="font-mono text-slate-800 dark:text-slate-200 truncate">
+                        @{usernameDisplay}
+                      </dd>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between gap-2">
+                    <dt className="text-slate-500 dark:text-slate-400">
+                      {lang === 'id' ? 'Status Verifikasi' : 'Verification Status'}
+                    </dt>
+                    <dd className="text-emerald-700 dark:text-emerald-400 font-medium">
+                      {user.emailVerified
+                        ? lang === 'id'
+                          ? 'Terverifikasi'
+                          : 'Verified'
+                        : lang === 'id'
+                          ? 'Aktif'
+                          : 'Active'}
+                    </dd>
+                  </div>
+                </dl>
+              )}
+            </div>
           </div>
         ) : (
           <div className="space-y-3">
@@ -226,7 +277,7 @@ export function Auth0Modal({
                 <LogIn className="w-4 h-4" />
               )}
               <span>
-                {lang === 'id' ? 'Masuk dengan SSO' : 'Sign In with SSO'}
+                {lang === 'id' ? 'Masuk dengan Akun VZ' : 'Sign In with VZ Account'}
               </span>
             </button>
 
@@ -238,9 +289,19 @@ export function Auth0Modal({
             >
               <UserPlus className="w-4 h-4" />
               <span>
-                {lang === 'id' ? 'Daftar Akun Baru' : 'Create New Account'}
+                {lang === 'id' ? 'Daftar Akun VZ Baru' : 'Create New VZ Account'}
               </span>
             </button>
+
+            <a
+              href={ACCOUNT_PORTAL_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full py-2 px-4 rounded-lg text-slate-600 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-50 dark:hover:bg-[#1A1F2B] text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors"
+            >
+              <span>{lang === 'id' ? 'Buka Dasbor Akun VZ (myaccount.vz.gay)' : 'Open VZ Account Dashboard (myaccount.vz.gay)'}</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
           </div>
         )}
       </div>

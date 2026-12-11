@@ -47,6 +47,16 @@ export function BrandFooter({
             <ul className="space-y-1.5 text-xs text-slate-600 dark:text-slate-400">
               <li>
                 <a
+                  href="https://myaccount.vz.gay"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
+                >
+                  myaccount.vz.gay — Akun VZ
+                </a>
+              </li>
+              <li>
+                <a
                   href="https://vz.gay"
                   target="_blank"
                   rel="noopener noreferrer"

@@ -1134,6 +1134,7 @@ export interface SiteProject {
   rootDomain: WildcardRootDomain;
   hostname: string; // e.g. catatan.kaca.blog
   status: SiteStatus;
+  ownerSub?: string;
   ownerEmail: string;
   seoTitle: string;
   seoDescription: string;
@@ -1277,9 +1278,12 @@ export interface AuthSessionUser {
   email: string;
   name: string;
   sub: string;
+  legacySub?: string | null;
+  vzMail?: string | null;
+  username?: string | null;
   picture?: string;
   emailVerified?: boolean;
-  provider: 'auth0_galbay' | 'local_preview';
+  provider: 'vz_accounts' | 'auth0_galbay' | 'local_preview';
 }
 
 export type SubdomainAvailabilityStatus =

@@ -381,16 +381,16 @@ export function AbuseInboxView({
               </h1>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 {lang === 'id'
-                  ? 'Verifikasi identitas via Auth0 SSO (accounts.vz.gay)'
-                  : 'Identity verified via Auth0 SSO (accounts.vz.gay)'}
+                  ? 'Verifikasi identitas melalui Akun VZ (accounts.vz.gay)'
+                  : 'Identity verified via VZ Account (accounts.vz.gay)'}
               </p>
             </div>
           </div>
 
           <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
             {lang === 'id'
-              ? 'Panel moderasi laporan pelanggaran, hak cipta DMCA, dan penghapusan data UU PDP hanya dapat diakses setelah masuk menggunakan akun SSO Owner yang terverifikasi.'
-              : 'This moderation inbox for abuse reports, DMCA notices, and privacy requests requires signing in with the verified Owner SSO account.'}
+              ? 'Panel moderasi laporan pelanggaran, hak cipta DMCA, dan penghapusan data UU PDP hanya dapat diakses setelah masuk menggunakan Akun VZ Owner yang terverifikasi.'
+              : 'This moderation inbox for abuse reports, DMCA notices, and privacy requests requires signing in with the verified Owner VZ Account.'}
           </p>
 
           <button
@@ -399,7 +399,7 @@ export function AbuseInboxView({
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold whitespace-nowrap cursor-pointer"
           >
             <LogIn className="w-4 h-4" />
-            <span>{lang === 'id' ? 'Masuk SSO Owner' : 'Sign In as Owner'}</span>
+            <span>{lang === 'id' ? 'Masuk Akun VZ Owner' : 'Sign In as Owner'}</span>
           </button>
         </div>
       </div>

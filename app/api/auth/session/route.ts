@@ -61,6 +61,9 @@ export async function POST(req: NextRequest) {
     const cookieValue = await createSignedMediaSessionCookieValue({
       email: verified.email,
       name: verified.name,
+      sub: verified.sub,
+      legacySub: verified.legacySub,
+      vzMail: verified.vzMail,
     });
 
     const res = NextResponse.json(
@@ -71,10 +74,12 @@ export async function POST(req: NextRequest) {
     return res;
   }
 
-  // Localhost dev preview fallback only when Auth0 is unconfigured
+  // Localhost dev preview fallback only when explicit OIDC client override is unconfigured
   const host = req.headers.get('x-forwarded-host') || req.headers.get('host');
-  const auth0Configured = Boolean((process.env.NEXT_PUBLIC_AUTH0_CLIENT_ID || '').trim());
-  if (isLocalPreviewHost(host) && !auth0Configured) {
+  const oidcConfigured = Boolean(
+    (process.env.NEXT_PUBLIC_VZ_OIDC_CLIENT_ID || process.env.NEXT_PUBLIC_AUTH0_CLIENT_ID || '').trim()
+  );
+  if (isLocalPreviewHost(host) && !oidcConfigured) {
     const localHeaderEmail = (req.headers.get('x-vz-actor-email') || '').trim().toLowerCase();
     const fallbackEmail =
       localHeaderEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(localHeaderEmail)
@@ -93,7 +98,7 @@ export async function POST(req: NextRequest) {
   }
 
   return NextResponse.json(
-    { error: 'Token Auth0 SSO diperlukan untuk membuat sesi media.' },
+    { error: 'Token Akun VZ diperlukan untuk membuat sesi media.' },
     { status: 401, headers: { 'Cache-Control': 'no-store' } }
   );
 }

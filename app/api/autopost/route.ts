@@ -6,34 +6,12 @@ import {
   readWorkspaceStore,
   writeWorkspaceStore,
 } from '@/lib/serverStore';
+import { canActorEditSite, canActorViewSite } from '@/lib/tenantVisibility';
 import type {
   AutoPostJob,
   AutoPostPayloadType,
   AutoPostRecurrence,
-  SiteProject,
 } from '@/lib/types';
-
-function canActorAccessSite(site: SiteProject, email: string): boolean {
-  const normalized = email.trim().toLowerCase();
-  if (!normalized) return false;
-  if ((site.ownerEmail || '').trim().toLowerCase() === normalized) return true;
-  return Boolean(
-    site.collabShare?.collaborators?.some(
-      (c) => c.email.trim().toLowerCase() === normalized
-    )
-  );
-}
-
-function canActorEditSite(site: SiteProject, email: string): boolean {
-  const normalized = email.trim().toLowerCase();
-  if (!normalized) return false;
-  if ((site.ownerEmail || '').trim().toLowerCase() === normalized) return true;
-  return Boolean(
-    site.collabShare?.collaborators?.some(
-      (c) => c.email.trim().toLowerCase() === normalized && c.role === 'editor'
-    )
-  );
-}
 
 export async function GET(req: NextRequest) {
   const actor = await resolveRequestActor(req);
@@ -44,10 +22,10 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const store = await hydrateWorkspaceStoreFromEdge();
+  const store = await hydrateWorkspaceStoreFromEdge(actor.identity);
   const visibleSites = actor.isLocalPreviewFallback
     ? store.sites.filter((s) => !s.deletedAt)
-    : store.sites.filter((s) => !s.deletedAt && canActorAccessSite(s, actor.email!));
+    : store.sites.filter((s) => !s.deletedAt && canActorViewSite(s, actor));
   const allowedSiteIds = new Set(visibleSites.map((s) => s.id));
 
   return NextResponse.json(
@@ -99,7 +77,7 @@ export async function POST(req: NextRequest) {
     if (!site) {
       return NextResponse.json({ error: 'Situs tujuan tidak ditemukan.' }, { status: 404 });
     }
-    if (!actor.isLocalPreviewFallback && !canActorEditSite(site, actor.email)) {
+    if (!actor.isLocalPreviewFallback && !canActorEditSite(site, actor)) {
       return NextResponse.json(
         { error: 'Anda tidak memiliki izin menambahkan jadwal pada situs ini.' },
         { status: 403 }
@@ -187,7 +165,7 @@ export async function DELETE(req: NextRequest) {
     return NextResponse.json({ error: 'Jadwal tidak ditemukan.' }, { status: 404 });
   }
   const targetSite = store.sites.find((s) => s.id === targetJob.siteId);
-  if (targetSite && !actor.isLocalPreviewFallback && !canActorEditSite(targetSite, actor.email)) {
+  if (targetSite && !actor.isLocalPreviewFallback && !canActorEditSite(targetSite, actor)) {
     return NextResponse.json(
       { error: 'Anda tidak memiliki izin menghapus jadwal situs ini.' },
       { status: 403 }

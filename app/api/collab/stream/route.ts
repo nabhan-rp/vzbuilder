@@ -8,6 +8,7 @@ import {
   listActiveRoomParticipants,
   subscribeToCollabRoom,
 } from '@/lib/collabRoomHub';
+import { matchesDualIdentityOwnership } from '@/lib/identityOwnership';
 import { readWorkspaceStore } from '@/lib/serverStore';
 
 export const dynamic = 'force-dynamic';
@@ -38,8 +39,10 @@ export async function GET(req: NextRequest) {
   const actor = await resolveRequestActor(req);
   const isOwner =
     actor.authenticated &&
-    actor.email !== null &&
-    site.ownerEmail.trim().toLowerCase() === actor.email.trim().toLowerCase();
+    matchesDualIdentityOwnership(
+      { ownerEmail: site.ownerEmail, ownerSub: site.ownerSub },
+      actor.identity
+    );
 
   if (!isOwner) {
     const access = shareToken

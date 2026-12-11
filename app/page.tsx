@@ -11,6 +11,12 @@ import {
   buildPortalJsonLd,
   resolvePortalBrandFromHostHeader,
 } from '@/lib/serviceBrand';
+import {
+  buildDualIdentityCandidates,
+  canIdentityViewSite,
+  matchesDualIdentityOwnership,
+  type DualIdentityContext,
+} from '@/lib/identityOwnership';
 import { hydrateWorkspaceStoreFromEdge } from '@/lib/serverStore';
 import type { SiteProject, WorkspaceStoreData } from '@/lib/types';
 
@@ -18,15 +24,8 @@ export const dynamic = 'force-dynamic';
 
 type PageSearchParams = Promise<{ host?: string | string[] }>;
 
-function canActorViewSiteSsr(site: SiteProject, email: string): boolean {
-  const normalized = email.trim().toLowerCase();
-  if (!normalized) return false;
-  if ((site.ownerEmail || '').trim().toLowerCase() === normalized) return true;
-  return Boolean(
-    site.collabShare?.collaborators?.some(
-      (c) => c.email.trim().toLowerCase() === normalized
-    )
-  );
+function canActorViewSiteSsr(site: SiteProject, identity: DualIdentityContext): boolean {
+  return canIdentityViewSite(site, identity);
 }
 
 const EMPTY_WORKSPACE_STORE: WorkspaceStoreData = {
@@ -157,16 +156,22 @@ export default async function HomePage({
     const cookieHeader = headerList.get('cookie');
     const session = await verifyMediaSessionFromCookieHeader(cookieHeader, hostHeader);
     if (session?.email) {
-      const callerEmail = session.email.trim().toLowerCase();
-      const rawStore = await hydrateWorkspaceStoreFromEdge(callerEmail);
+      const sessionIdentity: DualIdentityContext = {
+        vzSub: session.sub ?? null,
+        legacyAuth0Sub: session.legacySub ?? null,
+        primaryEmail: session.email.trim().toLowerCase(),
+        vzMail: session.vzMail ?? null,
+      };
+      const candidates = buildDualIdentityCandidates(sessionIdentity);
+      const rawStore = await hydrateWorkspaceStoreFromEdge(sessionIdentity);
       const scopedSites = rawStore.sites.filter(
-        (s) => !s.deletedAt && canActorViewSiteSsr(s, callerEmail)
+        (s) => !s.deletedAt && canActorViewSiteSsr(s, sessionIdentity)
       );
       const scopedSiteIds = new Set(scopedSites.map((s) => s.id));
       const scopedMedia = (rawStore.media ?? []).filter(
         (m) =>
           !m.deletedAt &&
-          (m.ownerEmail || '').trim().toLowerCase() === callerEmail
+          matchesDualIdentityOwnership({ ownerEmail: m.ownerEmail }, sessionIdentity)
       );
       store = {
         sites: scopedSites,
@@ -178,8 +183,8 @@ export default async function HomePage({
           (sl) => !sl.siteId || scopedSiteIds.has(sl.siteId)
         ),
         abuseReports: [],
-        legalConsents: (rawStore.legalConsents ?? []).filter(
-          (c) => c.email.trim().toLowerCase() === callerEmail
+        legalConsents: (rawStore.legalConsents ?? []).filter((c) =>
+          candidates.emails.includes(c.email.trim().toLowerCase())
         ),
       };
     }
