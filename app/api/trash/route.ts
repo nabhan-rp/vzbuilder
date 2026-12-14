@@ -8,9 +8,15 @@ import {
   validateEmptyTrashConfirmation,
 } from '@/lib/recycleBin';
 import {
+  buildNonPublicSecurityHeaders,
+  isMediaReferencedByAnyPublishedSite,
+} from '@/lib/mediaDeliverySecurity';
+import {
   deleteMediaFromCloudflareD1AndR2,
+  ensurePublicMediaMirrorInR2,
   hydrateWorkspaceStoreFromEdge,
   purgeExpiredRecycleBinOnServer,
+  reconcilePublicMediaMirrorsForSite,
   removeSiteFromCloudflareEdge,
   syncMediaToCloudflareEdge,
   syncSiteToCloudflareEdge,
@@ -29,7 +35,7 @@ export async function GET(req: NextRequest) {
   if (!actor.authenticated || !actor.email) {
     return NextResponse.json(
       { error: 'Autentikasi akun SSO diperlukan untuk mengakses Recycle Bin.' },
-      { status: 401, headers: { 'Cache-Control': 'no-store' } }
+      { status: 401, headers: buildNonPublicSecurityHeaders() }
     );
   }
 
@@ -61,7 +67,7 @@ export async function GET(req: NextRequest) {
       confirmationPhrase: EMPTY_TRASH_CONFIRMATION_PHRASE,
       autoPurged,
     },
-    { headers: { 'Cache-Control': 'no-store' } }
+    { headers: buildNonPublicSecurityHeaders() }
   );
 }
 
@@ -122,6 +128,7 @@ export async function POST(req: NextRequest) {
         store.sites[idx] = restored;
         writeWorkspaceStore(store);
         await syncSiteToCloudflareEdge(restored);
+        await reconcilePublicMediaMirrorsForSite(restored, store.sites, target).catch(() => {});
         return NextResponse.json({ ok: true, restored: true, itemType: 'site', site: restored });
       }
 
@@ -172,6 +179,12 @@ export async function POST(req: NextRequest) {
         mediaList[idx] = restored;
         store.media = mediaList;
         writeWorkspaceStore(store);
+        if (
+          restored.visibility !== 'private' &&
+          isMediaReferencedByAnyPublishedSite(restored.id, store.sites)
+        ) {
+          await ensurePublicMediaMirrorInR2(restored).catch(() => {});
+        }
         return NextResponse.json({ ok: true, restored: true, itemType: 'media', asset: restored });
       }
 

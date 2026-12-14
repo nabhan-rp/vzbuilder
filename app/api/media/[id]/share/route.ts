@@ -2,7 +2,14 @@ import { NextRequest, NextResponse } from 'next/server';
 import { resolveRequestActor } from '@/lib/auth0ServerAuth';
 import { validateCollaboratorSsoEmail } from '@/lib/collabEngine';
 import {
+  buildNonPublicSecurityHeaders,
+  isMediaReferencedByAnyPublishedSite,
+} from '@/lib/mediaDeliverySecurity';
+import {
+  ensurePublicMediaMirrorInR2,
   hydrateMediaStoreFromEdge,
+  hydrateWorkspaceStoreFromEdge,
+  revokePublicMediaMirrorInR2,
   syncMediaToCloudflareEdge,
   writeWorkspaceStore,
 } from '@/lib/serverStore';
@@ -115,11 +122,25 @@ export async function POST(
       );
     }
 
+    if (updatedAsset.visibility === 'private') {
+      await revokePublicMediaMirrorInR2(updatedAsset.id).catch(() => {});
+    } else if (body.action === 'set_visibility') {
+      const workspace = await hydrateWorkspaceStoreFromEdge();
+      if (isMediaReferencedByAnyPublishedSite(updatedAsset.id, workspace.sites)) {
+        await ensurePublicMediaMirrorInR2(updatedAsset).catch(() => {});
+      } else {
+        await revokePublicMediaMirrorInR2(updatedAsset.id).catch(() => {});
+      }
+    }
+
     mediaList[index] = updatedAsset;
     store.media = mediaList;
     writeWorkspaceStore(store);
 
-    return NextResponse.json({ ok: true, asset: updatedAsset });
+    return NextResponse.json(
+      { ok: true, asset: updatedAsset },
+      { headers: buildNonPublicSecurityHeaders() }
+    );
   } catch {
     return NextResponse.json({ error: 'Gagal memperbarui pengaturan berbagi aset.' }, { status: 400 });
   }

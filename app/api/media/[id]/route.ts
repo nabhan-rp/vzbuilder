@@ -8,12 +8,19 @@ import {
   isSoftDeleted,
 } from '@/lib/recycleBin';
 import {
+  buildNonPublicSecurityHeaders,
+  isMediaReferencedByAnyPublishedSite,
+  NON_PUBLIC_ROBOTS_HEADER,
+} from '@/lib/mediaDeliverySecurity';
+import {
   deleteMediaFromCloudflareD1AndR2,
+  ensurePublicMediaMirrorInR2,
   findMediaByIdFromEdge,
   getPublicMediaDeliveryUrl,
   hydrateMediaStoreFromEdge,
   hydrateWorkspaceStoreFromEdge,
-  readMediaBinary,
+  readMediaStream,
+  revokePublicMediaMirrorInR2,
   syncMediaToCloudflareEdge,
   writeWorkspaceStore,
 } from '@/lib/serverStore';
@@ -44,101 +51,111 @@ export async function GET(
   const assetRecord = await findMediaByIdFromEdge(id);
 
   if (assetRecord) {
-    // Soft-deleted assets in Recycle Bin are not publicly accessible
     const actor = await resolveRequestActor(req);
-    let access = canUserAccessMediaAsset(assetRecord, actor.identity, {
-      isPublicSiteEmbed: false,
-    });
+    const softDeleted = isSoftDeleted(assetRecord);
 
-    if (!access.allowed && !isSoftDeleted(assetRecord)) {
+    // Check whether this asset is actively embedded in at least one live `published` site.
+    // Even assets tagged `public_site` remain strictly non-public until actually published on a live site.
+    let isReferencedByPublishedSite = false;
+    if (!softDeleted && assetRecord.visibility !== 'private') {
       const store = await hydrateWorkspaceStoreFromEdge();
-      const mediaRef = `/api/media/${id}`;
-      const isReferencedByPublishedSite = store.sites.some(
-        (s) =>
-          !s.deletedAt &&
-          s.status === 'published' &&
-          (s.blocks.some(
-            (b) =>
-              b.visible !== false &&
-              (b.imageUrl?.includes(mediaRef) || b.body?.includes(mediaRef))
-          ) ||
-            s.posts.some(
-              (p) =>
-                p.status === 'published' &&
-                (p.imageUrl?.includes(mediaRef) || p.content.includes(mediaRef))
-            ) ||
-            s.products.some(
-              (p) =>
-                p.status === 'active' &&
-                (p.imageUrl?.includes(mediaRef) || p.summary.includes(mediaRef))
-            ) ||
-            Boolean(s.customCode?.enabled && s.customCode?.html?.includes(mediaRef)) ||
-            s.advancedDesign?.faviconUrl?.includes(mediaRef) ||
-            s.advancedDesign?.ogImageUrl?.includes(mediaRef))
-      );
-      if (isReferencedByPublishedSite) {
-        access = canUserAccessMediaAsset(assetRecord, actor.identity, {
-          isPublicSiteEmbed: true,
-        });
-      }
+      isReferencedByPublishedSite = isMediaReferencedByAnyPublishedSite(id, store.sites);
     }
 
+    const access = canUserAccessMediaAsset(assetRecord, actor.identity, {
+      isPublicSiteEmbed: isReferencedByPublishedSite,
+      requirePublishedSiteEmbed: true,
+    });
+
     if (!access.allowed) {
-      if (isSoftDeleted(assetRecord)) {
+      if (softDeleted) {
         return NextResponse.json(
           { error: 'Aset berada di Recycle Bin dan tidak tersedia.' },
-          { status: 404 }
+          { status: 404, headers: buildNonPublicSecurityHeaders() }
         );
       }
       return NextResponse.json(
-        { error: 'Akses ditolak. Aset media ini bersifat privat milik pengguna lain.' },
-        { status: 403, headers: { 'Cache-Control': 'private, no-store' } }
+        { error: 'Akses ditolak. Aset media ini bersifat privat atau belum diterbitkan pada situs publik.' },
+        { status: 403, headers: buildNonPublicSecurityHeaders() }
       );
     }
 
-    // Optional R2 Custom Domain CDN offload ONLY for explicitly `public_site` assets
-    // (private & shared assets always stream strictly through this authenticated route).
+    const isActivelyPublishedPublic =
+      !softDeleted &&
+      assetRecord.visibility !== 'private' &&
+      isReferencedByPublishedSite;
+
+    // R2 Public Custom Domain CDN offload ONLY for non-deleted, non-private assets that are
+    // genuinely embedded on an active `published` site AND mirrored into isolated `public/<id>`.
+    // Private, shared, draft-only, and Recycle Bin assets NEVER redirect to CDN.
     const wantsDirectStream = req.nextUrl.searchParams.get('direct') === '1';
-    if (!wantsDirectStream && assetRecord.visibility === 'public_site' && !isSoftDeleted(assetRecord)) {
+    if (!wantsDirectStream && isActivelyPublishedPublic) {
       const deliveryUrl = await getPublicMediaDeliveryUrl(assetRecord.id, 'public_site');
       if (deliveryUrl.startsWith('https://')) {
-        return NextResponse.redirect(deliveryUrl, {
-          status: 302,
-          headers: {
-            'Cache-Control': 'public, max-age=3600',
-            'X-VZ-Media-Delivery': 'r2-cdn',
-          },
-        });
+        const mirrored = await ensurePublicMediaMirrorInR2(assetRecord);
+        if (mirrored) {
+          return NextResponse.redirect(deliveryUrl, {
+            status: 302,
+            headers: {
+              'Cache-Control': 'public, max-age=300',
+              'X-VZ-Media-Delivery': 'r2-cdn',
+              'X-Content-Type-Options': 'nosniff',
+            },
+          });
+        }
       }
     }
 
-    const media = await readMediaBinary(id);
+    const media = await readMediaStream(id);
     if (!media) {
-      return NextResponse.json({ error: 'Media tidak ditemukan.' }, { status: 404 });
+      return NextResponse.json(
+        { error: 'Media tidak ditemukan.' },
+        { status: 404, headers: buildNonPublicSecurityHeaders() }
+      );
     }
 
     const contentType = SAFE_MEDIA_MIMES.has(media.mimeType)
       ? media.mimeType
       : 'application/octet-stream';
 
-    const body = new Uint8Array(media.bytes.byteLength);
-    body.set(media.bytes);
+    const responseBody: BodyInit = media.stream
+      ? media.stream
+      : new Uint8Array(
+          media.bytes!.buffer as ArrayBuffer,
+          media.bytes!.byteOffset,
+          media.bytes!.byteLength
+        );
 
-    const isPublic = access.accessRole === 'public_site';
     const headers: Record<string, string> = {
       'Content-Type': contentType,
       'X-Content-Type-Options': 'nosniff',
-      'Cache-Control': isPublic
-        ? 'public, max-age=31536000, immutable'
-        : 'private, no-store',
+      'X-VZ-Media-Delivery': media.stream ? 'r2-stream' : media.backend,
       'Content-Security-Policy':
         "default-src 'none'; style-src 'unsafe-inline'; img-src data:; media-src 'self'; sandbox",
     };
 
-    return new Response(body, { status: 200, headers });
+    if (typeof media.size === 'number' && media.size > 0) {
+      headers['Content-Length'] = String(media.size);
+    }
+    if (media.etag) {
+      headers['ETag'] = media.etag;
+    }
+
+    if (isActivelyPublishedPublic && access.accessRole === 'public_site') {
+      headers['Cache-Control'] = 'public, max-age=31536000, immutable';
+    } else {
+      headers['Cache-Control'] = 'private, no-store, max-age=0';
+      headers['X-Robots-Tag'] = NON_PUBLIC_ROBOTS_HEADER;
+      headers['Vary'] = 'Cookie, Authorization';
+    }
+
+    return new Response(responseBody, { status: 200, headers });
   }
 
-  return NextResponse.json({ error: 'Media tidak ditemukan.' }, { status: 404 });
+  return NextResponse.json(
+    { error: 'Media tidak ditemukan.' },
+    { status: 404, headers: buildNonPublicSecurityHeaders() }
+  );
 }
 
 export async function PATCH(
@@ -227,11 +244,22 @@ export async function PATCH(
       );
     }
 
+    if (updated.visibility === 'private' || isSoftDeleted(updated)) {
+      await revokePublicMediaMirrorInR2(updated.id).catch(() => {});
+    } else if (body.visibility !== undefined) {
+      const workspace = await hydrateWorkspaceStoreFromEdge();
+      if (isMediaReferencedByAnyPublishedSite(updated.id, workspace.sites)) {
+        await ensurePublicMediaMirrorInR2(updated).catch(() => {});
+      } else {
+        await revokePublicMediaMirrorInR2(updated.id).catch(() => {});
+      }
+    }
+
     currentMedia[index] = updated;
     store.media = currentMedia;
     writeWorkspaceStore(store);
 
-    return NextResponse.json({ asset: updated });
+    return NextResponse.json({ asset: updated }, { headers: buildNonPublicSecurityHeaders() });
   } catch {
     return NextResponse.json({ error: 'Gagal memperbarui aset media.' }, { status: 400 });
   }

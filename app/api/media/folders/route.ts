@@ -10,6 +10,7 @@ import {
   sanitizeFolderName,
 } from '@/lib/mediaManager';
 import { matchesDualIdentityOwnership } from '@/lib/identityOwnership';
+import { buildNonPublicSecurityHeaders } from '@/lib/mediaDeliverySecurity';
 import { buildSoftDeleteMetadata } from '@/lib/recycleBin';
 import {
   hydrateMediaStoreFromEdge,
@@ -24,7 +25,7 @@ export async function GET(req: NextRequest) {
   if (!actor.authenticated || !actor.email) {
     return NextResponse.json(
       { error: 'Autentikasi akun SSO diperlukan untuk melihat folder aset.' },
-      { status: 401, headers: { 'Cache-Control': 'no-store' } }
+      { status: 401, headers: buildNonPublicSecurityHeaders() }
     );
   }
 
@@ -33,7 +34,7 @@ export async function GET(req: NextRequest) {
   const folders = ensureBuiltInMediaFolders(store.mediaFolders ?? [], ownerEmail);
   return NextResponse.json(
     { folders },
-    { headers: { 'Cache-Control': 'no-store' } }
+    { headers: buildNonPublicSecurityHeaders() }
   );
 }
 

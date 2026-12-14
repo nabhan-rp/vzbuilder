@@ -67,7 +67,7 @@ export function validateEmptyTrashConfirmation(
 export function canUserAccessMediaAsset(
   asset: SiteMediaAsset,
   requesterIdentity: string | DualIdentityContext | null | undefined,
-  options: { isPublicSiteEmbed?: boolean } = {}
+  options: { isPublicSiteEmbed?: boolean; requirePublishedSiteEmbed?: boolean } = {}
 ): { allowed: boolean; accessRole: 'owner' | 'shared_use' | 'shared_view' | 'public_site' | 'denied' } {
   const candidates = buildDualIdentityCandidates(requesterIdentity);
   const { isOwner, isShared } = matchesMediaOwnershipOrShare(asset, requesterIdentity);
@@ -93,6 +93,15 @@ export function canUserAccessMediaAsset(
         accessRole: shareEntry.role === 'use' ? 'shared_use' : 'shared_view',
       };
     }
+  }
+
+  // Strictly enforce that anonymous public downloads require an active published site embed
+  // whenever `requirePublishedSiteEmbed` is set (production /api/media/[id] route).
+  if (options.requirePublishedSiteEmbed) {
+    if (options.isPublicSiteEmbed && asset.visibility !== 'private') {
+      return { allowed: true, accessRole: 'public_site' };
+    }
+    return { allowed: false, accessRole: 'denied' };
   }
 
   // Explicitly marked public_site (embedded on a published website)

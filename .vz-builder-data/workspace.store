@@ -1,237 +1,6 @@
 {
   "sites": [
     {
-      "id": "site_blog_9fe3a114",
-      "name": "DIY Pure Blog",
-      "service": "blog",
-      "accountMode": "personal",
-      "slug": "diypurelab",
-      "rootDomain": "kaca.blog",
-      "hostname": "diypurelab.kaca.blog",
-      "status": "draft",
-      "ownerEmail": "nabhan@vz.gay",
-      "seoTitle": "DIY Pure Blog · diypurelab.kaca.blog",
-      "seoDescription": "DIY Pure Blog — Diterbitkan melalui ekosistem vz.gay di diypurelab.kaca.blog.",
-      "creationMode": "scratch_code",
-      "blogLimitConfig": {
-        "mode": "unlimited_fair_use",
-        "dailyFairUseLimit": 25,
-        "maxTotalPosts": 50
-      },
-      "blogSettings": {
-        "layoutStyle": "classic_stack",
-        "feedLayout": "grid",
-        "showReadingTime": true,
-        "showAuthorMeta": true,
-        "showTags": true,
-        "showRssButton": true
-      },
-      "advancedDesign": {
-        "customBgHex": "",
-        "customSurfaceHex": "",
-        "customTextHex": "",
-        "secondaryAccentHex": "",
-        "fontScale": "normal",
-        "sectionSpacing": "comfortable",
-        "customFooterText": "",
-        "faviconUrl": "",
-        "ogImageUrl": "",
-        "customNavLinks": [],
-        "showSiteHeader": false,
-        "showSiteFooter": false
-      },
-      "customCode": {
-        "enabled": true,
-        "html": "<main class=\"page\">\n  <header class=\"top\">\n    <strong>Situs DIY Saya</strong>\n    <nav><a href=\"#tentang\">Tentang</a> <a href=\"#kontak\">Kontak</a></nav>\n  </header>\n  <section class=\"hero\">\n    <h1>Dibangun 100% dari Nol</h1>\n    <p>Tanpa template bawaan — bebas atur struktur HTML, gaya CSS, dan interaksi JavaScript sendiri.</p>\n    <button id=\"diy-cta\" type=\"button\">Tes Interaksi JS</button>\n  </section>\n</main>",
-        "css": "body {\n  margin: 0;\n  background: #fafafa;\n  color: #0f172a;\n  font-family: system-ui, -apple-system, sans-serif;\n}\n.page {\n  max-width: 960px;\n  margin: 0 auto;\n  padding: 32px 20px;\n}\n.top {\n  display: flex;\n  justify-content: space-between;\n  align-items: center;\n  padding-bottom: 16px;\n  border-bottom: 1px solid #e2e8f0;\n}\n.top a {\n  color: #475569;\n  text-decoration: none;\n  margin-left: 16px;\n  font-size: 14px;\n}\n.hero {\n  padding: 64px 0;\n}\n.hero h1 {\n  font-size: clamp(2rem, 5vw, 3rem);\n  margin: 0 0 12px;\n}\n#diy-cta {\n  margin-top: 16px;\n  padding: 10px 18px;\n  border: 0;\n  border-radius: 8px;\n  background: #0f172a;\n  color: #fff;\n  font-weight: 600;\n  cursor: pointer;\n}",
-        "js": "const btn = document.getElementById('diy-cta');\nif (btn) {\n  let clicks = 0;\n  btn.addEventListener('click', () => {\n    clicks += 1;\n    btn.textContent = 'Aktif · Diklik ' + clicks + 'x';\n  });\n}",
-        "headMeta": "",
-        "sandboxHeightPx": 320,
-        "fullPageMode": true
-      },
-      "theme": {
-        "accentHex": "#2563EB",
-        "surfaceMode": "light",
-        "fontStyle": "modern",
-        "borderRadius": "medium"
-      },
-      "blocks": [],
-      "posts": [],
-      "products": [],
-      "webhookEnabled": true,
-      "webhookTokenPreview": "vzb_live_***8736",
-      "rssEnabled": true,
-      "monthlyViews": 1,
-      "createdAt": "2026-11-28T09:30:16.665Z",
-      "updatedAt": "2026-11-28T09:32:17.519Z",
-      "publishedAt": "2026-11-28T09:30:16.665Z",
-      "deletedAt": "2026-11-28T09:32:17.519Z",
-      "purgeAt": "2026-12-12T09:32:17.519Z",
-      "deletedBy": "nabhan@vz.gay",
-      "collabShare": {
-        "shareEnabled": false,
-        "shareToken": "vze_siteblog9fe3a114_default",
-        "publicAccessMode": "view",
-        "collaborators": [],
-        "collabVersion": 2,
-        "updatedAt": "2026-11-28T09:31:46.347Z"
-      }
-    },
-    {
-      "id": "site_builder_studio",
-      "name": "Studio Ruang Karya",
-      "service": "builder",
-      "accountMode": "personal",
-      "slug": "ruangkarya",
-      "rootDomain": "orgz.top",
-      "hostname": "ruangkarya.orgz.top",
-      "status": "published",
-      "ownerEmail": "nabhan@vz.gay",
-      "seoTitle": "Studio Ruang Karya — Desain & Produk Digital 2026",
-      "seoDescription": "Portofolio dan landing page resmi Studio Ruang Karya yang dibangun dengan VZ Web Builder (*.orgz.top).",
-      "theme": {
-        "accentHex": "#00DC82",
-        "surfaceMode": "dark",
-        "fontStyle": "modern",
-        "borderRadius": "soft"
-      },
-      "blocks": [
-        {
-          "id": "blk_rk_hero",
-          "type": "hero",
-          "visible": true,
-          "eyebrow": "ruangkarya.orgz.top · VZ Web Builder",
-          "heading": "Merancang Produk Digital yang Cepat, Jelas, dan Terukur",
-          "subheading": "Kami membantu tim independen dan bisnis menengah membangun sistem desain, landing page konversi tinggi, serta arsitektur web modern.",
-          "ctaLabel": "Lihat Paket Layanan",
-          "ctaHref": "#pricing",
-          "secondaryCtaLabel": "Diskusi Proyek",
-          "alignment": "left"
-        },
-        {
-          "id": "blk_rk_features",
-          "type": "features",
-          "visible": true,
-          "eyebrow": "Layanan Inti",
-          "heading": "Fokus Eksekusi Tanpa Kerumitan",
-          "items": [
-            {
-              "id": "rf1",
-              "title": "Desain Sistem & Antarmuka",
-              "description": "Komponen terstandar untuk aplikasi SaaS, dasbor operasional, dan halaman publik.",
-              "meta": "UI/UX"
-            },
-            {
-              "id": "rf2",
-              "title": "Pengembangan Web Modern",
-              "description": "Implementasi aplikasi web cepat dan responsif dengan skor performa tinggi.",
-              "meta": "Engineering"
-            },
-            {
-              "id": "rf3",
-              "title": "Otomasi Konten & SEO",
-              "description": "Struktur metadata terindeks penuh, sitemap dinamis, dan jadwal publikasi otomatis.",
-              "meta": "Growth"
-            }
-          ]
-        },
-        {
-          "id": "blk_rk_pricing",
-          "type": "pricing",
-          "visible": true,
-          "eyebrow": "Paket Transparan",
-          "heading": "Pilihan Kolaborasi Sesuai Skala Tim",
-          "items": [
-            {
-              "id": "rp1",
-              "title": "Sprint Landing Page",
-              "description": "Selesai dalam 7 hari kerja lengkap dengan integrasi subdomain dan SEO teknis.",
-              "meta": "Rp 3.500.000"
-            },
-            {
-              "id": "rp2",
-              "title": "Retainer Produk Digital",
-              "description": "Iterasi mingguan antarmuka, komponen desain, dan optimasi performa berkelanjutan.",
-              "meta": "Rp 8.500.000 / bln"
-            }
-          ]
-        }
-      ],
-      "posts": [],
-      "products": [],
-      "webhookEnabled": true,
-      "webhookTokenPreview": "vzb_live_***77f0",
-      "rssEnabled": true,
-      "monthlyViews": 8910,
-      "createdAt": "2026-11-12T06:00:00.000Z",
-      "updatedAt": "2026-12-02T13:02:59.876Z",
-      "publishedAt": "2026-11-12T06:45:00.000Z",
-      "templateId": "bld-nuxt-bento",
-      "builderSettings": {
-        "layoutStyle": "nuxt_bento",
-        "containerWidth": "wide",
-        "heroVariant": "centered",
-        "showSectionIndex": false,
-        "ctaStyle": "solid"
-      },
-      "collabShare": {
-        "shareEnabled": false,
-        "shareToken": "vze_sitebuilderstudio_default",
-        "publicAccessMode": "view",
-        "collaborators": [],
-        "collabVersion": 8,
-        "updatedAt": "2026-12-02T09:41:06.832Z"
-      },
-      "seoConfig": {
-        "canonicalUrl": "https://ruangkarya.orgz.top/beranda",
-        "noIndex": false,
-        "ogTitle": "Ruang Karya OG Title Kustom",
-        "ogDescription": "Deskripsi Open Graph kustom untuk pratinjau WhatsApp dan X.",
-        "ogType": "website",
-        "twitterCard": "summary_large_image"
-      },
-      "ownershipTransfer": {
-        "pending": null,
-        "history": [
-          {
-            "id": "trf_mx375tm3_1z2gu",
-            "fromEmail": "nabhan@vz.gay",
-            "toEmail": "partner-qa@gmail.com",
-            "mode": "invite_accept",
-            "status": "declined",
-            "retainPreviousOwnerAsEditor": true,
-            "transferSiteMedia": true,
-            "note": "Serah terima situs proyek klien Q4",
-            "actorEmail": "partner-qa@gmail.com",
-            "initiatedAt": "2026-11-30T11:40:54.698Z",
-            "resolvedAt": "2026-11-30T11:40:57.920Z"
-          }
-        ]
-      },
-      "customDomains": [
-        {
-          "id": "dom_mx64z38k_b9b156",
-          "hostname": "uji-proxy.contohbrand.id",
-          "isSubdomain": true,
-          "status": "pending",
-          "verificationToken": "vz-site-verify=b9b1567069755d435658abce",
-          "cnameTarget": "cname.jajanserver.web.id",
-          "txtHost": "_vz-verify.uji-proxy.contohbrand.id",
-          "txtVerified": false,
-          "cnameVerified": false,
-          "isPrimary": false,
-          "lastCheckedAt": null,
-          "lastError": null,
-          "cloudflareCustomHostnameId": null,
-          "cloudflareZoneId": null,
-          "cloudflareHostnameStatus": null,
-          "cloudflareSslStatus": null,
-          "cloudflareSslError": null,
-          "createdAt": "2026-12-02T13:02:59.876Z"
-        }
-      ]
-    },
-    {
       "id": "site_blog_catatan",
       "name": "Catatan Web Indonesia",
       "service": "blog",
@@ -244,10 +13,10 @@
       "seoTitle": "Catatan Web Indonesia — Jurnal Publikasi & Desain Web Modern",
       "seoDescription": "Publikasi blog tentang performa web, penulisan terstruktur, dan penerbitan otomatis di Go-Blog (*.kaca.blog).",
       "theme": {
-        "accentHex": "#18181B",
+        "accentHex": "#2563EB",
         "surfaceMode": "light",
         "fontStyle": "editorial",
-        "borderRadius": "sharp"
+        "borderRadius": "medium"
       },
       "blocks": [
         {
@@ -284,24 +53,6 @@
         }
       ],
       "posts": [
-        {
-          "id": "post_1795877863424",
-          "slug": "diary-hari-senin-qa",
-          "title": "Diary Hari Senin QA",
-          "excerpt": "Ringkasan eksklusif hari Senin yang penuh semangat.",
-          "content": "## Pembuka\n\nIni adalah isi draf yang wajib terisi penuh saat diklik kembali.",
-          "authorName": "nabhan",
-          "tags": [
-            "diary",
-            "senin",
-            "qa-sync"
-          ],
-          "status": "draft",
-          "publishedAt": null,
-          "scheduledAt": null,
-          "source": "manual",
-          "updatedAt": "2026-11-28T14:57:43.424Z"
-        },
         {
           "id": "post_edge_01",
           "slug": "panduan-memilih-subdomain-ekosistem-vz-gay",
@@ -344,12 +95,9 @@
       "webhookTokenPreview": "vzb_live_***84a2",
       "rssEnabled": true,
       "monthlyViews": 14820,
-      "createdAt": "2026-11-18T09:00:00.000Z",
-      "updatedAt": "2026-11-28T14:57:49.228Z",
-      "publishedAt": "2026-11-18T09:15:00.000Z",
       "collabShare": {
-        "shareEnabled": true,
         "shareToken": "vze_catatan_sharedemo",
+        "shareEnabled": true,
         "publicAccessMode": "edit",
         "collaborators": [
           {
@@ -361,22 +109,16 @@
             "emailDeliveryStatus": "sent_brevo"
           }
         ],
-        "collabVersion": 8,
-        "updatedAt": "2026-11-28T14:57:49.228Z"
+        "collabVersion": 3,
+        "updatedAt": "2026-11-24T14:30:00.000Z"
       },
+      "createdAt": "2026-11-18T09:00:00.000Z",
+      "updatedAt": "2026-11-24T14:30:00.000Z",
+      "publishedAt": "2026-11-18T09:15:00.000Z",
       "blogLimitConfig": {
         "mode": "unlimited_fair_use",
         "dailyFairUseLimit": 25,
         "maxTotalPosts": 50
-      },
-      "templateId": "blog-koran-broadsheet",
-      "blogSettings": {
-        "layoutStyle": "koran_broadsheet",
-        "feedLayout": "magazine",
-        "showReadingTime": true,
-        "showAuthorMeta": true,
-        "showTags": true,
-        "showRssButton": true
       }
     },
     {
@@ -395,7 +137,7 @@
         "accentHex": "#0F766E",
         "surfaceMode": "light",
         "fontStyle": "modern",
-        "borderRadius": "sharp"
+        "borderRadius": "medium"
       },
       "blocks": [
         {
@@ -516,25 +258,98 @@
       "rssEnabled": false,
       "monthlyViews": 23450,
       "createdAt": "2026-11-15T10:00:00.000Z",
-      "updatedAt": "2026-11-28T07:59:00.107Z",
-      "publishedAt": "2026-11-15T10:30:00.000Z",
-      "templateId": "biz-portal-grosir",
-      "businessSettings": {
-        "layoutStyle": "marketplace_portal",
-        "catalogColumns": 2,
-        "showStockCount": true,
-        "showSku": true,
-        "buyButtonLabel": "Tambah Order",
-        "promoBanner": "Order Grosir & Reseller · Ringkasan Keranjang Live di Panel Kanan"
+      "updatedAt": "2026-11-24T11:20:00.000Z",
+      "publishedAt": "2026-11-15T10:30:00.000Z"
+    },
+    {
+      "id": "site_builder_studio",
+      "name": "Studio Ruang Karya",
+      "service": "builder",
+      "accountMode": "personal",
+      "slug": "ruangkarya",
+      "rootDomain": "orgz.top",
+      "hostname": "ruangkarya.orgz.top",
+      "status": "published",
+      "ownerEmail": "nabhan@vz.gay",
+      "seoTitle": "Studio Ruang Karya — Desain Digital & Sistem Web · ruangkarya.orgz.top",
+      "seoDescription": "Portofolio dan landing page resmi Studio Ruang Karya yang dibangun dengan VZ Web Builder (*.orgz.top).",
+      "theme": {
+        "accentHex": "#2563EB",
+        "surfaceMode": "light",
+        "fontStyle": "modern",
+        "borderRadius": "medium"
       },
-      "collabShare": {
-        "shareEnabled": false,
-        "shareToken": "vze_sitebizkopisenja_default",
-        "publicAccessMode": "view",
-        "collaborators": [],
-        "collabVersion": 2,
-        "updatedAt": "2026-11-28T07:59:00.107Z"
-      }
+      "blocks": [
+        {
+          "id": "blk_rk_hero",
+          "type": "hero",
+          "visible": true,
+          "eyebrow": "ruangkarya.orgz.top · VZ Web Builder",
+          "heading": "Merancang Produk Digital yang Cepat, Jelas, dan Terukur",
+          "subheading": "Kami membantu tim independen dan bisnis menengah membangun sistem desain, landing page konversi tinggi, serta arsitektur web modern.",
+          "ctaLabel": "Lihat Paket Layanan",
+          "ctaHref": "#pricing",
+          "secondaryCtaLabel": "Diskusi Proyek",
+          "alignment": "left"
+        },
+        {
+          "id": "blk_rk_features",
+          "type": "features",
+          "visible": true,
+          "eyebrow": "Layanan Inti",
+          "heading": "Fokus Eksekusi Tanpa Kerumitan",
+          "items": [
+            {
+              "id": "rf1",
+              "title": "Desain Sistem & Antarmuka",
+              "description": "Komponen terstandar untuk aplikasi SaaS, dasbor operasional, dan halaman publik.",
+              "meta": "UI/UX"
+            },
+            {
+              "id": "rf2",
+              "title": "Pengembangan Web Modern",
+              "description": "Implementasi aplikasi web cepat dan responsif dengan skor performa tinggi.",
+              "meta": "Engineering"
+            },
+            {
+              "id": "rf3",
+              "title": "Otomasi Konten & SEO",
+              "description": "Struktur metadata terindeks penuh, sitemap dinamis, dan jadwal publikasi otomatis.",
+              "meta": "Growth"
+            }
+          ]
+        },
+        {
+          "id": "blk_rk_pricing",
+          "type": "pricing",
+          "visible": true,
+          "eyebrow": "Paket Transparan",
+          "heading": "Pilihan Kolaborasi Sesuai Skala Tim",
+          "items": [
+            {
+              "id": "rp1",
+              "title": "Sprint Landing Page",
+              "description": "Selesai dalam 7 hari kerja lengkap dengan integrasi subdomain dan SEO teknis.",
+              "meta": "Rp 3.500.000"
+            },
+            {
+              "id": "rp2",
+              "title": "Retainer Produk Digital",
+              "description": "Iterasi mingguan antarmuka, komponen desain, dan optimasi performa berkelanjutan.",
+              "meta": "Rp 8.500.000 / bln"
+            }
+          ]
+        }
+      ],
+      "posts": [],
+      "products": [],
+      "webhookEnabled": true,
+      "webhookTokenPreview": "vzb_live_***77f0",
+      "rssEnabled": true,
+      "monthlyViews": 8910,
+      "createdAt": "2026-11-12T06:00:00.000Z",
+      "updatedAt": "2026-11-23T16:40:00.000Z",
+      "publishedAt": "2026-11-12T06:45:00.000Z"
     },
     {
       "id": "site_builder_kopi_pw",
@@ -582,11 +397,8 @@
       "rssEnabled": false,
       "monthlyViews": 420,
       "createdAt": "2026-11-24T19:00:00.000Z",
-      "updatedAt": "2026-11-27T18:35:18.883Z",
-      "publishedAt": null,
-      "deletedAt": null,
-      "purgeAt": null,
-      "deletedBy": null
+      "updatedAt": "2026-11-25T08:15:00.000Z",
+      "publishedAt": null
     }
   ],
   "jobs": [
@@ -655,109 +467,70 @@
   ],
   "logs": [
     {
-      "id": "log_site_p_mx5xrgr5_6sxpdy",
+      "id": "log_seed_publish_01",
       "jobId": null,
-      "siteId": "site_builder_studio",
-      "siteHostname": "ruangkarya.orgz.top",
-      "siteName": "Studio Ruang Karya",
+      "siteId": "site_blog_catatan",
+      "siteHostname": "catatan.kaca.blog",
+      "siteName": "Catatan Web Indonesia",
       "trigger": "studio",
       "actionType": "site_published",
       "actionLabel": "Site Published",
       "actorEmail": "nabhan@vz.gay",
       "outcome": "success",
-      "message": "Situs \"Studio Ruang Karya\" resmi dipublikasikan ke https://ruangkarya.orgz.top.",
-      "executedAt": "2026-12-02T09:41:06.832Z"
+      "message": "Situs \"Catatan Web Indonesia\" resmi dipublikasikan ke https://catatan.kaca.blog.",
+      "executedAt": "2026-11-25T08:12:00.000Z"
     },
     {
-      "id": "log_site_d_mx5xrg85_dnp13x",
+      "id": "log_seed_post_02",
+      "jobId": null,
+      "siteId": "site_blog_catatan",
+      "siteHostname": "catatan.kaca.blog",
+      "siteName": "Catatan Web Indonesia",
+      "trigger": "studio",
+      "actionType": "post_created",
+      "actionLabel": "Post Created",
+      "actorEmail": "nabhan@vz.gay",
+      "outcome": "success",
+      "message": "Artikel \"Panduan Memilih Subdomain untuk Blog, Website Personal, dan Marketplace\" diterbitkan pada catatan.kaca.blog.",
+      "executedAt": "2026-11-24T17:45:00.000Z"
+    },
+    {
+      "id": "log_seed_template_03",
       "jobId": null,
       "siteId": "site_builder_studio",
       "siteHostname": "ruangkarya.orgz.top",
       "siteName": "Studio Ruang Karya",
       "trigger": "studio",
-      "actionType": "site_draft_saved",
-      "actionLabel": "Draft Saved",
+      "actionType": "template_changed",
+      "actionLabel": "Template Changed",
       "actorEmail": "nabhan@vz.gay",
       "outcome": "success",
-      "message": "Draf perubahan situs \"Studio Ruang Karya\" (ruangkarya.orgz.top) tersimpan.",
-      "executedAt": "2026-12-02T09:41:06.146Z"
+      "message": "Template situs \"Studio Ruang Karya\" diubah menjadi \"bld_agency_monolith\".",
+      "executedAt": "2026-11-24T15:20:00.000Z"
     },
     {
-      "id": "log_site_p_mx5xpneu_8i1rxc",
+      "id": "log_seed_seo_04",
       "jobId": null,
-      "siteId": "site_builder_studio",
-      "siteHostname": "ruangkarya.orgz.top",
-      "siteName": "Studio Ruang Karya",
-      "trigger": "studio",
-      "actionType": "site_published",
-      "actionLabel": "Site Published",
-      "actorEmail": "nabhan@vz.gay",
-      "outcome": "success",
-      "message": "Situs \"Studio Ruang Karya\" resmi dipublikasikan ke https://ruangkarya.orgz.top.",
-      "executedAt": "2026-12-02T09:39:42.150Z"
-    },
-    {
-      "id": "log_site_d_mx5xpjjg_0f5d64",
-      "jobId": null,
-      "siteId": "site_builder_studio",
-      "siteHostname": "ruangkarya.orgz.top",
-      "siteName": "Studio Ruang Karya",
-      "trigger": "studio",
-      "actionType": "site_draft_saved",
-      "actionLabel": "Draft Saved",
-      "actorEmail": "nabhan@vz.gay",
-      "outcome": "success",
-      "message": "Draf perubahan situs \"Studio Ruang Karya\" (ruangkarya.orgz.top) tersimpan.",
-      "executedAt": "2026-12-02T09:39:37.129Z"
-    },
-    {
-      "id": "log_owners_mx375w4n_w39yuk",
-      "jobId": null,
-      "siteId": "site_builder_studio",
-      "siteHostname": "ruangkarya.orgz.top",
-      "siteName": "Studio Ruang Karya",
-      "trigger": "dashboard",
-      "actionType": "ownership_transfer_cancelled",
-      "actionLabel": "Ownership Transfer Declined",
-      "actorEmail": "partner-qa@gmail.com",
-      "outcome": "success",
-      "message": "Undangan transfer kepemilikan \"Studio Ruang Karya\" (ruangkarya.orgz.top) ditolak oleh penerima (partner-qa@gmail.com).",
-      "executedAt": "2026-11-30T11:40:57.920Z"
-    },
-    {
-      "id": "log_owners_mx375tnc_cbgkec",
-      "jobId": null,
-      "siteId": "site_builder_studio",
-      "siteHostname": "ruangkarya.orgz.top",
-      "siteName": "Studio Ruang Karya",
-      "trigger": "studio",
-      "actionType": "ownership_transfer_initiated",
-      "actionLabel": "Ownership Transfer Initiated",
-      "actorEmail": "nabhan@vz.gay",
-      "outcome": "success",
-      "message": "Undangan transfer kepemilikan VZ Web Builder (*.orgz.top / *.kopi.pw) \"Studio Ruang Karya\" (ruangkarya.orgz.top) dikirim ke partner-qa@gmail.com (berlaku 7 hari).",
-      "executedAt": "2026-11-30T11:40:54.698Z"
-    },
-    {
-      "id": "log_seo_up_mx220y82_z4mgvo",
-      "jobId": null,
-      "siteId": "site_builder_studio",
-      "siteHostname": "ruangkarya.orgz.top",
-      "siteName": "Studio Ruang Karya",
+      "siteId": "site_biz_kopisenja",
+      "siteHostname": "kopisenja.jajanan.online",
+      "siteName": "Kopi Senja Roastery",
       "trigger": "studio",
       "actionType": "seo_updated",
       "actionLabel": "SEO Updated",
       "actorEmail": "nabhan@vz.gay",
       "outcome": "success",
-      "message": "Konfigurasi SEO & Open Graph \"Studio Ruang Karya\" diperbarui · Canonical: https://ruangkarya.orgz.top/beranda.",
-      "executedAt": "2026-11-29T16:29:23.015Z"
+      "message": "Konfigurasi SEO & Open Graph \"Kopi Senja Roastery\" diperbarui · Canonical: https://kopisenja.jajanan.online/.",
+      "executedAt": "2026-11-24T14:50:00.000Z"
     },
     {
       "id": "log_seed_01",
       "jobId": null,
       "siteId": "site_blog_catatan",
       "siteHostname": "catatan.kaca.blog",
+      "siteName": "Catatan Web Indonesia",
       "trigger": "cron",
+      "actionType": "autopost_published",
+      "actionLabel": "Auto-Post Published",
       "outcome": "success",
       "message": "Auto-post \"Membangun Kalender Konten Konsisten dengan Auto-Posting Terjadwal\" berhasil dipublikasikan ke https://catatan.kaca.blog",
       "executedAt": "2026-11-24T14:30:00.000Z"
@@ -767,73 +540,42 @@
       "jobId": null,
       "siteId": "site_biz_kopisenja",
       "siteHostname": "kopisenja.jajanan.online",
+      "siteName": "Kopi Senja Roastery",
       "trigger": "webhook",
+      "actionType": "webhook_triggered",
+      "actionLabel": "Webhook Triggered",
       "outcome": "success",
       "message": "Sinkronisasi stok produk \"Senja Espresso House Blend 500g\" diperbarui via webhook.",
       "executedAt": "2026-11-23T09:10:00.000Z"
     }
   ],
   "abuseReports": [],
-  "media": [
-    {
-      "id": "med_mx0g8bo3_thlbf",
-      "siteId": "site_blog_catatan",
-      "ownerEmail": "nabhan@vz.gay",
-      "filename": "verify-pixel.png",
-      "url": "/api/media/med_mx0g8bo3_thlbf",
-      "mimeType": "image/png",
-      "originalMimeType": "image/png",
-      "originalBytes": 70,
-      "compressedBytes": 70,
-      "width": 0,
-      "height": 0,
-      "preset": "standard",
-      "assetKind": "image",
-      "codecLabel": "PNG",
-      "usedFallbackCodec": false,
-      "folderId": null,
-      "folderPath": "/",
-      "originalSha256": "c414cd0e204de974f73753c7e28d7638e7b3691bb8b1a2bab6b25bb7fed7ce77",
-      "compressedSha256": "c414cd0e204de974f73753c7e28d7638e7b3691bb8b1a2bab6b25bb7fed7ce77",
-      "visibility": "private",
-      "sharedWith": [],
-      "createdAt": "2026-11-28T13:31:29.427Z",
-      "updatedAt": "2026-11-28T13:31:30.968Z",
-      "deletedAt": "2026-11-28T13:31:30.968Z",
-      "purgeAt": "2026-12-12T13:31:30.968Z",
-      "deletedBy": "nabhan@vz.gay"
-    }
-  ],
   "mediaFolders": [
     {
-      "id": "fld_artikel",
-      "ownerEmail": "nabhan@vz.gay",
-      "name": "Artikel",
-      "parentId": null,
-      "path": "/Artikel",
-      "createdAt": "2026-11-20T08:10:00.000Z",
-      "updatedAt": "2026-11-28T12:35:45.409Z"
-    },
-    {
       "id": "fld_brand",
-      "ownerEmail": "nabhan@vz.gay",
       "name": "Brand",
       "parentId": null,
       "path": "/Brand",
-      "createdAt": "2026-11-20T08:00:00.000Z",
-      "updatedAt": "2026-11-28T12:35:45.409Z"
+      "isSystemBuiltIn": true,
+      "createdAt": "2026-11-20T08:00:00.000Z"
     },
     {
       "id": "fld_produk",
-      "ownerEmail": "nabhan@vz.gay",
       "name": "Produk",
       "parentId": null,
       "path": "/Produk",
-      "createdAt": "2026-11-20T08:05:00.000Z",
-      "updatedAt": "2026-11-28T12:35:45.409Z"
+      "isSystemBuiltIn": true,
+      "createdAt": "2026-11-20T08:05:00.000Z"
+    },
+    {
+      "id": "fld_artikel",
+      "name": "Artikel",
+      "parentId": null,
+      "path": "/Artikel",
+      "isSystemBuiltIn": true,
+      "createdAt": "2026-11-20T08:10:00.000Z"
     }
   ],
-  "shortlinks": [],
   "analyticsEvents": [
     {
       "id": "evt_seed_1",
@@ -843,7 +585,7 @@
       "referrer": "t.me",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-21T02:11:10.313Z"
+      "timestamp": "2026-12-08T23:08:44.672Z"
     },
     {
       "id": "evt_seed_2",
@@ -853,7 +595,7 @@
       "referrer": "go-blog.vz.gay",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-21T02:41:10.313Z"
+      "timestamp": "2026-12-08T23:38:44.672Z"
     },
     {
       "id": "evt_seed_3",
@@ -863,7 +605,7 @@
       "referrer": "google.com",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-21T03:11:10.313Z"
+      "timestamp": "2026-12-09T00:08:44.672Z"
     },
     {
       "id": "evt_seed_4",
@@ -873,7 +615,7 @@
       "referrer": "direct",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-21T03:41:10.313Z"
+      "timestamp": "2026-12-09T00:38:44.672Z"
     },
     {
       "id": "evt_seed_5",
@@ -883,7 +625,7 @@
       "referrer": "t.me",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-21T04:11:10.313Z"
+      "timestamp": "2026-12-09T01:08:44.672Z"
     },
     {
       "id": "evt_seed_6",
@@ -893,7 +635,7 @@
       "referrer": "go-blog.vz.gay",
       "device": "tablet",
       "eventType": "article_read",
-      "timestamp": "2026-11-21T04:41:10.313Z"
+      "timestamp": "2026-12-09T01:38:44.672Z"
     },
     {
       "id": "evt_seed_7",
@@ -903,7 +645,7 @@
       "referrer": "direct",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-22T02:11:10.313Z"
+      "timestamp": "2026-12-09T23:08:44.672Z"
     },
     {
       "id": "evt_seed_8",
@@ -913,7 +655,7 @@
       "referrer": "t.me",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-22T02:41:10.313Z"
+      "timestamp": "2026-12-09T23:38:44.672Z"
     },
     {
       "id": "evt_seed_9",
@@ -923,7 +665,7 @@
       "referrer": "go-blog.vz.gay",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-22T03:11:10.313Z"
+      "timestamp": "2026-12-10T00:08:44.672Z"
     },
     {
       "id": "evt_seed_10",
@@ -933,7 +675,7 @@
       "referrer": "google.com",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-22T03:41:10.313Z"
+      "timestamp": "2026-12-10T00:38:44.672Z"
     },
     {
       "id": "evt_seed_11",
@@ -943,7 +685,7 @@
       "referrer": "direct",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-22T04:11:10.313Z"
+      "timestamp": "2026-12-10T01:08:44.672Z"
     },
     {
       "id": "evt_seed_12",
@@ -953,7 +695,7 @@
       "referrer": "t.me",
       "device": "tablet",
       "eventType": "article_read",
-      "timestamp": "2026-11-22T04:41:10.313Z"
+      "timestamp": "2026-12-10T01:38:44.672Z"
     },
     {
       "id": "evt_seed_13",
@@ -963,7 +705,7 @@
       "referrer": "google.com",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-23T02:11:10.313Z"
+      "timestamp": "2026-12-10T23:08:44.672Z"
     },
     {
       "id": "evt_seed_14",
@@ -973,7 +715,7 @@
       "referrer": "direct",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-23T02:41:10.313Z"
+      "timestamp": "2026-12-10T23:38:44.672Z"
     },
     {
       "id": "evt_seed_15",
@@ -983,7 +725,7 @@
       "referrer": "t.me",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-23T03:11:10.313Z"
+      "timestamp": "2026-12-11T00:08:44.672Z"
     },
     {
       "id": "evt_seed_16",
@@ -993,7 +735,7 @@
       "referrer": "go-blog.vz.gay",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-23T03:41:10.313Z"
+      "timestamp": "2026-12-11T00:38:44.672Z"
     },
     {
       "id": "evt_seed_17",
@@ -1003,7 +745,7 @@
       "referrer": "google.com",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-23T04:11:10.313Z"
+      "timestamp": "2026-12-11T01:08:44.672Z"
     },
     {
       "id": "evt_seed_18",
@@ -1013,7 +755,7 @@
       "referrer": "direct",
       "device": "tablet",
       "eventType": "article_read",
-      "timestamp": "2026-11-23T04:41:10.313Z"
+      "timestamp": "2026-12-11T01:38:44.672Z"
     },
     {
       "id": "evt_seed_19",
@@ -1023,7 +765,7 @@
       "referrer": "go-blog.vz.gay",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-24T02:11:10.313Z"
+      "timestamp": "2026-12-11T23:08:44.672Z"
     },
     {
       "id": "evt_seed_20",
@@ -1033,7 +775,7 @@
       "referrer": "google.com",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-24T02:41:10.313Z"
+      "timestamp": "2026-12-11T23:38:44.672Z"
     },
     {
       "id": "evt_seed_21",
@@ -1043,7 +785,7 @@
       "referrer": "direct",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-24T03:11:10.313Z"
+      "timestamp": "2026-12-12T00:08:44.672Z"
     },
     {
       "id": "evt_seed_22",
@@ -1053,7 +795,7 @@
       "referrer": "t.me",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-24T03:41:10.313Z"
+      "timestamp": "2026-12-12T00:38:44.672Z"
     },
     {
       "id": "evt_seed_23",
@@ -1063,7 +805,7 @@
       "referrer": "go-blog.vz.gay",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-24T04:11:10.313Z"
+      "timestamp": "2026-12-12T01:08:44.672Z"
     },
     {
       "id": "evt_seed_24",
@@ -1073,7 +815,7 @@
       "referrer": "google.com",
       "device": "tablet",
       "eventType": "article_read",
-      "timestamp": "2026-11-24T04:41:10.313Z"
+      "timestamp": "2026-12-12T01:38:44.672Z"
     },
     {
       "id": "evt_seed_25",
@@ -1083,7 +825,7 @@
       "referrer": "t.me",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-25T02:11:10.313Z"
+      "timestamp": "2026-12-12T23:08:44.672Z"
     },
     {
       "id": "evt_seed_26",
@@ -1093,7 +835,7 @@
       "referrer": "go-blog.vz.gay",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-25T02:41:10.313Z"
+      "timestamp": "2026-12-12T23:38:44.672Z"
     },
     {
       "id": "evt_seed_27",
@@ -1103,7 +845,7 @@
       "referrer": "google.com",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-25T03:11:10.313Z"
+      "timestamp": "2026-12-13T00:08:44.672Z"
     },
     {
       "id": "evt_seed_28",
@@ -1113,7 +855,7 @@
       "referrer": "direct",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-25T03:41:10.313Z"
+      "timestamp": "2026-12-13T00:38:44.672Z"
     },
     {
       "id": "evt_seed_29",
@@ -1123,7 +865,7 @@
       "referrer": "t.me",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-25T04:11:10.313Z"
+      "timestamp": "2026-12-13T01:08:44.672Z"
     },
     {
       "id": "evt_seed_30",
@@ -1133,7 +875,7 @@
       "referrer": "go-blog.vz.gay",
       "device": "tablet",
       "eventType": "article_read",
-      "timestamp": "2026-11-25T04:41:10.313Z"
+      "timestamp": "2026-12-13T01:38:44.672Z"
     },
     {
       "id": "evt_seed_31",
@@ -1143,7 +885,7 @@
       "referrer": "direct",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-26T02:11:10.313Z"
+      "timestamp": "2026-12-13T23:08:44.672Z"
     },
     {
       "id": "evt_seed_32",
@@ -1153,7 +895,7 @@
       "referrer": "t.me",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-26T02:41:10.313Z"
+      "timestamp": "2026-12-13T23:38:44.672Z"
     },
     {
       "id": "evt_seed_33",
@@ -1163,7 +905,7 @@
       "referrer": "go-blog.vz.gay",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-26T03:11:10.313Z"
+      "timestamp": "2026-12-14T00:08:44.672Z"
     },
     {
       "id": "evt_seed_34",
@@ -1173,7 +915,7 @@
       "referrer": "google.com",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-26T03:41:10.313Z"
+      "timestamp": "2026-12-14T00:38:44.672Z"
     },
     {
       "id": "evt_seed_35",
@@ -1183,7 +925,7 @@
       "referrer": "direct",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-26T04:11:10.313Z"
+      "timestamp": "2026-12-14T01:08:44.672Z"
     },
     {
       "id": "evt_seed_36",
@@ -1193,7 +935,7 @@
       "referrer": "t.me",
       "device": "tablet",
       "eventType": "article_read",
-      "timestamp": "2026-11-26T04:41:10.313Z"
+      "timestamp": "2026-12-14T01:38:44.672Z"
     },
     {
       "id": "evt_seed_37",
@@ -1203,7 +945,7 @@
       "referrer": "google.com",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-27T02:11:10.313Z"
+      "timestamp": "2026-12-14T23:08:44.672Z"
     },
     {
       "id": "evt_seed_38",
@@ -1213,7 +955,7 @@
       "referrer": "direct",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-27T02:41:10.313Z"
+      "timestamp": "2026-12-14T23:38:44.672Z"
     },
     {
       "id": "evt_seed_39",
@@ -1223,7 +965,7 @@
       "referrer": "t.me",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-27T03:11:10.313Z"
+      "timestamp": "2026-12-15T00:08:44.672Z"
     },
     {
       "id": "evt_seed_40",
@@ -1233,7 +975,7 @@
       "referrer": "go-blog.vz.gay",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-27T03:41:10.313Z"
+      "timestamp": "2026-12-15T00:38:44.672Z"
     },
     {
       "id": "evt_seed_41",
@@ -1243,7 +985,7 @@
       "referrer": "google.com",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-27T04:11:10.313Z"
+      "timestamp": "2026-12-15T01:08:44.672Z"
     },
     {
       "id": "evt_seed_42",
@@ -1253,7 +995,7 @@
       "referrer": "direct",
       "device": "tablet",
       "eventType": "article_read",
-      "timestamp": "2026-11-27T04:41:10.313Z"
+      "timestamp": "2026-12-15T01:38:44.672Z"
     },
     {
       "id": "evt_seed_43",
@@ -1263,7 +1005,7 @@
       "referrer": "direct",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-21T02:11:10.313Z"
+      "timestamp": "2026-12-08T23:08:44.672Z"
     },
     {
       "id": "evt_seed_44",
@@ -1273,7 +1015,7 @@
       "referrer": "google.com",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-21T02:41:10.313Z"
+      "timestamp": "2026-12-08T23:38:44.672Z"
     },
     {
       "id": "evt_seed_45",
@@ -1283,7 +1025,7 @@
       "referrer": "instagram.com",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-21T03:11:10.313Z"
+      "timestamp": "2026-12-09T00:08:44.672Z"
     },
     {
       "id": "evt_seed_46",
@@ -1293,7 +1035,7 @@
       "referrer": "whatsapp.com",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-21T03:41:10.313Z"
+      "timestamp": "2026-12-09T00:38:44.672Z"
     },
     {
       "id": "evt_seed_47",
@@ -1303,7 +1045,7 @@
       "referrer": "direct",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-21T04:11:10.313Z"
+      "timestamp": "2026-12-09T01:08:44.672Z"
     },
     {
       "id": "evt_seed_48",
@@ -1313,7 +1055,7 @@
       "referrer": "google.com",
       "device": "tablet",
       "eventType": "pageview",
-      "timestamp": "2026-11-21T04:41:10.313Z"
+      "timestamp": "2026-12-09T01:38:44.672Z"
     },
     {
       "id": "evt_seed_49",
@@ -1323,7 +1065,7 @@
       "referrer": "instagram.com",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-21T05:11:10.313Z"
+      "timestamp": "2026-12-09T02:08:44.672Z"
     },
     {
       "id": "evt_seed_50",
@@ -1333,7 +1075,7 @@
       "referrer": "whatsapp.com",
       "device": "desktop",
       "eventType": "cart_add",
-      "timestamp": "2026-11-21T05:41:10.313Z"
+      "timestamp": "2026-12-09T02:38:44.672Z"
     },
     {
       "id": "evt_seed_51",
@@ -1343,7 +1085,7 @@
       "referrer": "whatsapp.com",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-22T02:11:10.313Z"
+      "timestamp": "2026-12-09T23:08:44.672Z"
     },
     {
       "id": "evt_seed_52",
@@ -1353,7 +1095,7 @@
       "referrer": "direct",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-22T02:41:10.313Z"
+      "timestamp": "2026-12-09T23:38:44.672Z"
     },
     {
       "id": "evt_seed_53",
@@ -1363,7 +1105,7 @@
       "referrer": "google.com",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-22T03:11:10.313Z"
+      "timestamp": "2026-12-10T00:08:44.672Z"
     },
     {
       "id": "evt_seed_54",
@@ -1373,7 +1115,7 @@
       "referrer": "instagram.com",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-22T03:41:10.313Z"
+      "timestamp": "2026-12-10T00:38:44.672Z"
     },
     {
       "id": "evt_seed_55",
@@ -1383,7 +1125,7 @@
       "referrer": "whatsapp.com",
       "device": "desktop",
       "eventType": "cart_add",
-      "timestamp": "2026-11-22T04:11:10.313Z"
+      "timestamp": "2026-12-10T01:08:44.672Z"
     },
     {
       "id": "evt_seed_56",
@@ -1393,7 +1135,7 @@
       "referrer": "instagram.com",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-23T02:11:10.313Z"
+      "timestamp": "2026-12-10T23:08:44.672Z"
     },
     {
       "id": "evt_seed_57",
@@ -1403,7 +1145,7 @@
       "referrer": "whatsapp.com",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-23T02:41:10.313Z"
+      "timestamp": "2026-12-10T23:38:44.672Z"
     },
     {
       "id": "evt_seed_58",
@@ -1413,7 +1155,7 @@
       "referrer": "direct",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-23T03:11:10.313Z"
+      "timestamp": "2026-12-11T00:08:44.672Z"
     },
     {
       "id": "evt_seed_59",
@@ -1423,7 +1165,7 @@
       "referrer": "google.com",
       "device": "mobile",
       "eventType": "cart_add",
-      "timestamp": "2026-11-23T03:41:10.313Z"
+      "timestamp": "2026-12-11T00:38:44.672Z"
     },
     {
       "id": "evt_seed_60",
@@ -1433,7 +1175,7 @@
       "referrer": "google.com",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-24T02:11:10.313Z"
+      "timestamp": "2026-12-11T23:08:44.672Z"
     },
     {
       "id": "evt_seed_61",
@@ -1443,7 +1185,7 @@
       "referrer": "instagram.com",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-24T02:41:10.313Z"
+      "timestamp": "2026-12-11T23:38:44.672Z"
     },
     {
       "id": "evt_seed_62",
@@ -1453,7 +1195,7 @@
       "referrer": "whatsapp.com",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-24T03:11:10.313Z"
+      "timestamp": "2026-12-12T00:08:44.672Z"
     },
     {
       "id": "evt_seed_63",
@@ -1463,7 +1205,7 @@
       "referrer": "direct",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-24T03:41:10.313Z"
+      "timestamp": "2026-12-12T00:38:44.672Z"
     },
     {
       "id": "evt_seed_64",
@@ -1473,7 +1215,7 @@
       "referrer": "google.com",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-24T04:11:10.313Z"
+      "timestamp": "2026-12-12T01:08:44.672Z"
     },
     {
       "id": "evt_seed_65",
@@ -1483,7 +1225,7 @@
       "referrer": "instagram.com",
       "device": "tablet",
       "eventType": "pageview",
-      "timestamp": "2026-11-24T04:41:10.313Z"
+      "timestamp": "2026-12-12T01:38:44.672Z"
     },
     {
       "id": "evt_seed_66",
@@ -1493,7 +1235,7 @@
       "referrer": "whatsapp.com",
       "device": "mobile",
       "eventType": "cart_add",
-      "timestamp": "2026-11-24T05:11:10.313Z"
+      "timestamp": "2026-12-12T02:08:44.672Z"
     },
     {
       "id": "evt_seed_67",
@@ -1503,7 +1245,7 @@
       "referrer": "direct",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-25T02:11:10.313Z"
+      "timestamp": "2026-12-12T23:08:44.672Z"
     },
     {
       "id": "evt_seed_68",
@@ -1513,7 +1255,7 @@
       "referrer": "google.com",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-25T02:41:10.313Z"
+      "timestamp": "2026-12-12T23:38:44.672Z"
     },
     {
       "id": "evt_seed_69",
@@ -1523,7 +1265,7 @@
       "referrer": "instagram.com",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-25T03:11:10.313Z"
+      "timestamp": "2026-12-13T00:08:44.672Z"
     },
     {
       "id": "evt_seed_70",
@@ -1533,7 +1275,7 @@
       "referrer": "whatsapp.com",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-25T03:41:10.313Z"
+      "timestamp": "2026-12-13T00:38:44.672Z"
     },
     {
       "id": "evt_seed_71",
@@ -1543,7 +1285,7 @@
       "referrer": "direct",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-25T04:11:10.313Z"
+      "timestamp": "2026-12-13T01:08:44.672Z"
     },
     {
       "id": "evt_seed_72",
@@ -1553,7 +1295,7 @@
       "referrer": "google.com",
       "device": "tablet",
       "eventType": "pageview",
-      "timestamp": "2026-11-25T04:41:10.313Z"
+      "timestamp": "2026-12-13T01:38:44.672Z"
     },
     {
       "id": "evt_seed_73",
@@ -1563,7 +1305,7 @@
       "referrer": "instagram.com",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-25T05:11:10.313Z"
+      "timestamp": "2026-12-13T02:08:44.672Z"
     },
     {
       "id": "evt_seed_74",
@@ -1573,7 +1315,7 @@
       "referrer": "whatsapp.com",
       "device": "desktop",
       "eventType": "cart_add",
-      "timestamp": "2026-11-25T05:41:10.313Z"
+      "timestamp": "2026-12-13T02:38:44.672Z"
     },
     {
       "id": "evt_seed_75",
@@ -1583,7 +1325,7 @@
       "referrer": "whatsapp.com",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-26T02:11:10.313Z"
+      "timestamp": "2026-12-13T23:08:44.672Z"
     },
     {
       "id": "evt_seed_76",
@@ -1593,7 +1335,7 @@
       "referrer": "direct",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-26T02:41:10.313Z"
+      "timestamp": "2026-12-13T23:38:44.672Z"
     },
     {
       "id": "evt_seed_77",
@@ -1603,7 +1345,7 @@
       "referrer": "google.com",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-26T03:11:10.313Z"
+      "timestamp": "2026-12-14T00:08:44.672Z"
     },
     {
       "id": "evt_seed_78",
@@ -1613,7 +1355,7 @@
       "referrer": "instagram.com",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-26T03:41:10.313Z"
+      "timestamp": "2026-12-14T00:38:44.672Z"
     },
     {
       "id": "evt_seed_79",
@@ -1623,7 +1365,7 @@
       "referrer": "whatsapp.com",
       "device": "desktop",
       "eventType": "cart_add",
-      "timestamp": "2026-11-26T04:11:10.313Z"
+      "timestamp": "2026-12-14T01:08:44.672Z"
     },
     {
       "id": "evt_seed_80",
@@ -1633,7 +1375,7 @@
       "referrer": "instagram.com",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-27T02:11:10.313Z"
+      "timestamp": "2026-12-14T23:08:44.672Z"
     },
     {
       "id": "evt_seed_81",
@@ -1643,7 +1385,7 @@
       "referrer": "whatsapp.com",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-27T02:41:10.313Z"
+      "timestamp": "2026-12-14T23:38:44.672Z"
     },
     {
       "id": "evt_seed_82",
@@ -1653,7 +1395,7 @@
       "referrer": "direct",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-27T03:11:10.313Z"
+      "timestamp": "2026-12-15T00:08:44.672Z"
     },
     {
       "id": "evt_seed_83",
@@ -1663,7 +1405,7 @@
       "referrer": "google.com",
       "device": "mobile",
       "eventType": "cart_add",
-      "timestamp": "2026-11-27T03:41:10.313Z"
+      "timestamp": "2026-12-15T00:38:44.672Z"
     },
     {
       "id": "evt_seed_84",
@@ -1673,7 +1415,7 @@
       "referrer": "google.com",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-21T02:11:10.313Z"
+      "timestamp": "2026-12-08T23:08:44.672Z"
     },
     {
       "id": "evt_seed_85",
@@ -1683,7 +1425,7 @@
       "referrer": "builder.vz.gay",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-21T02:41:10.313Z"
+      "timestamp": "2026-12-08T23:38:44.672Z"
     },
     {
       "id": "evt_seed_86",
@@ -1693,7 +1435,7 @@
       "referrer": "linkedin.com",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-21T03:11:10.313Z"
+      "timestamp": "2026-12-09T00:08:44.672Z"
     },
     {
       "id": "evt_seed_87",
@@ -1703,7 +1445,7 @@
       "referrer": "direct",
       "device": "mobile",
       "eventType": "cta_click",
-      "timestamp": "2026-11-21T03:41:10.313Z"
+      "timestamp": "2026-12-09T00:38:44.672Z"
     },
     {
       "id": "evt_seed_88",
@@ -1713,7 +1455,7 @@
       "referrer": "direct",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-22T02:11:10.313Z"
+      "timestamp": "2026-12-09T23:08:44.672Z"
     },
     {
       "id": "evt_seed_89",
@@ -1723,7 +1465,7 @@
       "referrer": "google.com",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-22T02:41:10.313Z"
+      "timestamp": "2026-12-09T23:38:44.672Z"
     },
     {
       "id": "evt_seed_90",
@@ -1733,7 +1475,7 @@
       "referrer": "builder.vz.gay",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-22T03:11:10.313Z"
+      "timestamp": "2026-12-10T00:08:44.672Z"
     },
     {
       "id": "evt_seed_91",
@@ -1743,7 +1485,7 @@
       "referrer": "linkedin.com",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-22T03:41:10.313Z"
+      "timestamp": "2026-12-10T00:38:44.672Z"
     },
     {
       "id": "evt_seed_92",
@@ -1753,7 +1495,7 @@
       "referrer": "direct",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-22T04:11:10.313Z"
+      "timestamp": "2026-12-10T01:08:44.672Z"
     },
     {
       "id": "evt_seed_93",
@@ -1763,7 +1505,7 @@
       "referrer": "google.com",
       "device": "tablet",
       "eventType": "pageview",
-      "timestamp": "2026-11-22T04:41:10.313Z"
+      "timestamp": "2026-12-10T01:38:44.672Z"
     },
     {
       "id": "evt_seed_94",
@@ -1773,7 +1515,7 @@
       "referrer": "builder.vz.gay",
       "device": "mobile",
       "eventType": "cta_click",
-      "timestamp": "2026-11-22T05:11:10.313Z"
+      "timestamp": "2026-12-10T02:08:44.672Z"
     },
     {
       "id": "evt_seed_95",
@@ -1783,7 +1525,7 @@
       "referrer": "linkedin.com",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-23T02:11:10.313Z"
+      "timestamp": "2026-12-10T23:08:44.672Z"
     },
     {
       "id": "evt_seed_96",
@@ -1793,7 +1535,7 @@
       "referrer": "direct",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-23T02:41:10.313Z"
+      "timestamp": "2026-12-10T23:38:44.672Z"
     },
     {
       "id": "evt_seed_97",
@@ -1803,7 +1545,7 @@
       "referrer": "google.com",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-23T03:11:10.313Z"
+      "timestamp": "2026-12-11T00:08:44.672Z"
     },
     {
       "id": "evt_seed_98",
@@ -1813,7 +1555,7 @@
       "referrer": "builder.vz.gay",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-23T03:41:10.313Z"
+      "timestamp": "2026-12-11T00:38:44.672Z"
     },
     {
       "id": "evt_seed_99",
@@ -1823,7 +1565,7 @@
       "referrer": "linkedin.com",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-23T04:11:10.313Z"
+      "timestamp": "2026-12-11T01:08:44.672Z"
     },
     {
       "id": "evt_seed_100",
@@ -1833,7 +1575,7 @@
       "referrer": "direct",
       "device": "tablet",
       "eventType": "pageview",
-      "timestamp": "2026-11-23T04:41:10.313Z"
+      "timestamp": "2026-12-11T01:38:44.672Z"
     },
     {
       "id": "evt_seed_101",
@@ -1843,7 +1585,7 @@
       "referrer": "google.com",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-23T05:11:10.313Z"
+      "timestamp": "2026-12-11T02:08:44.672Z"
     },
     {
       "id": "evt_seed_102",
@@ -1853,7 +1595,7 @@
       "referrer": "builder.vz.gay",
       "device": "desktop",
       "eventType": "cta_click",
-      "timestamp": "2026-11-23T05:41:10.313Z"
+      "timestamp": "2026-12-11T02:38:44.672Z"
     },
     {
       "id": "evt_seed_103",
@@ -1863,7 +1605,7 @@
       "referrer": "builder.vz.gay",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-24T02:11:10.313Z"
+      "timestamp": "2026-12-11T23:08:44.672Z"
     },
     {
       "id": "evt_seed_104",
@@ -1873,7 +1615,7 @@
       "referrer": "linkedin.com",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-24T02:41:10.313Z"
+      "timestamp": "2026-12-11T23:38:44.672Z"
     },
     {
       "id": "evt_seed_105",
@@ -1883,7 +1625,7 @@
       "referrer": "direct",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-24T03:11:10.313Z"
+      "timestamp": "2026-12-12T00:08:44.672Z"
     },
     {
       "id": "evt_seed_106",
@@ -1893,7 +1635,7 @@
       "referrer": "google.com",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-24T03:41:10.313Z"
+      "timestamp": "2026-12-12T00:38:44.672Z"
     },
     {
       "id": "evt_seed_107",
@@ -1903,7 +1645,7 @@
       "referrer": "builder.vz.gay",
       "device": "desktop",
       "eventType": "cta_click",
-      "timestamp": "2026-11-24T04:11:10.313Z"
+      "timestamp": "2026-12-12T01:08:44.672Z"
     },
     {
       "id": "evt_seed_108",
@@ -1913,7 +1655,7 @@
       "referrer": "google.com",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-25T02:11:10.313Z"
+      "timestamp": "2026-12-12T23:08:44.672Z"
     },
     {
       "id": "evt_seed_109",
@@ -1923,7 +1665,7 @@
       "referrer": "builder.vz.gay",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-25T02:41:10.313Z"
+      "timestamp": "2026-12-12T23:38:44.672Z"
     },
     {
       "id": "evt_seed_110",
@@ -1933,7 +1675,7 @@
       "referrer": "linkedin.com",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-25T03:11:10.313Z"
+      "timestamp": "2026-12-13T00:08:44.672Z"
     },
     {
       "id": "evt_seed_111",
@@ -1943,7 +1685,7 @@
       "referrer": "direct",
       "device": "mobile",
       "eventType": "cta_click",
-      "timestamp": "2026-11-25T03:41:10.313Z"
+      "timestamp": "2026-12-13T00:38:44.672Z"
     },
     {
       "id": "evt_seed_112",
@@ -1953,7 +1695,7 @@
       "referrer": "direct",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-26T02:11:10.313Z"
+      "timestamp": "2026-12-13T23:08:44.672Z"
     },
     {
       "id": "evt_seed_113",
@@ -1963,7 +1705,7 @@
       "referrer": "google.com",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-26T02:41:10.313Z"
+      "timestamp": "2026-12-13T23:38:44.672Z"
     },
     {
       "id": "evt_seed_114",
@@ -1973,7 +1715,7 @@
       "referrer": "builder.vz.gay",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-26T03:11:10.313Z"
+      "timestamp": "2026-12-14T00:08:44.672Z"
     },
     {
       "id": "evt_seed_115",
@@ -1983,7 +1725,7 @@
       "referrer": "linkedin.com",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-26T03:41:10.313Z"
+      "timestamp": "2026-12-14T00:38:44.672Z"
     },
     {
       "id": "evt_seed_116",
@@ -1993,7 +1735,7 @@
       "referrer": "direct",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-26T04:11:10.313Z"
+      "timestamp": "2026-12-14T01:08:44.672Z"
     },
     {
       "id": "evt_seed_117",
@@ -2003,7 +1745,7 @@
       "referrer": "google.com",
       "device": "tablet",
       "eventType": "pageview",
-      "timestamp": "2026-11-26T04:41:10.313Z"
+      "timestamp": "2026-12-14T01:38:44.672Z"
     },
     {
       "id": "evt_seed_118",
@@ -2013,7 +1755,7 @@
       "referrer": "builder.vz.gay",
       "device": "mobile",
       "eventType": "cta_click",
-      "timestamp": "2026-11-26T05:11:10.313Z"
+      "timestamp": "2026-12-14T02:08:44.672Z"
     },
     {
       "id": "evt_seed_119",
@@ -2023,7 +1765,7 @@
       "referrer": "linkedin.com",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-27T02:11:10.313Z"
+      "timestamp": "2026-12-14T23:08:44.672Z"
     },
     {
       "id": "evt_seed_120",
@@ -2033,7 +1775,7 @@
       "referrer": "direct",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-27T02:41:10.313Z"
+      "timestamp": "2026-12-14T23:38:44.672Z"
     },
     {
       "id": "evt_seed_121",
@@ -2043,7 +1785,7 @@
       "referrer": "google.com",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-27T03:11:10.313Z"
+      "timestamp": "2026-12-15T00:08:44.672Z"
     },
     {
       "id": "evt_seed_122",
@@ -2053,7 +1795,7 @@
       "referrer": "builder.vz.gay",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-27T03:41:10.313Z"
+      "timestamp": "2026-12-15T00:38:44.672Z"
     },
     {
       "id": "evt_seed_123",
@@ -2063,7 +1805,7 @@
       "referrer": "linkedin.com",
       "device": "desktop",
       "eventType": "pageview",
-      "timestamp": "2026-11-27T04:11:10.313Z"
+      "timestamp": "2026-12-15T01:08:44.672Z"
     },
     {
       "id": "evt_seed_124",
@@ -2073,7 +1815,7 @@
       "referrer": "direct",
       "device": "tablet",
       "eventType": "pageview",
-      "timestamp": "2026-11-27T04:41:10.313Z"
+      "timestamp": "2026-12-15T01:38:44.672Z"
     },
     {
       "id": "evt_seed_125",
@@ -2083,7 +1825,7 @@
       "referrer": "google.com",
       "device": "mobile",
       "eventType": "pageview",
-      "timestamp": "2026-11-27T05:11:10.313Z"
+      "timestamp": "2026-12-15T02:08:44.672Z"
     },
     {
       "id": "evt_seed_126",
@@ -2093,47 +1835,7 @@
       "referrer": "builder.vz.gay",
       "device": "desktop",
       "eventType": "cta_click",
-      "timestamp": "2026-11-27T05:41:10.313Z"
-    },
-    {
-      "id": "evt_mwyj6l1g_zj15",
-      "siteId": "site_blog_catatan",
-      "hostname": "catatan.kaca.blog",
-      "path": "/post/panduan-memilih-subdomain-ekosistem-vz-gay",
-      "referrer": "ais-dev-ca2nixsjg6kmsvqokooolp-1018307815596.asia-east1.run.app",
-      "device": "desktop",
-      "eventType": "article_read",
-      "timestamp": "2026-11-27T05:18:34.757Z"
-    },
-    {
-      "id": "evt_mwyj6vig_y0i9",
-      "siteId": "site_blog_catatan",
-      "hostname": "catatan.kaca.blog",
-      "path": "/post/otomasi-penerbitan-rss-auto-posting",
-      "referrer": "ais-dev-ca2nixsjg6kmsvqokooolp-1018307815596.asia-east1.run.app",
-      "device": "desktop",
-      "eventType": "article_read",
-      "timestamp": "2026-11-27T05:18:48.328Z"
-    },
-    {
-      "id": "evt_mx049g03_2wma",
-      "siteId": "site_blog_catatan",
-      "hostname": "catatan.kaca.blog",
-      "path": "/post/panduan-memilih-subdomain-ekosistem-vz-gay",
-      "referrer": "localhost",
-      "device": "desktop",
-      "eventType": "article_read",
-      "timestamp": "2026-11-28T07:56:26.307Z"
-    },
-    {
-      "id": "evt_mx04ctkl_hhk6",
-      "siteId": "site_biz_kopisenja",
-      "hostname": "kopisenja.jajanan.online",
-      "path": "/product/ks-gayo-250",
-      "referrer": "localhost",
-      "device": "desktop",
-      "eventType": "cart_add",
-      "timestamp": "2026-11-28T07:59:03.861Z"
+      "timestamp": "2026-12-15T02:38:44.672Z"
     }
   ],
   "communityTemplates": [
@@ -2301,232 +2003,8 @@
       "reviewedByEmail": null
     }
   ],
-  "legalConsents": [
-    {
-      "email": "nabhan@vz.gay",
-      "legalVersion": "2026-11-26",
-      "acceptedTerms": true,
-      "acceptedPrivacy": true,
-      "acceptedAt": "2026-11-28T09:30:16.665Z",
-      "source": "create_site"
-    }
-  ],
-  "cowVersionHistories": {
-    "site_builder_studio": {
-      "siteId": "site_builder_studio",
-      "masterBaseVersion": 1,
-      "masterBaseHash": "d43f7bda9f5b2fe4becd6f2866ec91d26af214f2-64841ca-4d2c15f8219640cc",
-      "masterBaseSnapshotJson": "{\"name\":\"Studio Ruang Karya\",\"slug\":\"ruangkarya\",\"rootDomain\":\"orgz.top\",\"hostname\":\"ruangkarya.orgz.top\",\"status\":\"published\",\"seoTitle\":\"Studio Ruang Karya — Desain & Produk Digital 2026\",\"seoDescription\":\"Portofolio dan landing page resmi Studio Ruang Karya yang dibangun dengan VZ Web Builder (*.orgz.top).\",\"seoConfig\":{\"canonicalUrl\":\"https://ruangkarya.orgz.top/beranda\",\"noIndex\":false,\"ogTitle\":\"Ruang Karya OG Title Kustom\",\"ogDescription\":\"Deskripsi Open Graph kustom untuk pratinjau WhatsApp dan X.\",\"ogType\":\"website\",\"twitterCard\":\"summary_large_image\"},\"templateId\":\"bld-nuxt-bento\",\"theme\":{\"accentHex\":\"#00DC82\",\"surfaceMode\":\"dark\",\"fontStyle\":\"modern\",\"borderRadius\":\"soft\"},\"builderSettings\":{\"layoutStyle\":\"nuxt_bento\",\"containerWidth\":\"wide\",\"heroVariant\":\"centered\",\"showSectionIndex\":false,\"ctaStyle\":\"solid\"},\"blocks\":[{\"id\":\"blk_rk_hero\",\"type\":\"hero\",\"visible\":true,\"eyebrow\":\"ruangkarya.orgz.top · VZ Web Builder\",\"heading\":\"Merancang Produk Digital yang Cepat, Jelas, dan Terukur\",\"subheading\":\"Kami membantu tim independen dan bisnis menengah membangun sistem desain, landing page konversi tinggi, serta arsitektur web modern.\",\"ctaLabel\":\"Lihat Paket Layanan\",\"ctaHref\":\"#pricing\",\"secondaryCtaLabel\":\"Diskusi Proyek\",\"alignment\":\"left\"},{\"id\":\"blk_rk_features\",\"type\":\"features\",\"visible\":true,\"eyebrow\":\"Layanan Inti\",\"heading\":\"Fokus Eksekusi Tanpa Kerumitan\",\"items\":[{\"id\":\"rf1\",\"title\":\"Desain Sistem & Antarmuka\",\"description\":\"Komponen terstandar untuk aplikasi SaaS, dasbor operasional, dan halaman publik.\",\"meta\":\"UI/UX\"},{\"id\":\"rf2\",\"title\":\"Pengembangan Web Modern\",\"description\":\"Implementasi aplikasi web cepat dan responsif dengan skor performa tinggi.\",\"meta\":\"Engineering\"},{\"id\":\"rf3\",\"title\":\"Otomasi Konten & SEO\",\"description\":\"Struktur metadata terindeks penuh, sitemap dinamis, dan jadwal publikasi otomatis.\",\"meta\":\"Growth\"}]},{\"id\":\"blk_rk_pricing\",\"type\":\"pricing\",\"visible\":true,\"eyebrow\":\"Paket Transparan\",\"heading\":\"Pilihan Kolaborasi Sesuai Skala Tim\",\"items\":[{\"id\":\"rp1\",\"title\":\"Sprint Landing Page\",\"description\":\"Selesai dalam 7 hari kerja lengkap dengan integrasi subdomain dan SEO teknis.\",\"meta\":\"Rp 3.500.000\"},{\"id\":\"rp2\",\"title\":\"Retainer Produk Digital\",\"description\":\"Iterasi mingguan antarmuka, komponen desain, dan optimasi performa berkelanjutan.\",\"meta\":\"Rp 8.500.000 / bln\"}]}],\"posts\":[],\"products\":[],\"webhookEnabled\":true,\"rssEnabled\":true}",
-      "latestVersion": 6,
-      "totalRawBytes": 14781,
-      "totalStoredBytes": 2972,
-      "revisions": [
-        {
-          "versionNumber": 1,
-          "id": "rev_site_builder_studio_v1",
-          "siteId": "site_builder_studio",
-          "createdAt": "2026-11-12T06:00:00.000Z",
-          "actorEmail": "nabhan@vz.gay",
-          "actionType": "site_created",
-          "summary": "Baseline Master Snapshot v1 (ruangkarya.orgz.top)",
-          "snapshotHash": "d43f7bda9f5b2fe4becd6f2866ec91d26af214f2-64841ca-4d2c15f8219640cc",
-          "changedPaths": [
-            "*"
-          ],
-          "addedBytes": 2428,
-          "removedBytes": 0,
-          "deltaBytes": 2428,
-          "storageTier": "master_base",
-          "coalescedCount": 1,
-          "operations": []
-        },
-        {
-          "versionNumber": 2,
-          "id": "rev_site_builder_studio_v2",
-          "siteId": "site_builder_studio",
-          "createdAt": "2026-12-01T05:09:50.874Z",
-          "actorEmail": "nabhan@vz.gay",
-          "actionType": "manual_checkpoint",
-          "summary": "Checkpoint Uji Ultra Mode",
-          "snapshotHash": "761f059b5c9a36b38ef92ba12e3770a3-719d1c672ad461058287538-2d9ce2ee",
-          "changedPaths": [
-            "creationMode",
-            "customCode"
-          ],
-          "addedBytes": 191,
-          "removedBytes": 8,
-          "deltaBytes": 278,
-          "storageTier": "hot_delta",
-          "coalescedCount": 1,
-          "operations": [
-            {
-              "path": "creationMode",
-              "op": "set",
-              "value": "template"
-            },
-            {
-              "path": "customCode",
-              "op": "set",
-              "value": {
-                "enabled": true,
-                "html": "",
-                "css": "",
-                "js": "",
-                "headMeta": "",
-                "sandboxHeightPx": 320,
-                "fullPageMode": false,
-                "editMode": "hybrid_tree",
-                "fileOverrides": {},
-                "customHtmlPlacement": "after_blocks"
-              }
-            }
-          ]
-        },
-        {
-          "versionNumber": 3,
-          "id": "rev_site_builder_studio_v3",
-          "siteId": "site_builder_studio",
-          "createdAt": "2026-12-02T09:39:37.451Z",
-          "actorEmail": "nabhan@vz.gay",
-          "actionType": "blocks_updated",
-          "summary": "Simpan Draf (3 blok · 0 artikel)",
-          "snapshotHash": "2cb1811df7af5cd746271245cfc114076a969358386e48d0-1c8f6ae6-4e77b16e",
-          "changedPaths": [
-            "status",
-            "creationMode",
-            "customCode"
-          ],
-          "addedBytes": 7,
-          "removedBytes": 202,
-          "deltaBytes": 120,
-          "storageTier": "hot_delta",
-          "coalescedCount": 1,
-          "operations": [
-            {
-              "path": "status",
-              "op": "set",
-              "value": "draft"
-            },
-            {
-              "path": "creationMode",
-              "op": "delete"
-            },
-            {
-              "path": "customCode",
-              "op": "delete"
-            }
-          ]
-        },
-        {
-          "versionNumber": 4,
-          "id": "rev_site_builder_studio_v4",
-          "siteId": "site_builder_studio",
-          "createdAt": "2026-12-02T09:39:42.409Z",
-          "actorEmail": "nabhan@vz.gay",
-          "actionType": "manual_checkpoint",
-          "summary": "Publikasi Situs (ruangkarya.orgz.top)",
-          "snapshotHash": "d43f7bda9f5b2fe4becd6f2866ec91d26af214f2-64841ca-4d2c15f8219640cc",
-          "changedPaths": [
-            "status"
-          ],
-          "addedBytes": 11,
-          "removedBytes": 7,
-          "deltaBytes": 50,
-          "storageTier": "hot_delta",
-          "coalescedCount": 1,
-          "operations": [
-            {
-              "path": "status",
-              "op": "set",
-              "value": "published"
-            }
-          ]
-        },
-        {
-          "versionNumber": 5,
-          "id": "rev_site_builder_studio_v5",
-          "siteId": "site_builder_studio",
-          "createdAt": "2026-12-02T09:41:06.312Z",
-          "actorEmail": "nabhan@vz.gay",
-          "actionType": "blocks_updated",
-          "summary": "Simpan Draf (3 blok · 0 artikel)",
-          "snapshotHash": "2cb1811df7af5cd746271245cfc114076a969358386e48d0-1c8f6ae6-4e77b16e",
-          "changedPaths": [
-            "status"
-          ],
-          "addedBytes": 7,
-          "removedBytes": 11,
-          "deltaBytes": 46,
-          "storageTier": "hot_delta",
-          "coalescedCount": 1,
-          "operations": [
-            {
-              "path": "status",
-              "op": "set",
-              "value": "draft"
-            }
-          ]
-        },
-        {
-          "versionNumber": 6,
-          "id": "rev_site_builder_studio_v6",
-          "siteId": "site_builder_studio",
-          "createdAt": "2026-12-02T09:41:07.057Z",
-          "actorEmail": "nabhan@vz.gay",
-          "actionType": "manual_checkpoint",
-          "summary": "Publikasi Situs (ruangkarya.orgz.top)",
-          "snapshotHash": "d43f7bda9f5b2fe4becd6f2866ec91d26af214f2-64841ca-4d2c15f8219640cc",
-          "changedPaths": [
-            "status"
-          ],
-          "addedBytes": 11,
-          "removedBytes": 7,
-          "deltaBytes": 50,
-          "storageTier": "hot_delta",
-          "coalescedCount": 1,
-          "operations": [
-            {
-              "path": "status",
-              "op": "set",
-              "value": "published"
-            }
-          ]
-        }
-      ],
-      "archiveChunks": [],
-      "updatedAt": "2026-12-02T09:41:07.057Z"
-    },
-    "site_biz_kopisenja": {
-      "siteId": "site_biz_kopisenja",
-      "masterBaseVersion": 1,
-      "masterBaseHash": "0013e1aa42078aa77d1150f50659e4817d02b15f445e6e26064a052b3f16da52",
-      "masterBaseSnapshotJson": "{\"name\":\"Kopi Senja Roastery\",\"slug\":\"kopisenja\",\"rootDomain\":\"jajanan.online\",\"hostname\":\"kopisenja.jajanan.online\",\"status\":\"published\",\"seoTitle\":\"Kopi Senja Roastery — Etalase Resmi · kopisenja.jajanan.online\",\"seoDescription\":\"Marketplace kopi single-origin Nusantara sangrai mingguan dengan pemesanan instan QRIS melalui VZ Business (*.jajanan.online).\",\"templateId\":\"biz-portal-grosir\",\"theme\":{\"accentHex\":\"#0F766E\",\"surfaceMode\":\"light\",\"fontStyle\":\"modern\",\"borderRadius\":\"sharp\"},\"businessSettings\":{\"layoutStyle\":\"marketplace_portal\",\"catalogColumns\":2,\"showStockCount\":true,\"showSku\":true,\"buyButtonLabel\":\"Tambah Order\",\"promoBanner\":\"Order Grosir & Reseller · Ringkasan Keranjang Live di Panel Kanan\"},\"blocks\":[{\"id\":\"blk_kopi_hero\",\"type\":\"hero\",\"visible\":true,\"eyebrow\":\"kopisenja.jajanan.online · VZ Business SaaS\",\"heading\":\"Biji Kopi Nusantara Sangrai Segar Setiap Pekan\",\"subheading\":\"Dipetik langsung dari petani Gayo, Kintamani, dan Toraja. Pesan langsung melalui etalase instan dengan dukungan pembayaran QRIS.\",\"ctaLabel\":\"Lihat Katalog Produk\",\"ctaHref\":\"#catalog\",\"secondaryCtaLabel\":\"Tentang Roastery\",\"alignment\":\"left\"},{\"id\":\"blk_kopi_catalog\",\"type\":\"catalog\",\"visible\":true,\"eyebrow\":\"Etalase Marketplace\",\"heading\":\"Katalog Pilihan Minggu Ini\",\"subheading\":\"Stok terpantau langsung dan pembaruan promo terjadwal via VZ Auto-Post.\",\"alignment\":\"left\"},{\"id\":\"blk_kopi_features\",\"type\":\"features\",\"visible\":true,\"eyebrow\":\"Jaminan Mutu\",\"heading\":\"Mengapa Memilih Kopi Senja\",\"items\":[{\"id\":\"f1\",\"title\":\"Sangrai Berbasis Pesanan\",\"description\":\"Setiap kemasan dicap tanggal sangrai maksimal 72 jam sebelum pengiriman.\",\"meta\":\"Fresh Roast\"},{\"id\":\"f2\",\"title\":\"Pembayaran QRIS Instan\",\"description\":\"Konfirmasi otomatis tanpa potongan perantara tinggi melalui gateway mandiri.\",\"meta\":\"0% Biaya Platform\"},{\"id\":\"f3\",\"title\":\"Pengiriman Seluruh Indonesia\",\"description\":\"Kemasan katup satu arah menjaga aroma tetap optimal hingga ke tangan Anda.\",\"meta\":\"Packing Aman\"}]},{\"id\":\"blk_kopi_faq\",\"type\":\"faq\",\"visible\":true,\"eyebrow\":\"Informasi Pesanan\",\"heading\":\"Pertanyaan Umum Pembeli\",\"items\":[{\"id\":\"q1\",\"title\":\"Apakah bisa memilih tingkat gilingan?\",\"description\":\"Ya, tersedia pilihan biji utuh (whole bean), giling kasar (pour over/French press), dan giling halus (espresso/tubruk).\"},{\"id\":\"q2\",\"title\":\"Kapan promo produk baru diterbitkan?\",\"description\":\"Rilis micro-lot terbaru diumumkan otomatis setiap Jumat pukul 09.00 WIB melalui sistem auto-posting VZ Business.\"}]}],\"posts\":[],\"products\":[{\"id\":\"prod_gayo_01\",\"sku\":\"KS-GAYO-250\",\"name\":\"Aceh Gayo Honey Process 250g\",\"category\":\"Single Origin\",\"priceIdr\":89000,\"stock\":34,\"summary\":\"Catatan rasa gula aren, jeruk manis, dan bodi bersih. Cocok untuk V60 dan Kalita.\",\"checkoutUrl\":\"https://kopisenja.jajanan.online/#checkout\",\"qrisNote\":\"QRIS Dinamis · Bebas biaya admin\",\"status\":\"active\",\"featured\":true,\"publishedAt\":\"2026-11-20T07:00:00.000Z\"},{\"id\":\"prod_kintamani_02\",\"sku\":\"KS-KINT-250\",\"name\":\"Bali Kintamani Natural 250g\",\"category\":\"Single Origin\",\"priceIdr\":92000,\"stock\":19,\"summary\":\"Aroma beri tropis dan keasaman sitrus cerah dari ketinggian 1.400 mdpl.\",\"checkoutUrl\":\"https://kopisenja.jajanan.online/#checkout\",\"qrisNote\":\"QRIS Dinamis · Pengiriman hari sama\",\"status\":\"active\",\"featured\":true,\"publishedAt\":\"2026-11-21T07:00:00.000Z\"},{\"id\":\"prod_house_03\",\"sku\":\"KS-BLND-500\",\"name\":\"Senja Espresso House Blend 500g\",\"category\":\"Espresso Blend\",\"priceIdr\":135000,\"stock\":52,\"summary\":\"Paduan 70% Arabika Jawa & 30% Robusta Temanggung dengan krema tebal dan cokelat pekat.\",\"checkoutUrl\":\"https://kopisenja.jajanan.online/#checkout\",\"qrisNote\":\"QRIS Dinamis · Tersedia harga grosir kafe\",\"status\":\"active\",\"featured\":false,\"publishedAt\":\"2026-11-22T07:00:00.000Z\"}],\"webhookEnabled\":true,\"rssEnabled\":false}",
-      "latestVersion": 1,
-      "totalRawBytes": 3835,
-      "totalStoredBytes": 3835,
-      "revisions": [
-        {
-          "versionNumber": 1,
-          "id": "rev_site_biz_kopisenja_v1",
-          "siteId": "site_biz_kopisenja",
-          "createdAt": "2026-11-15T10:00:00.000Z",
-          "actorEmail": "nabhan@vz.gay",
-          "actionType": "site_created",
-          "summary": "Baseline Master Snapshot v1 (kopisenja.jajanan.online)",
-          "snapshotHash": "0013e1aa42078aa77d1150f50659e4817d02b15f445e6e26064a052b3f16da52",
-          "changedPaths": [
-            "*"
-          ],
-          "addedBytes": 3835,
-          "removedBytes": 0,
-          "deltaBytes": 3835,
-          "storageTier": "master_base",
-          "coalescedCount": 1,
-          "operations": []
-        }
-      ],
-      "archiveChunks": [],
-      "updatedAt": "2026-11-15T10:00:00.000Z"
-    }
-  }
+  "media": [],
+  "shortlinks": [],
+  "legalConsents": [],
+  "cowVersionHistories": {}
 }

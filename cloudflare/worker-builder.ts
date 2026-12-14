@@ -10,6 +10,8 @@
 import { DurableObject } from 'cloudflare:workers';
 import openNextWorker from '../.open-next/worker.js';
 import {
+  buildR2PrivateMediaKey,
+  buildR2PublicMediaKey,
   ensureMediaShardSchema,
   ensureSiteShardSchema,
   extractMultiD1Bindings,
@@ -27,6 +29,15 @@ import {
   resolveIncomingHost,
   sanitizeMediaImageUrl,
 } from '../lib/domainRules';
+import {
+  buildCanonicalTenantCacheUrl,
+  getDefaultEdgeCache,
+  isTenantResponseEligibleForEdgeCache,
+  prepareTenantEdgeCacheResponses,
+  purgeTenantEdgeCache,
+  TENANT_EDGE_CACHE_TTL_SECONDS,
+} from '../lib/edgeCache';
+import { NON_PUBLIC_ROBOTS_HEADER } from '../lib/mediaDeliverySecurity';
 import { renderSafeMarkdownToHtml } from '../lib/safeMarkdown';
 import {
   buildTenantSeoMetadata,
@@ -586,7 +597,7 @@ function buildClaimedPrivateDraftResponse(
         'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': 'no-store',
         'X-VZ-Tenant-Status': statusTag,
-        'X-Robots-Tag': 'noindex, nofollow',
+        'X-Robots-Tag': NON_PUBLIC_ROBOTS_HEADER,
       },
     }
   );
@@ -652,7 +663,58 @@ const worker = {
       resolved.kind === 'tenant' ? resolved.hostname : customDomainMappedHostname;
 
     if (tenantHostname) {
-      // Serve bespoke per-site PNG icon on /favicon.ico for tenant subdomains
+      const isReadMethod = request.method === 'GET' || request.method === 'HEAD';
+      const edgeCache = isReadMethod ? getDefaultEdgeCache() : null;
+      const canonicalCacheUrl = isReadMethod
+        ? buildCanonicalTenantCacheUrl(effectiveHost, url)
+        : null;
+      const cacheKeyRequest = canonicalCacheUrl
+        ? new Request(canonicalCacheUrl, { method: 'GET' })
+        : null;
+
+      // 2a. Ephemeral Cloudflare Edge Cache (`caches.default`, 60s TTL, ZERO R2/KV/D1 usage on HIT)
+      //     Anchored strictly to `effectiveHost` BEFORE any internal OpenNext rewrite.
+      if (edgeCache && cacheKeyRequest) {
+        try {
+          const cachedResponse = await edgeCache.match(cacheKeyRequest);
+          if (cachedResponse) {
+            const hitHeaders = new Headers(cachedResponse.headers);
+            hitHeaders.set('X-VZ-Edge-Cache', 'HIT');
+            return new Response(request.method === 'HEAD' ? null : cachedResponse.body, {
+              status: cachedResponse.status,
+              statusText: cachedResponse.statusText,
+              headers: hitHeaders,
+            });
+          }
+        } catch {
+          // Non-fatal: continue to origin render on cache error
+        }
+      }
+
+      const finalizePublicTenantResponse = (originResponse: Response): Response => {
+        if (
+          edgeCache &&
+          cacheKeyRequest &&
+          isTenantResponseEligibleForEdgeCache(url.pathname, originResponse)
+        ) {
+          const { cacheEntry, clientResponse } = prepareTenantEdgeCacheResponses(
+            originResponse,
+            TENANT_EDGE_CACHE_TTL_SECONDS
+          );
+          ctx.waitUntil(edgeCache.put(cacheKeyRequest, cacheEntry).catch(() => {}));
+          if (request.method === 'HEAD') {
+            return new Response(null, {
+              status: clientResponse.status,
+              statusText: clientResponse.statusText,
+              headers: clientResponse.headers,
+            });
+          }
+          return clientResponse;
+        }
+        return originResponse;
+      };
+
+      // Serve bespoke per-site PNG icon on /favicon.ico for tenant subdomains (edge-cached 60s)
       if (url.pathname === '/favicon.ico') {
         const iconUrl = new URL(request.url);
         iconUrl.hostname = 'builder.vz.gay';
@@ -660,11 +722,12 @@ const worker = {
         iconUrl.search = `?host=${encodeURIComponent(tenantHostname)}&size=64`;
         const iconHeaders = new Headers(request.headers);
         iconHeaders.set('Host', 'builder.vz.gay');
-        return openNextWorker.fetch(
+        const iconRes = await openNextWorker.fetch(
           new Request(iconUrl.toString(), { method: 'GET', headers: iconHeaders }),
           env,
           ctx
         );
+        return finalizePublicTenantResponse(iconRes);
       }
 
       // Allow Next.js static assets, brand images, and API endpoints (/api/og, /api/site-icon, /api/media/*)
@@ -694,8 +757,13 @@ const worker = {
 
       if (url.pathname === '/robots.txt') {
         return new Response(
-          `User-agent: *\nAllow: /\nSitemap: https://${effectiveHost}/sitemap.xml\n`,
-          { headers: { 'Content-Type': 'text/plain; charset=utf-8' } }
+          `User-agent: *\nAllow: /\nDisallow: /api/media/\nDisallow: /preview/\nDisallow: /edit/\nDisallow: /internal/\nSitemap: https://${effectiveHost}/sitemap.xml\n`,
+          {
+            headers: {
+              'Content-Type': 'text/plain; charset=utf-8',
+              'Cache-Control': 'public, max-age=300',
+            },
+          }
         );
       }
 
@@ -716,14 +784,24 @@ const worker = {
       const edgeSite = await resolveTenantFromEdge(tenantHostname, env);
       if (edgeSite) {
         if (url.pathname === '/rss.xml') {
-          return new Response(buildTenantRssXml(edgeSite), {
-            headers: { 'Content-Type': 'application/rss+xml; charset=utf-8' },
-          });
+          return finalizePublicTenantResponse(
+            new Response(buildTenantRssXml(edgeSite), {
+              headers: {
+                'Content-Type': 'application/rss+xml; charset=utf-8',
+                'X-VZ-Tenant-Status': 'active',
+              },
+            })
+          );
         }
         if (url.pathname === '/sitemap.xml') {
-          return new Response(buildTenantSitemapXml(edgeSite), {
-            headers: { 'Content-Type': 'application/xml; charset=utf-8' },
-          });
+          return finalizePublicTenantResponse(
+            new Response(buildTenantSitemapXml(edgeSite), {
+              headers: {
+                'Content-Type': 'application/xml; charset=utf-8',
+                'X-VZ-Tenant-Status': 'active',
+              },
+            })
+          );
         }
       } else {
         // Anti-takeover guard: if the subdomain belongs to a Private Draft or 14-day Recycle Bin site,
@@ -777,7 +855,8 @@ const worker = {
 
           if (isUnclaimed) {
             responseHeaders.set('X-VZ-Tenant-Status', 'unclaimed');
-            responseHeaders.set('X-Robots-Tag', 'noindex, nofollow');
+            responseHeaders.set('X-Robots-Tag', NON_PUBLIC_ROBOTS_HEADER);
+            responseHeaders.set('Cache-Control', 'no-store');
             return new Response(ssrResponse.body, {
               status: 404,
               statusText: 'Not Found',
@@ -788,29 +867,33 @@ const worker = {
           if (edgeSite && ssrResponse.status >= 200 && ssrResponse.status < 400) {
             responseHeaders.set('X-VZ-Tenant-Status', 'active');
             responseHeaders.set('Cache-Control', 'public, max-age=0, must-revalidate');
-            return new Response(ssrResponse.body, {
-              status: ssrResponse.status,
-              statusText: ssrResponse.statusText,
-              headers: responseHeaders,
-            });
+            return finalizePublicTenantResponse(
+              new Response(ssrResponse.body, {
+                status: ssrResponse.status,
+                statusText: ssrResponse.statusText,
+                headers: responseHeaders,
+              })
+            );
           }
 
-          return ssrResponse;
+          return finalizePublicTenantResponse(ssrResponse);
         }
       } catch {
         // Fall through to resilient static edge HTML fallback below when edgeSite exists
       }
 
       if (edgeSite) {
-        return new Response(renderTenantHtml(edgeSite, requestedPostSlug), {
-          headers: {
-            'Content-Type': 'text/html; charset=utf-8',
-            'Cache-Control': 'public, max-age=0, must-revalidate',
-            'X-VZ-Service': edgeSite.service,
-            'X-VZ-Render-Mode': 'edge-fallback',
-            'X-VZ-Tenant-Status': 'active',
-          },
-        });
+        return finalizePublicTenantResponse(
+          new Response(renderTenantHtml(edgeSite, requestedPostSlug), {
+            headers: {
+              'Content-Type': 'text/html; charset=utf-8',
+              'Cache-Control': 'public, max-age=0, must-revalidate',
+              'X-VZ-Service': edgeSite.service,
+              'X-VZ-Render-Mode': 'edge-fallback',
+              'X-VZ-Tenant-Status': 'active',
+            },
+          })
+        );
       }
 
       const safeHostText = escapeXml(tenantHostname);
@@ -822,7 +905,7 @@ const worker = {
             'Content-Type': 'text/html; charset=utf-8',
             'Cache-Control': 'no-store',
             'X-VZ-Tenant-Status': 'unclaimed',
-            'X-Robots-Tag': 'noindex, nofollow',
+            'X-Robots-Tag': NON_PUBLIC_ROBOTS_HEADER,
           },
         }
       );
@@ -870,10 +953,10 @@ const worker = {
     const portalRequest = new Request(request, { headers: portalHeaders });
     const response = await openNextWorker.fetch(portalRequest, env, ctx);
 
-    // Strictly enforce anti-SEO indexing on shared editor routes (`/edit/*`) and portal preview routes (`/preview/*`)
+    // Strictly enforce anti-SEO & anti-AI-crawler indexing on shared editor routes (`/edit/*`) and portal preview routes (`/preview/*`)
     if (url.pathname.startsWith('/edit/') || url.pathname.startsWith('/preview/')) {
       const noIndexHeaders = new Headers(response.headers);
-      noIndexHeaders.set('X-Robots-Tag', 'noindex, nofollow, noarchive');
+      noIndexHeaders.set('X-Robots-Tag', NON_PUBLIC_ROBOTS_HEADER);
       return new Response(response.body, {
         status: response.status,
         statusText: response.statusText,
@@ -959,6 +1042,13 @@ const worker = {
                     nowIso
                   )
                   .run();
+
+                await purgeTenantEdgeCache({
+                  hostname: siteHostname,
+                  customDomains: [],
+                  pages: [],
+                  posts: [{ slug: slug || jobId } as SiteProject['posts'][number]],
+                }).catch(() => {});
               }
             } catch {
               // Non-fatal per shard
@@ -1020,6 +1110,12 @@ const worker = {
                     }
                   }
                 }
+                await purgeTenantEdgeCache({
+                  hostname: s.hostname,
+                  customDomains: parsedCustomDomains,
+                  pages: [],
+                  posts: [],
+                }).catch(() => {});
               }
             } catch {
               // Non-fatal per shard
@@ -1044,7 +1140,10 @@ const worker = {
                 .all<{ id: string }>();
               for (const m of expiredMedia.results) {
                 if (env.BUILDER_MEDIA_R2) {
-                  await env.BUILDER_MEDIA_R2.delete(`media/${m.id}`).catch(() => {});
+                  await Promise.all([
+                    env.BUILDER_MEDIA_R2.delete(buildR2PrivateMediaKey(m.id)).catch(() => {}),
+                    env.BUILDER_MEDIA_R2.delete(buildR2PublicMediaKey(m.id)).catch(() => {}),
+                  ]);
                 }
                 await mediaDb
                   .prepare('DELETE FROM media_shares WHERE media_id = ?')

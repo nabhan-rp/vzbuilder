@@ -661,23 +661,48 @@ export function resolveR2PublicCdnBaseUrl(
   return null;
 }
 
+export const R2_PRIVATE_MEDIA_PREFIX = 'media/';
+export const R2_PUBLIC_MEDIA_PREFIX = 'public/';
+
+export function sanitizeR2MediaAssetId(rawAssetId: string): string {
+  return rawAssetId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+}
+
+/**
+ * Canonical private vault key in R2 (`media/<id>`).
+ * All uploads live here permanently and must be blocked at the edge WAF on the R2 Custom Domain.
+ */
+export function buildR2PrivateMediaKey(rawAssetId: string): string {
+  const safeId = sanitizeR2MediaAssetId(rawAssetId);
+  return `${R2_PRIVATE_MEDIA_PREFIX}${safeId}`;
+}
+
+/**
+ * Isolated public CDN mirror key in R2 (`public/<id>`).
+ * Populated ONLY for non-deleted, non-private assets actively embedded on a live `published` site.
+ */
+export function buildR2PublicMediaKey(rawAssetId: string): string {
+  const safeId = sanitizeR2MediaAssetId(rawAssetId);
+  return `${R2_PUBLIC_MEDIA_PREFIX}${safeId}`;
+}
+
 /**
  * Builds the delivery URL for a media asset.
  * - `private` & `shared` assets ALWAYS use the authenticated Worker proxy (`/api/media/<id>`).
- * - `public_site` assets use the optional R2 Custom Domain CDN (`https://<cdn>/media/<id>`)
- *   when configured, otherwise fall back safely to `/api/media/<id>`.
+ * - Actively published `public_site` assets use the isolated R2 Custom Domain CDN prefix
+ *   (`https://<cdn>/public/<id>`) when configured, otherwise fall back safely to `/api/media/<id>`.
  */
 export function buildMediaDeliveryUrl(
   rawAssetId: string,
   visibility: MediaAssetVisibility,
   r2PublicCdnBaseUrl?: string | null
 ): string {
-  const safeId = rawAssetId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+  const safeId = sanitizeR2MediaAssetId(rawAssetId);
   if (!safeId) return '/api/media/invalid';
   if (visibility === 'public_site') {
     const cdnBase = normalizeR2PublicCdnBaseUrl(r2PublicCdnBaseUrl);
     if (cdnBase) {
-      return `${cdnBase}/media/${safeId}`;
+      return `${cdnBase}/${R2_PUBLIC_MEDIA_PREFIX}${safeId}`;
     }
   }
   return `/api/media/${safeId}`;

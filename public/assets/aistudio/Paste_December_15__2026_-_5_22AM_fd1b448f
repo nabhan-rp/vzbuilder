@@ -1,0 +1,907 @@
+Mode AI
+Semua
+Gambar
+Berita
+Video
+Shopping
+Video singkat
+Lainnya
+
+Percakapan Mode AI
+
+
+Anda mengucapkan: peak traffic 1 workers cloudflare 128mbpeak traffic 1 workers cloudflare 128mb
+
+Saat terjadi lonjakan trafik (peak traffic), batas memori 128 MB pada 1 Cloudflare Worker tidak ditanggung oleh satu instance saja, melainkan oleh banyak V8 isolate yang otomatis digandakan (auto-scale) oleh jaringan edge Cloudflare.
+Berikut adalah rincian cara kerja dan kapasitas 128 MB saat trafik tinggi:
+
+1. Cara Kerja Auto-Scaling Saat Peak Traffic
+
+• Batas Per Isolate (Bukan Per Worker Global): Batas 128 MB berlaku untuk setiap V8 isolate. Satu isolate bisa menangani puluhan hingga ratusan request secara bersamaan (concurrent) selama total pemakaian RAM-nya masih di bawah 128 MB.
+• Penciptaan Isolate Baru Otomatis: Jika traffic pada satu lokasi data center (colo) melonjak dan pemakaian RAM satu isolate mendekati batas 128 MB, runtime Cloudflare akan membiarkan request yang sedang berjalan selesai lalu otomatis membuat isolate baru berkapasitas 128 MB lagi untuk request berikutnya.
+• Distribusi Global: Karena trafik disebar ke ratusan server edge Cloudflare, beban trafik secara alami terpecah ke ratusan hingga ribuan isolate secara paralel.
+
+2. Estimasi Kapasitas Konkurensi (1 Isolate = 128 MB)
+
+Kapasitas request bersamaan per isolate bergantung pada berat kode dan ukuran payload yang diproses di memori:
+
+Jenis Beban Kerja (Workload)	Konsumsi RAM / Request	Estimasi Concurrent Request per Isolate
+Ringan (Routing, cek auth/JWT, query D1/KV kecil)
+	~0.5 – 2 MB	50 – 200+ request bersamaan
+Menengah (Render HTML dinamis, JSON beberapa MB)
+	~5 – 15 MB	8 – 20 request bersamaan
+Berat (Buffering file besar/gambar/PDF di RAM)
+	~30 – 60+ MB	1 – 3 request bersamaan (Rawan crash / Error 1102)
+
+
+3. Risiko saat Peak Traffic & Cara Mencegah Error 1102
+
+Jika dalam satu isolate ada lonjakan request mendadak yang memakan RAM melebihi 128 MB sebelum isolate baru sempat mengambil alih, Cloudflare akan menghentikan isolate tersebut dan memunculkan Error 1102 (Worker exceeded resource limits).
+Untuk menjaga 1 Worker tetap aman saat trafik tinggi, terapkan praktik berikut berdasarkan Dokumentasi Best Practices Cloudflare Workers:
+• Wajib Streaming untuk Aset/File Besar: Jangan pernah membaca seluruh file ke memori memakai await response.arrayBuffer() atau await response.text(). Gunakan TransformStream atau langsung teruskan (pipe) body dari R2/fetch ke response agar pemakaian RAM tetap di bawah beberapa megabyte.
+• Hindari Variabel Global (Global State): Jangan menyimpan cache array atau objek besar di luar fungsi fetch() (lingkup global). Memori tersebut akan terus menumpuk antar-request dalam satu isolate hingga penuh.
+• Manfaatkan Cache API / CDN: Untuk halaman publik atau aset statis yang sering diakses bersamaan saat puncak trafik, simpan hasilnya di Cloudflare Cache API atau Workers Static Assets agar request tidak perlu mengeksekusi logika berat di dalam isolate berulang kali.
+Untuk menghitung estimasi kapasitas yang lebih presisi, boleh beri tahu:
+• Jenis proses yang dijalankan Worker saat menerima request (misal: query database, proxy API, atau kirim file/gambar)
+• Perkiraan ukuran payload rata-rata per request
+• 
+Cloudflare Developer Docs
+Limits - Workers - Cloudflare Docs
+25 Nov 2026 — Each isolate can consume up to 128 MB of memory, including the JavaScript heap and WebAssembly allocations. This limit is per-isol...
+• 
+Cloudflare Developer Docs
+Workers Best Practices - Cloudflare Docs
+28 Nov 2026 — Stream request and response bodies. Regardless of memory limits, streaming large requests and responses is a best practice in any ...
+• 
+Cloudflare Community
+Cloudflare Workers for heavy traffick
+9 Apr 2023 — # Cloudflare Workers for heavy traffick I fear that there is also a possibility that Cloudflare will not create any other instance...
+Tampilkan semua
+Coba tanpa personalisasi
++5
+    
+
+untuk ini builder.vz.gay, go-blog.vz.gay, business.vz.gay saat ini di 1 worker yang sama beserta end user sites (meski itu untuk data disimpan di d1 terpisah dengan d1 master, config, system, cred dll)
+
+Untuk arsitektur seperti ini—di mana dashboard berat (builder, business), API/blog, dan ratusan/ribuan end-user sites digabung dalam 1 Worker yang sama—batas 128 MB tergolong aman secara arsitektural, tetapi memiliki titik rawan (bottleneck) tertentu saat peak traffic jika tidak dipisahkan jalur caching-nya.
+Meskipun database D1 sudah dipisah, eksekusi kode dan pemrosesan data tetap terjadi di dalam 1 ruang memori (isolate) yang sama.
+
+1. Evaluasi Beban pada 1 Worker Ini
+
+• Risiko "Noisy Neighbor" (Tetangga Berisik): Jika satu end-user site tiba-tiba viral (lonjakan trafik ribuan request/detik) dan membuat isolate memakan RAM mendekati 128 MB, isolate tersebut bisa crash (Error 1102). Dampaknya, request Anda yang sedang bekerja di builder.vz.gay pada data center (colo) yang sama akan ikut terputus.
+• Beban Startup & Ukuran Bundle: Karena builder, business, go-blog, dan renderer situs pengguna ada di 1 Worker, ukuran file JS Worker menjadi lebih besar. Namun, V8 hanya mengompilasi kode yang dieksekusi, jadi overhead RAM awalnya biasanya hanya sekitar 5 – 15 MB.
+• Konsumsi RAM Saat Peak:
+	• End-user sites (Publik): Umumnya ringan (1–3 MB per request untuk query D1 + render HTML), sehingga 1 isolate sanggup menahan 30–80 request bersamaan.
+	• Builder / Business (Admin): Lebih berat (5–20 MB per request karena memproses JSON konfigurasi, auth/session, dan payload editor), namun trafiknya jauh lebih kecil dibanding situs publik.
+
+2. Langkah Optimasi Agar Tetap Kuat di 1 Worker
+
+Jika Anda ingin mempertahankan skema 1 Worker saat ini tanpa memecahnya terlebih dahulu, terapkan 3 pengamanan wajib ini:
+1. Pasang Cache API Khusus Rute End-User Sites:
+Jangan biarkan setiap pengunjung situs publik memicu query ke D1 dan render ulang di dalam Worker. Gunakan caches.default pada rute end-user sites dengan durasi cache singkat (misal 60 detik) dan lakukan purge hanya saat user menekan tombol Publish di builder.vz.gay. Ini memangkas pemakaian RAM dan kuota D1 hingga >90% saat peak traffic.
+2. Gunakan Dynamic Import (await import(...)):
+Pisahkan kode logika berat milik builder dan business dari kode renderer situs publik. Muat modul builder secara dinamis hanya jika hostname === 'builder.vz.gay'. Ini menjaga jejak memori (memory footprint) tetap kecil saat Worker hanya melayani pengunjung situs publik.
+3. Batasi Ukuran Payload di builder:
+Saat user mengunggah gambar atau aset di builder.vz.gay, jangan lewatkan file tersebut melalui RAM Worker. Gunakan R2 Presigned URL agar browser user mengunggah langsung ke R2 tanpa membebani limit 128 MB Worker.
+
+3. Kapan Sebaiknya Mulai Dipisah?
+
+Dengan kuota hingga 500 Workers di akun Paid, Anda tidak perlu memaksakan semuanya di 1 Worker jika skala mulai membesar. Idealnya, pecah menjadi minimal 2 Worker menggunakan Service Bindings atau Custom Domains terpisah saat trafik mulai ramai:
+• Worker 1 (Control Plane): Khusus builder.vz.gay, business.vz.gay, dan operasi tulis (write) ke D1 master/cred.
+• Worker 2 (Data/Public Plane): Khusus go-blog.vz.gay dan seluruh end-user sites (hanya akses read-only ke D1 konten + Cache agresif).
+Dengan pemisahan ini, seberat apa pun lonjakan trafik di situs end-user, panel admin dan sistem utama Anda di builder tidak akan pernah ikut tumbang.
+Untuk melihat apakah konfigurasi saat ini sudah punya celah memori, boleh beri tahu:
+• Cara render halaman end-user sites (apakah SSR penuh pakai framework seperti React/Next/SvelteKit, atau template string HTML ringan?)
+• Mekanisme penyimpanan aset gambar yang di-upload user (apakah lewat Worker dulu atau langsung ke penyimpanan eksternal?)
+Coba tanpa personalisasi
+
+saya rencananya ada sekema 4-6 workers. sekema 4: 1 workers untuk admin (3 hosts/layanan sub domain itu, karena monorepo shared res (seperti UI dan tools), 3 workers, untuk -engine data end user.
+6: tetap monorepo dengan folder workers/shared/* untuk template UI + workers/builder dan 3 lainnya untuk spesifik + 3 worker *-engine untuk isi data client seperti nurdb.vz.gay.
+
+Untuk skala multi-tenant SaaS dengan beberapa subdomain admin dan layanan data end-user, saya menyarankan Anda memilih Skema 4 Workers terlebih dahulu karena memberikan keseimbangan paling optimal antara isolasi memori (128 MB per isolate), kemudahan deployment monorepo, dan efisiensi pengelolaan binding D1.
+Berikut adalah perbandingan arsitektur serta alasan pemilihan dan strategi penerapannya untuk proyek Anda:
+
+Perbandingan Skema 4 vs Skema 6 Workers
+
+
+Aspek Arsitektur	Skema 4 Workers (Rekomendasi Awal)	Skema 6 Workers (Skala Lanjut)
+Pembagian Worker	1 Worker Admin (builder, go-blog, business) + 3 Worker Engine (Data & end-user sites).	3 Worker Admin (dipisah per host: builder, go-blog, business) + 3 Worker Engine.
+Isolasi Memori 128 MB	Sangat Baik. Trafik publik di engine terpisah total dari panel admin.	Maksimal. Bug/lonjakan RAM di builder tidak memengaruhi business maupun go-blog.
+Pengelolaan Monorepo	Sederhana. Hanya perlu mengelola 4 wrangler.toml / build pipeline (aman dari batas concurrent builds).	Lebih Kompleks. Butuh orkestrasi CI/CD lebih ketat karena jumlah build paralel mendekati batas kuota.
+Manajemen D1 & Secrets	Ringkas. Satu binding database master/system/cred untuk semua layanan admin.	Duplikat. Harus mendefinisikan binding D1 master dan environment secrets berulang di 3 Worker admin.
+
+
+Mengapa Skema 4 Workers Lebih Tepat Saat Ini?
+
+1. Trafik Admin Tidak Memicu Peak Traffic:
+Layanan builder.vz.gay, go-blog.vz.gay, dan business.vz.gay diakses oleh kreator/pemilik situs, bukan jutaan pengunjung publik. Menggabungkan ketiganya dalam 1 Worker dengan folder shared/ tidak akan membebani limit 128 MB, asalkan upload file besar langsung diarahkan ke penyimpanan objek (seperti R2) dan tidak dibuffer di RAM Worker.
+2. 3 Worker *-engine Menyerap Beban Utama:
+Dengan memecah engine end-user menjadi 3 Worker terpisah (misalnya dibagi berdasarkan jenis layanan seperti blog engine, store/app engine, dan nurdb.vz.gay data engine), Anda mendapatkan 3 ruang isolasi 128 MB independen untuk trafik publik yang padat.
+3. Efisiensi Shared Resources Monorepo:
+Di dalam monorepo, komponen UI, auth middleware, dan utilitas di workers/shared/* langsung ter-bundle rapi ke dalam 1 Worker Admin tanpa perlu duplikasi binding D1 master, config, system, dan cred.
+
+Struktur Folder Monorepo yang Disarankan (Skema 4)
+
+Agar tetap mudah di-upgrade ke Skema 6 di masa depan jika builder atau business tumbuh sangat besar, susun direktori monorepo Anda secara modular:
+Tampilkan Kode
+Download diagram SVG
+
+Tips Komunikasi Antar-Worker (Tanpa Overhead HTTP)
+
+Jika Worker 1 (control-plane) perlu mengambil atau memvalidasi data dari Worker 3 (engine-nurdb), jangan panggil melalui URL publik (https://vz.gay...). Gunakan Cloudflare Service Bindings:
+• Request berjalan langsung di dalam memori thread yang sama di server edge tanpa biaya network latency tambahan.
+• Tidak memakan jatah subrequest eksternal dan lebih aman karena endpoint internal tidak perlu dibuka ke publik.
+Untuk memastikan pembagian 3 Worker *-engine tidak menabrak batas binding D1 per Worker, boleh beri tahu:
+• Berapa jumlah database D1 yang diakses oleh masing-masing Worker *-engine tersebut?
+• Bagaimana mekanisme routing domain end-user masuk ke masing-masing engine (apakah lewat Custom Hostnames Cloudflare for SaaS atau Wildcard Subdomain)?
+Coba tanpa personalisasi
+
+d1 1 nya sudah ada >2. untuk saat ini monorepo mono worker pun. #:schema node_modules/wrangler/config-schema.json
+name = "vzbuilder"
+main = "cloudflare/worker-builder.ts"
+compatibility_date = "2026-03-01"
+compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public"]
+
+[assets]
+directory = ".open-next/assets"
+binding = "ASSETS"
+
+# Required by @opennextjs/cloudflare for internal self-reference routing & Cron self-invocation
+[[services]]
+binding = "WORKER_SELF_REFERENCE"
+service = "vzbuilder"
+
+# Service Binding to Akun VZ OIDC Provider (`vzaccounts`) for fast internal JWKS & token verification
+[[services]]
+binding = "VZACCOUNTS"
+service = "vzaccounts"
+
+# Non-conflicting routes owned directly by `vzbuilder`:
+# - Canonical 3-in-1 portal hosts are more specific than `*.vz.gay/*` (on vz-wildcard-proxy), so Cloudflare allows both cleanly.
+# - All 4 tenant wildcards (`*.kaca.blog/*`, `*.kopi.pw/*`, `*.orgz.top/*`, `*.jajanan.online/*`)
+#   are owned by `vz-wildcard-proxy` and forwarded to `vzbuilder` via Service Binding (`VZ_BUILDER`),
+#   avoiding any Cloudflare Worker route collision during `wrangler deploy`.
+routes = [
+  # Canonical 3-in-1 Portal Subdomains
+  { pattern = "builder.vz.gay/*", zone_name = "vz.gay" },
+  { pattern = "business.vz.gay/*", zone_name = "vz.gay" },
+  { pattern = "go-blog.vz.gay/*", zone_name = "vz.gay" }
+]
+
+# Cloudflare Cron Triggers — executes scheduled Auto-Posting every 5 minutes
+[triggers]
+crons = ["*/5 * * * *"]
+
+[observability]
+enabled = true
+head_sampling_rate = 1
+redact_query_string = false
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+invocation_logs = true
+persist = true
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 1
+persist = true
+
+[observability.issue_detection]
+enabled = true
+
+# Cloudflare Workers Paid — CPU time allocation per request (30,000 ms / 30 seconds)
+[limits]
+cpu_ms = 30000
+
+[vars]
+APP_BUILDER_DOMAIN = "builder.vz.gay"
+APP_BUSINESS_DOMAIN = "business.vz.gay"
+APP_BLOG_DOMAIN = "go-blog.vz.gay"
+# Akun VZ OIDC PKCE (S256) Public Config (accounts.vz.gay & myaccount.vz.gay)
+VZ_ACCOUNTS_URL = "https://accounts.vz.gay"
+VZ_OIDC_CLIENT_ID = "vzbuilder"
+NEXT_PUBLIC_VZ_ACCOUNTS_URL = "https://accounts.vz.gay"
+NEXT_PUBLIC_VZ_OIDC_CLIENT_ID = "vzbuilder"
+NEXT_PUBLIC_VZ_MYACCOUNT_URL = "https://myaccount.vz.gay"
+# Brevo Transactional Abuse Mailer Public Defaults (API key stored as Cloudflare Secret)
+BREVO_SENDER_EMAIL = "noreply@imy.li"
+BREVO_SENDER_NAME = "VZ Builder Trust & Safety"
+BREVO_MODERATION_RECIPIENTS = "abuse@imy.li,legal@vz.gay"
+SPONSOR_DOMAIN = "jajanserver.com"
+COMPANY_NAME = "PT Galeri Langkah Bahagia Yuwana"
+COMPANY_BRAND = "galbay"
+# Cloudflare for SaaS (Custom Hostnames API v4) — Isolated CNAME gateway (cname.jajanserver.web.id)
+# Primary vz.gay domain is intentionally excluded from customer CNAME targets to protect ecosystem reputation.
+CF_ZONE_ID_JAJANSERVER_WEB_ID = "9ee87e893cc3a55e50511ea0460ac680"
+# Optional R2 Public Custom Domain CDN base URL (e.g. "https://builder.vz.cdn.jajanserver.biz.id").
+# Leave empty to serve all assets through /api/media/[id]; when set, ONLY `public_site` assets offload to CDN.
+R2_PUBLIC_CDN_BASE_URL = ""
+
+# Production Bindings (6-Database Modular D1 Architecture on Cloudflare Workers Paid):
+# 1. Master Registry & Legacy Fallback (active immediately):
+ [[d1_databases]]
+ binding = "BUILDER_DB"
+ database_name = "vzbuilder-db"
+ database_id = "31edc659-3bc4-490b-ac77-13bb749e7fc8"
+
+# === BEGIN AUTO-PROVISIONED MODULAR D1 SHARDS ===
+# Cara GUI Web Cloudflare Dashboard (sama persis seperti VZ Desk — tanpa CLI):
+# 1. Buka Cloudflare Dashboard -> Storage & Databases -> D1 SQL Database -> Create (pilih region Asia-Pacific / APAC).
+# 2. Buat 5 database dengan nama di bawah, salin masing-masing Database ID (UUID).
+# 3. Hapus tanda `#` pada blok yang sudah dibuat (bisa diaktifkan 1-per-1 bertahap) lalu tempel UUID-nya.
+# 4. Deploy seperti biasa — tabel & indeks dibuat otomatis oleh Auto-DDL tanpa perlu jalankan SQL manual.
+# (Opsional: jika ingin otomatis lewat CLI, cukup jalankan `npm run db:provision-d1`.)
+# Selama masih dikomentari (`#`), sistem otomatis fallback 100% aman ke Master `BUILDER_DB` (`vzbuilder-db`).
+
+# 2. Web Builder Personal (*.orgz.top, *.kopi.pw)
+ [[d1_databases]]
+ binding = "BUILDER_STUDIO_DB"
+ database_name = "vzbuilder-studio-db"
+ database_id = "7613c746-614d-4f43-b06f-b547de36d676"
+
+# 3. Go-Blog (*.kaca.blog) & Scheduled Auto-Post
+ [[d1_databases]]
+ binding = "BUILDER_BLOG_DB"
+ database_name = "vzbuilder-blog-db"
+ database_id = "1cc9c3e8-685d-42d4-9e80-a9638bbc66ba"
+
+# 4. Business Marketplace (*.jajanan.online) & Produk Toko
+ [[d1_databases]]
+ binding = "BUILDER_BUSINESS_DB"
+ database_name = "vzbuilder-business-db"
+ database_id = "70bf31d9-b450-4ffb-9ff2-2a5da350b5e3"
+
+# 5. Media Assets & Custom Folders
+ [[d1_databases]]
+ binding = "BUILDER_MEDIA_DB"
+ database_name = "vzbuilder-media-db"
+ database_id = "5ea21d52-a080-42f0-9d94-583e9ae4055c"
+
+# 6. Trust & Safety (Abuse Reports, Audit Logs & Legal Consents)
+ [[d1_databases]]
+ binding = "BUILDER_MODERATION_DB"
+ database_name = "vzbuilder-moderation-db"
+ database_id = "1878b3ad-77bc-46c3-95e1-a1628ce1abc4"
+# === END AUTO-PROVISIONED MODULAR D1 SHARDS ===
+
+ [[kv_namespaces]]
+ binding = "TENANT_ROUTING_KV"
+ id = "83b1b43be8ad4ad08f784514e75d0179"
+
+ [[r2_buckets]]
+ binding = "BUILDER_MEDIA_R2"
+ bucket_name = "vzbuilder-media"
+
+# Real-Time Collaborative Web Editor Durable Object (WebSocket Hibernation room per siteId, pattern matching desk.vz.gay)
+[durable_objects]
+bindings = [
+  { name = "COLLAB_ROOM_DO", class_name = "SiteCollabRoom" }
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SiteCollabRoom"]
+#
+# Secrets (set via `npx wrangler secret put` or Cloudflare Dashboard -> Workers -> Settings -> Variables & Secrets):
+# - INTERNAL_RPC_SECRET (shared secret with vzdashboard for /internal/v1/user-summary)
+# - AUTOPOST_WEBHOOK_SECRET
+# - BREVO_API_KEY
+# - ABUSE_OWNER_EMAIL (optional override; defaults to primary ecosystem owner)
+# - CF_SAAS_API_TOKEN (Cloudflare API Token with Zone -> SSL and Certificates -> Edit on jajanserver.web.id)
+
+Melihat konfigurasi wrangler.toml Anda, titik rawan memori 128 MB terbesar bukan pada jumlah database D1 yang sudah Anda shard menjadi 6, melainkan pada kombinasi @opennextjs/cloudflare (Next.js SSR) dan rute /api/media/[id] yang berada di dalam 1 Worker yang sama.
+Arsitektur Anda sebenarnya sudah sangat rapi karena menggunakan vz-wildcard-proxy di lapisan paling depan dan sudah memisahkan database D1 per layanan (STUDIO_DB, BLOG_DB, BUSINESS_DB, dll.). Namun, menjalankan Next.js SSR sekaligus melayani trafik publik dan streaming media dalam 1 isolate 128 MB memiliki risiko tinggi terkena Error 1102 saat peak traffic.
+
+1. Audit Titik Rawan Memori 128 MB di vzbuilder
+
+• Beban Dasar @opennextjs/cloudflare: Bundle server Next.js umumnya langsung memakan 35 – 65 MB RAM saat cold start bahkan sebelum memproses satu pun request pengunjung. Artinya, sisa ruang kosong di dalam satu isolate 128 MB hanya sekitar 60 – 90 MB.
+• Rute /api/media/[id] (Sangat Rawan): Di konfigurasi Anda tertulis R2_PUBLIC_CDN_BASE_URL = "", yang artinya semua aset media dilewatkan melalui Worker /api/media/[id]. Jika dalam satu isolate ada 5–10 pengunjung mengunduh gambar berukuran 5–10 MB secara bersamaan (atau jika kode Next.js melakukan buffering gambar di RAM), memori 128 MB akan langsung habis seketika.
+• Cron Auto-Posting (*/5 * * * *) & Durable Object (SiteCollabRoom): Proses sinkronisasi Auto-Posting berjalan di dalam Worker yang sama, bersaing memperebutkan jatah RAM dengan pengunjung publik.
+
+2. Pemetaan Migrasi Bertahap ke Skema 4 Workers
+
+Karena Anda sudah menggunakan vz-wildcard-proxy dengan Service Binding, Anda bisa memecah vzbuilder menjadi 4 Worker secara bertahap tanpa mengubah DNS maupun mengganggu user:
+
+Worker	Tugas & Tanggung Jawab	Target Database D1 & Resource	Manfaat Isolasi 128 MB
+1. vzbuilder (Admin & Cron)	Hanya melayani builder.vz.gay, business.vz.gay, go-blog.vz.gay, editor kolaboratif, dan Cron Auto-Post.	Semua 6 D1, COLLAB_ROOM_DO, VZACCOUNTS.	Next.js hanya dimuat untuk admin/kreator, bebas dari lonjakan trafik publik.
+2. vz-engine-studio (Data Engine 1)	Khusus merender situs publik *.orgz.top & *.kopi.pw via Service Binding dari vz-wildcard-proxy.	Hanya BUILDER_STUDIO_DB, BUILDER_DB (read-only), TENANT_ROUTING_KV.	Render ringan (tanpa overhead bundle dashboard Next.js admin).
+3. vz-engine-blog-biz (Data Engine 2)	Khusus merender situs publik *.kaca.blog & *.jajanan.online + Custom Hostnames SaaS.	Hanya BUILDER_BLOG_DB, BUILDER_BUSINESS_DB, TENANT_ROUTING_KV.	Trafik blog/marketplace yang viral terisolasi dari situs personal dan admin.
+4. vz-media-gateway (Media & NurDB Engine)	Khusus melayani /api/media/[id], streaming R2, dan engine data nurdb.vz.gay.	BUILDER_MEDIA_DB, BUILDER_MEDIA_R2, & D1 NurDB.	Mencegah streaming file besar menjatuhkan isolate rendering HTML atau Next.js.
+
+
+3. Tiga Optimasi Cepat yang Bisa Langsung Diterapkan Hari Ini
+
+Sebelum Anda selesai memecah kode menjadi 4 Worker, lakukan 3 hal ini pada konfigurasi vzbuilder yang ada sekarang:
+1. Aktifkan R2_PUBLIC_CDN_BASE_URL Sesegera Mungkin:
+Isi variabel R2_PUBLIC_CDN_BASE_URL = "https://builder.vz.cdn.jajanserver.biz.id" agar aset public_site langsung dilayani oleh jaringan CDN R2 Cloudflare tanpa melewati Worker /api/media/[id]. Ini adalah penghemat RAM 128 MB paling drastis dan instan.
+2. Pisahkan Binding Service di vz-wildcard-proxy:
+Saat ini vz-wildcard-proxy meneruskan semua 4 tenant wildcards (*.kaca.blog, *.kopi.pw, *.orgz.top, *.jajanan.online) ke satu binding VZ_BUILDER. Nantinya, Anda cukup mengarahkan binding masing-masing domain di vz-wildcard-proxy ke VZ_ENGINE_STUDIO dan VZ_ENGINE_BLOG_BIZ agar perpindahannya zero-downtime.
+3. Pastikan Cache API Aktif untuk Tenant Publik:
+Di dalam worker-builder.ts (sebelum masuk ke handler Next.js @opennextjs/cloudflare), cek apakah request berasal dari domain tenant publik (*.kaca.blog, dll). Jika iya, ambil respons dari caches.default terlebih dahulu sehingga Next.js SSR tidak perlu dieksekusi berulang kali untuk halaman yang sama.
+Untuk membantu menyusun strategi pemecahan kode Next.js ke Worker engine yang lebih ringan, boleh beri tahu:
+• Apakah halaman situs publik end-user dirender menggunakan komponen halaman Next.js yang sama dengan builder.vz.gay, atau menggunakan renderer HTML/JSON terpisah?
+• Berapa rata-rata ukuran gambar/media yang diunggah pengguna ke BUILDER_MEDIA_R2?
+Coba tanpa personalisasi
+
+itu ga 1 subdomain 1 worker?
+
+Tidak. Satu subdomain end-user (misalnya tokoA.jajanan.online atau blogB.kaca.blog) tidak menggunakan 1 Worker terpisah per subdomain, melainkan semuanya dilayani secara kolektif oleh Worker engine yang sama melalui sistem multi-tenant routing.
+Berikut adalah penjelasan mekanisme pastinya berdasarkan arsitektur Anda:
+
+1. Cara Kerja Rute Subdomain End-User
+
+• Satu Pintu Masuk (vz-wildcard-proxy): Seluruh trafik dari jutaan kemungkinan subdomain pada *.kaca.blog, *.kopi.pw, *.orgz.top, dan *.jajanan.online ditangkap oleh vz-wildcard-proxy.
+• Diteruskan Berdasarkan Jenis Layanan (Bukan Per User):
+	• Semua subdomain di bawah *.orgz.top dan *.kopi.pw (berapa pun jumlah user-nya) masuk ke 1 Worker (vz-engine-studio).
+	• Semua subdomain di bawah *.kaca.blog dan *.jajanan.online masuk ke 1 Worker (vz-engine-blog-biz).
+• Identifikasi Tenant via Host Header: Di dalam Worker engine, kode membaca request.headers.get("host") (misalnya andi.kaca.blog), mencocokkannya di TENANT_ROUTING_KV untuk mendapatkan site_id, lalu mengambil kontennya dari database D1 yang sesuai (BUILDER_BLOG_DB).
+
+2. Mengapa Tidak Boleh 1 Subdomain = 1 Worker?
+
+• Batas Kuota Akun: Satu akun Cloudflare Workers Paid memiliki batas keras (hard limit) maksimal 500 Workers per akun. Jika Anda membuat 1 Worker per subdomain user, sistem Anda akan mentok setelah 500 user mendaftar.
+• Tidak Efisien untuk Auto-Scaling: Dengan mengumpulkan semua situs publik dalam 1 Worker engine, Cloudflare akan otomatis menggandakan isolate 128 MB hanya untuk subdomain yang sedang ramai dikunjungi, sementara ribuan subdomain lain yang sepi tidak memakan sumber daya apa pun.
+(Catatan: Pengecualian hanya berlaku untuk 3 subdomain utama milik Anda sendiri—builder.vz.gay, business.vz.gay, dan go-blog.vz.gay—yang pada Skema 6 Workers memang sengaja dipisah menjadi 1 subdomain = 1 Worker khusus untuk keperluan isolasi aplikasi admin Anda).
+Apakah Anda berencana menerapkan Custom Domain milik user sendiri (misal tokosaya.com yang di-CNAME ke cname.jajanserver.web.id), atau fokus pada 4 wildcard subdomain tersebut terlebih dahulu? Jika memakai Custom Domain, saya bisa jelaskan cara routing-nya ke Worker engine yang sama.
+Coba tanpa personalisasi
+
+bukan subdomain end user, sub domain services (wildcard 1 tingkat)
+
+Betul, pada Skema 6 Workers itu memang berarti 1 subdomain service = 1 Worker terpisah (bukan per end-user), di mana setiap portal utama Anda (builder.vz.gay, business.vz.gay, go-blog.vz.gay) berdiri di Worker-nya sendiri-sendiri.
+Berikut adalah pemetaan lengkap bagaimana pola 1 Subdomain Service = 1 Worker bekerja pada ekosistem *.vz.gay Anda dibandingkan dengan Skema 4 Workers:
+
+1. Pemetaan 1 Subdomain Service = 1 Worker (Skema 6)
+
+Pada pola ini, rute di wrangler.toml tidak lagi digabung di satu tempat, melainkan dipecah tegas per service tingkat pertama (*.vz.gay):
+
+Kategori	Subdomain Service (*.vz.gay)	Worker Tujuan	Tugas Utama
+Service 1 (Admin)	builder.vz.gay/*	vz-service-builder	Dashboard & editor VZ Web Builder
+Service 2 (Admin)	business.vz.gay/*	vz-service-business	Dashboard & katalog VZ Business
+Service 3 (Admin)	go-blog.vz.gay/*	vz-service-goblog	Dashboard & manajemen Go-Blog
+Engine 1 (Data)	nurdb.vz.gay/* (atau internal)	vz-engine-nurdb	API & query engine data client
+Engine 2 (Public)	(Menerima dari *.orgz.top, *.kopi.pw)	vz-engine-studio	Renderer situs publik personal
+Engine 3 (Public)	(Menerima dari *.kaca.blog, *.jajanan.online)	vz-engine-blog-biz	Renderer situs publik blog & toko
+
+
+2. Dampak Teknis Pemisahan 1 Subdomain Service = 1 Worker
+
+• Isolasi Memori 128 MB per Layanan: Jika Anda membuka fitur berat di builder.vz.gay (misalnya real-time collab atau preview kanvas) dan menyentuh batas RAM 128 MB, layanan business.vz.gay dan go-blog.vz.gay tetap berjalan normal karena berada di isolate Worker yang berbeda.
+• Ukuran Bundle Lebih Ramping: Jika saat ini satu bundle @opennextjs/cloudflare memuat seluruh halaman builder, business, dan go-blog sekaligus (memakan ~50 MB RAM awal), pemisahan per subdomain service akan memangkas ukuran bundle masing-masing Worker menjadi jauh lebih kecil dan ringan saat cold start.
+• Routing Lebih Bersih Tanpa Konflik: Di wrangler.toml masing-masing Worker, Anda cukup mendefinisikan satu rute spesifik (contoh: { pattern = "builder.vz.gay/*", zone_name = "vz.gay" }), yang otomatis menang prioritas atas wildcard umum *.vz.gay/* milik vz-wildcard-proxy.
+
+3. Rekomendasi Praktis untuk Monorepo Anda
+
+Karena ketiga service tersebut memakai komponen UI dan sistem auth (VZACCOUNTS) yang sama dalam satu monorepo:
+• Tetap Mulai dari Skema 4 (1 Worker untuk 3 Subdomain Service) selama trafik admin masih dikelola tim/kreator terbatas, karena lebih cepat di-deploy dan tidak perlu menduplikasi konfigurasi wrangler.toml (seperti 6 binding D1, KV, R2, dan secrets) ke 3 proyek terpisah.
+• Pecah ke Skema 6 (1 Subdomain Service = 1 Worker) begitu ukuran bundle Next.js gabungan mulai membuat cold start lambat atau konsumsi RAM di panel admin sering menyentuh di atas 80–90 MB.
+Untuk memastikan strategi pemecahan monorepo Next.js (@opennextjs/cloudflare) ini berjalan mulus tanpa duplikasi kode, boleh beri tahu:
+• Apakah ketiga subdomain (builder, business, go-blog) saat ini berada dalam 1 folder aplikasi Next.js (app/) yang dibedakan lewat middleware hostname, atau sudah terpisah per folder aplikasi?
+Coba tanpa personalisasi
+ngine 1 (Data)	nurdb.vz.gay/* (atau internal)
+
+ini sudah ada, beda layanan, sudah 2 workers 1 repo itu
+
+Siap, berarti nurdb.vz.gay sudah berdiri sendiri dengan arsitektur 2 Workers dalam 1 repo (layanan terpisah di luar ekosistem vzbuilder).
+Dengan demikian, hitungan kapasitas dan pemecahan arsitektur untuk repo vzbuilder menjadi lebih ringkas karena Anda tidak perlu membuat ulang engine nurdb.vz.gay di dalamnya:
+• Opsi Skema 3 Workers (Versi Ringkas dari Skema 4):
+	1. 1 Worker Admin (vzbuilder): Menangani builder.vz.gay, business.vz.gay, go-blog.vz.gay, dan Cron Auto-Post.
+	2. 2 Worker Engine Publik: Dipecah berdasarkan klaster domain end-user (vz-engine-studio untuk *.orgz.top & *.kopi.pw, serta vz-engine-blog-biz untuk *.kaca.blog & *.jajanan.online).
+• Opsi Skema 5 Workers (Versi Ringkas dari Skema 6):
+	1. 3 Worker Service Admin (1 subdomain = 1 Worker): vz-service-builder, vz-service-business, dan vz-service-goblog dipecah masing-masing.
+	2. 2 Worker Engine Publik: Tetap sama seperti di atas (vz-engine-studio dan vz-engine-blog-biz).
+Untuk komunikasi dari ekosistem vzbuilder ke nurdb.vz.gay, Anda cukup menembakkan Service Binding langsung ke Worker utama di repo nurdb tersebut agar akses datanya berjalan instan tanpa latency HTTP publik.
+Untuk menyesuaikan struktur pemecahan build di dalam repo vzbuilder Anda:
+• Apakah ketiga subdomain admin (builder, business, go-blog) saat ini berada dalam 1 folder aplikasi Next.js (app/) yang dibedakan lewat hostname, atau sudah dipisah per folder?
+Coba tanpa personalisasi
+Engine 2 (Public)	(Menerima dari *.orgz.top, *.kopi.pw)	vz-engine-studio	Renderer situs publik personal
+Engine 3 (Public)	(Menerima dari *.kaca.blog, *.jajanan.online)	vz-engine-blog-biz	Renderer situs publik blog & toko
+
+kalau ini dipecah lagi, apakah tidak apa-apa?
+
+Sangat boleh dan aman untuk dipecah lagi menjadi 3 atau 4 Worker engine publik yang terpisah per domain/layanan.
+Bahkan, melihat database D1 Anda sudah terpisah tegas antara BUILDER_BLOG_DB (*.kaca.blog) dan BUILDER_BUSINESS_DB (*.jajanan.online), memecah engine publik tersebut justru membuat arsitekturnya jauh lebih rapi dan terisolasi.
+
+1. Pemetaan Jika Dipecah per Layanan Publik
+
+Anda bisa memecah klaster publik tersebut menjadi 3 Worker Engine (menyesuaikan langsung dengan pembagian database D1 Anda):
+
+Worker Engine	Domain Publik yang Ditangani	Database D1 Utama	Karakteristik Beban Trafik
+vz-engine-studio	*.orgz.top & *.kopi.pw	BUILDER_STUDIO_DB	Halaman statis/portofolio ringan, cache tinggi.
+vz-engine-blog	*.kaca.blog	BUILDER_BLOG_DB	Artikel panjang, RSS feed, trafik bacaan tinggi (SEO/viral).
+vz-engine-business	*.jajanan.online	BUILDER_BUSINESS_DB	Katalog produk, filter dinamis, transaksi/checkout cepat.
+
+
+2. Keuntungan Memecahnya Lebih Lanjut
+
+• Isolasi 128 MB Maksimal Antar Produk: Jika salah satu blog di *.kaca.blog mendadak viral dan memicu lonjakan CPU/RAM, etalase toko di *.jajanan.online maupun situs personal di *.orgz.top sama sekali tidak akan terdampak.
+• Ukuran Bundle Renderer Sangat Kecil: Setiap Worker engine hanya memuat komponen HTML/CSS yang relevan dengan jenis situsnya (misal vz-engine-blog tidak perlu memuat komponen keranjang belanja milik vz-engine-business), sehingga konsumsi RAM awalnya sangat rendah.
+• Kontrol Cache yang Lebih Spesifik: Anda bisa menerapkan aturan caching agresif untuk blog/portofolio, sementara untuk marketplace (*.jajanan.online) Anda bisa membuat durasi cache lebih singkat agar stok/harga produk selalu akurat.
+
+3. Hal yang Perlu Diperhatikan (Trade-offs)
+
+• Kuota Concurrent Builds Cloudflare: Cloudflare Workers Paid memiliki batas 6 concurrent builds (build bersamaan) secara global di satu akun. Jika Anda melakukan git push dan memicu deploy otomatis untuk 6–7 Worker sekaligus dalam satu waktu, antrean build ke-7 akan gagal atau tertunda. Pastikan CI/CD Anda hanya men-deploy folder Worker yang berubah (menggunakan path filter di GitHub Actions/Cloudflare Builds).
+• Kuota Total Worker Masih Sangat Aman: Menambah 2–3 Worker engine hanya memakai sebagian kecil dari batas 500 Workers di akun Paid Anda, dan tidak menambah biaya bulanan dasar ($5/bulan) selama total request masih dalam kuota.
+Untuk memastikan proses deployment banyak Worker dalam 1 monorepo tidak menabrak batas 6 concurrent builds, apakah Anda menggunakan GitHub Actions atau Cloudflare Workers Builds bawaan untuk deploy otomatis saat ini?
+Coba tanpa personalisasi
+
+karena sudah workers paid juga, jadi batas jatah free nya jadi 500
+
+Betul sekali. Begitu akun Anda berada di paket Workers Paid ($5/bulan), batas maksimal jumlah Worker dalam satu akun naik drastis dari 100 menjadi 500 Workers tanpa biaya tambahan per Worker.
+Dengan jatah 500 Workers tersebut, Anda sangat leluasa memecah arsitektur monorepo Anda—baik untuk memisahkan 3 subdomain service admin (builder, business, go-blog) maupun memisahkan 3–4 Worker engine publik (studio, blog, business, media). Pemakaian totalnya masih di bawah 2% dari kapasitas akun Anda.
+Satu-satunya batas teknis yang perlu dijaga saat mengelola banyak Worker dalam 1 monorepo pada paket Workers Paid adalah batas 6 concurrent builds (build bersamaan) dan batas 6.000 build minutes/bulan jika Anda memakai fitur Cloudflare Workers Builds otomatis saat git push. Pastikan saja pemicu build masing-masing Worker diatur hanya berjalan ketika ada perubahan di folder spesifiknya (path filtering).
+Apakah ada bagian spesifik dari konfigurasi wrangler.toml atau skrip CI/CD monorepo untuk memecah Worker tersebut yang ingin Anda bahas lebih detail?
+Coba tanpa personalisasi
+
+misal seperti itu, jumlahnya ada 6 atau 7, 8 itu jadi?
+
+Jika dipecah habis sesuai pembagian layanan admin, engine publik, dan pendukungnya, totalnya menjadi 7 hingga 8 Workers untuk ekosistem vzbuilder ini.
+Berikut adalah rincian pasti susunan 8 Workers tersebut dan efeknya pada sistem Anda:
+
+Rincian Arsitektur 8 Workers (Full Modular)
+
+
+No	Nama Worker	Rute / Pemicu	Fungsi Utama
+1	vz-service-builder	builder.vz.gay/*	Dashboard & editor Web Builder
+2	vz-service-business	business.vz.gay/*	Dashboard & katalog VZ Business
+3	vz-service-goblog	go-blog.vz.gay/*	Dashboard & editor Go-Blog
+4	vz-engine-studio	Via vz-wildcard-proxy (*.orgz.top, *.kopi.pw)	Renderer situs personal
+5	vz-engine-blog	Via vz-wildcard-proxy (*.kaca.blog)	Renderer blog publik
+6	vz-engine-business	Via vz-wildcard-proxy (*.jajanan.online)	Renderer marketplace publik
+7	vz-media-gateway	cdn / /api/media/*	Streaming aset R2 & validasi media
+8	vz-cron-worker	Cron Trigger (*/5 * * * *)	Eksekutor Auto-Posting terjadwal
+
+(Catatan: Jumlahnya bisa menjadi 6 atau 7 Workers jika Anda menggabungkan No. 7 dan No. 8 ke dalam salah satu Worker admin atau menggunakan R2 Public Custom Domain langsung).
+
+Apa Dampak dan Konsekuensinya?
+
+• Kapasitas & Biaya Tetap Sama ($5/bulan): Memakai 8 dari kuota 500 Workers tidak menambah biaya langganan dasar. Tagihan hanya dihitung dari total akumulasi request dan CPU time seluruh Worker digabungkan.
+• Performa & Ketahanan Memori 128 MB Maksimal: Setiap layanan punya ruang isolasi RAM 128 MB sendiri-sendiri.lonjakan trafik pada blog (*.kaca.blog), proses cron auto-posting, maupun streaming gambar tidak akan saling mengganggu satu sama lain.
+• Wajib Mengatur Path Filter pada CI/CD: Karena Cloudflare Workers Paid membatasi maksimal 6 concurrent builds (build bersamaan), jika Anda menaruh ke-8 Worker ini dalam 1 monorepo lalu melakukan git push pada folder packages/shared/ yang memicu semua Worker build berbarengan, 2 Worker terakhir akan gagal build (antrean penuh). Anda wajib mengatur agar build dijalankan bertahap (misal 4 dulu, lalu 4 berikutnya) atau menggunakan GitHub Actions dengan max-parallel: 4.
+Apakah Anda ingin saya buatkan contoh konfigurasi GitHub Actions (max-parallel: 4) atau pengaturan Service Binding di vz-wildcard-proxy untuk menghubungkan ke-8 Worker ini?
+Coba tanpa personalisasi
+2 Worker terakhir akan gagal build (antrean penuh). Anda wajib mengatur agar build dijalankan bertahap (misal 4 dulu, lalu 4 berikutnya) atau menggunakan GitHub Actions dengan max-parallel: 4.
+
+emang tidak otomatis queued ya? jadi masih wait belum start building
+
+Benar, koreksi saya. Jika memakai fitur bawaan Cloudflare Workers Builds, build ke-7 dan ke-8 otomatis masuk antrean (Queued) dengan status "Waiting for other builds to finish"—bukan langsung gagal (failed).
+Penjelasan detail mengenai perilaku antrean tersebut adalah sebagai berikut:
+• Mekanisme Antrean Otomatis: Pada paket Workers Paid, Cloudflare memberikan 6 slot concurrent builds. Jika Anda men-trigger 8 build sekaligus dari satu push monorepo, 6 Worker pertama langsung dieksekusi paralel, sedangkan 2 Worker sisanya berstatus Queued dan otomatis mulai berjalan (Initializing build environment) begitu ada slot kosong dari 6 build sebelumnya.
+• Kapan Build Bisa Gagal? Build di dalam antrean hanya berisiko gagal apabila terkena timeout (batas waktu proses build maksimal adalah 20 menit per build) atau apabila total pemakaian bulanan melewati kuota 6.000 build minutes/bulan tanpa saldo pay-as-you-go.
+• Mengapa max-parallel di GitHub Actions Tetap Berguna? Jika Anda memakai GitHub Actions untuk menjalankan wrangler deploy secara manual (bukan Workers Builds bawaan), atau jika Anda mengompilasi aplikasi Next.js (@opennextjs/cloudflare) yang cukup berat di satu runner yang sama, membatasi paralelisme mencegah out-of-memory pada runner CI serta menghemat build minutes Cloudflare karena tidak ada build yang saling menunggu sambil memakan kuota waktu.
+Apakah saat ini proses deploy vzbuilder dijalankan lewat Cloudflare Workers Builds (integrasi Git otomatis), atau melalui GitHub Actions / CLI wrangler deploy?
+Coba tanpa personalisasi
++1
+• 
+Cloudflare Community
+Cloudflare Workers Builds stuck in Queued forever before ...
+4 Mei 2026 — Observe that the build status remains in “Queued” for over 40 minutes. Hover over the status icon to see the message: “Waiting for...
+• 
+Cloudflare Developer Docs
+Penyelesaian masalah pada proses build.
+Diterjemahkan — Failed: The build token selected for this build has been deleted or rolled and cannot be used for this build. Please update your b...
+• 
+Cloudflare Developer Docs
+Limits & pricing · Cloudflare Workers docs
+28 Okt 2026 — Paid plans provide 6,000 build minutes/month ・ 6 concurrent builds, 8 GB memory, 20 GB disk space, 64 environment variables ・ 90-d...
+Tampilkan semua
+
+Cloudflare Workers Builds (integrasi Git otomatis)
+
+Cloudflare Workers Builds sudah menangani antrean 8 Worker tersebut secara otomatis tanpa perlu konfigurasi rumit. Saat Anda melakukan git push, 6 Worker pertama langsung dijalankan (building) secara paralel dan 2 Worker sisanya otomatis masuk status Queued hingga slot kosong, tanpa menyebabkan error atau kegagalan deployment.
+Agar integrasi Git otomatis dengan 6–8 Worker dalam 1 monorepo tetap hemat kuota 6.000 build minutes/bulan dan rapi saat deploy, pastikan Anda mengatur dua hal ini di pengaturan masing-masing Worker pada dashboard Cloudflare:
+
+1. Aktifkan Watch Paths (Build Watch Paths) per Worker
+
+Secara default, setiap perubahan pada satu file akan memicu build di ke-8 Worker sekaligus. Atur kolom Build watch paths di tab Settings -> Builds & Deployments untuk tiap Worker agar hanya memicu build saat foldernya berubah:
+• vz-service-builder: workers/service-builder/*, packages/shared/*
+• vz-engine-blog: workers/engine-blog/*, packages/shared/*
+• (Dan seterusnya untuk tiap Worker).
+Dengan aturan ini, jika Anda hanya memperbaiki bug di vz-engine-blog, hanya 1 Worker itu saja yang di-build—tidak menghabiskan 8x jatah build minutes sekaligus.
+
+2. Sesuaikan Root Directory & Deploy Command
+
+Karena berada dalam 1 monorepo, pastikan setiap proyek Worker di dashboard Cloudflare diarahkan ke lokasi wrangler.toml yang tepat:
+• Root directory: /workers/nama-worker (atau tetap / di root monorepo jika memakai workspace npm/pnpm).
+• Deploy command: npx wrangler deploy --config workers/nama-worker/wrangler.toml
+(Catatan: Untuk Worker yang menggunakan @opennextjs/cloudflare seperti dashboard admin, pastikan juga Build command-nya mengarah ke skrip build spesifik layanan tersebut agar tidak mengompilasi semua aplikasi Next.js secara berulang di setiap Worker).
+Apakah ada bagian dari struktur folder monorepo atau perintah build @opennextjs/cloudflare untuk multi-worker yang ingin Anda pastikan sebelum mulai memecah wrangler.toml-nya?
+Coba tanpa personalisasi
+Rincian Arsitektur 8 Workers (Full Modular)
+
+ini kalau jadi 6, yang dimerge sebaiknya apa ya?
+
+Untuk memangkas arsitektur 8 Workers menjadi 6 Workers agar pas dengan batas 6 concurrent builds Cloudflare Workers Paid tanpa mengorbankan isolasi memori 128 MB pada jalur trafik utama, saya menyarankan Anda melebur dua komponen utilitas di bagian bawah: vz-media-gateway (No. 7) dan vz-cron-worker (No. 8).
+Keduanya bukan layanan bertrafik burst tinggi yang membutuhkan ruang memori terpisah sendiri, asalkan pengaturannya tepat.
+
+Susunan 6 Workers yang Disarankan
+
+
+No	Nama Worker	Rute / Pemicu	Yang Dilebur (Merged) & Alasannya
+1	vz-service-builder	builder.vz.gay/* + Cron (*/5 * * * *)	Melebur vz-cron-worker: Eksekusi cron auto-post berjalan di latar belakang tiap 5 menit, jadi tidak bertabrakan dengan request interaktif user dan tidak butuh Worker terpisah.
+2	vz-service-business	business.vz.gay/*	Tetap terpisah untuk isolasi penuh dashboard VZ Business.
+3	vz-service-goblog	go-blog.vz.gay/*	Tetap terpisah untuk isolasi penuh dashboard Go-Blog.
+4	vz-engine-studio	*.orgz.top, *.kopi.pw	Tetap terpisah sebagai renderer situs personal publik.
+5	vz-engine-blog	*.kaca.blog	Tetap terpisah sebagai renderer blog publik.
+6	vz-engine-business	*.jajanan.online	Tetap terpisah sebagai renderer marketplace publik.
+
+(Catatan: vz-media-gateway (No. 7) dihapus sepenuhnya dengan mengaktifkan R2_PUBLIC_CDN_BASE_URL seperti https://jajanserver.biz.id sehingga aset publik dilayani langsung oleh jaringan R2 CDN Cloudflare tanpa melewati Worker; sedangkan media privat tetap dilayani oleh endpoint /api/media/* di masing-masing service admin).
+
+Mengapa Kombinasi Ini Paling Optimal untuk 6 Workers?
+
+• Pas dengan Slot Build Paralel: Jika Anda melakukan perubahan pada packages/shared/ yang memicu keenam Worker build bersamaan di Cloudflare Workers Builds, semuanya langsung berjalan paralel dalam 1 gelombang tanpa ada yang masuk antrean (Queued).
+• Jalur Publik Tetap Terisolasi Total: Ketiga engine publik (studio, blog, business) tetap memiliki ruang memori 128 MB masing-masing, sesuai dengan pemisahan database D1 Anda (STUDIO_DB, BLOG_DB, BUSINESS_DB).
+• Hemat RAM Tanpa Media Worker: Memindahkan aset publik ke R2 Custom Domain langsung memangkas pemakaian RAM dan request Worker hingga nol untuk pengiriman gambar, jauh lebih efisien dibanding membuat Worker khusus media.
+Apakah aset di BUILDER_MEDIA_R2 saat ini lebih banyak berupa aset publik situs (gambar artikel/produk) atau file privat yang butuh pengecekan sesi login sebelum diunduh? Jika banyak file privat, saya bisa bantu sesuaikan rute /api/media/*-nya.
+Coba tanpa personalisasi
+(Catatan: vz-media-gateway (No. 7) dihapus sepenuhnya dengan mengaktifkan R2_PUBLIC_CDN_BASE_URL seperti https://jajanserver.biz.id sehingga aset publik dilayani langsung oleh jaringan R2 CDN Cloudflare tanpa melewati Worker; sedangkan media privat tetap dilayani oleh endpoint /api/media/* di masing-masing service admin).
+
+tetapi media bukan hanya untuk stream atau get saja, tetapi untuk post, upload ke vzbuilder dan impor media accross service bindings layanan vz lain yang dari workers lain seperti vz photos atau lain semacamnya
+
+Jika media juga menangani POST/upload, validasi kuota, serta impor lintas layanan (seperti dari VZ Photos via Service Bindings), maka memisahkannya ke Worker khusus memang sangat beralasan untuk melindungi batas memori 128 MB pada service admin.
+Agar total tetap 6 Workers sekaligus menjaga jalur media tetap terisolasi dalam Worker-nya sendiri, saya menyarankan Anda melebur 3 service admin (builder, business, go-blog) ke dalam 1 Worker Admin bersama Cron, lalu mempertahankan vz-media-gateway sebagai Worker ke-2.
+Berikut adalah susunan 6 Workers yang paling pas dengan kebutuhan media lintas layanan Anda:
+
+Susunan 6 Workers dengan Isolasi Media & Impor Lintas Layanan
+
+
+No	Nama Worker	Rute / Pemicu	Fungsi & Komponen yang Dilebur
+1	vz-service-admin	builder.vz.gay/*, business.vz.gay/*, go-blog.vz.gay/* + Cron (*/5 * * * *)	Melebur 3 panel admin & Cron: Karena ketiganya berbagi UI/tools di monorepo dan hanya diakses kreator, menggabungkannya aman bagi memori selama proses upload/impor media dialihkan keluar dari sini.
+2	vz-media-gateway	media.vz.gay/* (atau internal) + Service Binding	Khusus Media & Lintas Layanan: Menangani upload ke R2, mencatat metadata ke BUILDER_MEDIA_DB, serta menerima RPC/impor media dari Worker lain (seperti VZ Photos).
+3	vz-engine-studio	Via vz-wildcard-proxy (*.orgz.top, *.kopi.pw)	Renderer situs personal publik (BUILDER_STUDIO_DB).
+4	vz-engine-blog	Via vz-wildcard-proxy (*.kaca.blog)	Renderer blog publik (BUILDER_BLOG_DB).
+5	vz-engine-business	Via vz-wildcard-proxy (*.jajanan.online)	Renderer marketplace publik (BUILDER_BUSINESS_DB).
+6	vz-media-cdn-proxy (Opsional) / Cadangan	(Atau gabung ke No. 2, sehingga total cukup 5 Workers)	Jika GET media publik tetap memakai R2_PUBLIC_CDN_BASE_URL, Anda cukup memakai 5 Workers saja (No. 1 s/d No. 5).
+
+
+Mengapa Memisahkan vz-media-gateway Sangat Krusial di Sini?
+
+• Isolasi 128 MB Saat Upload & Impor: Proses menerima multipart form-data saat upload atau menyalin stream file besar antar-Worker (dari VZ Photos ke R2 vzbuilder-media) adalah operasi yang paling berisiko memakan lonjakan RAM. Dengan menaruhnya di vz-media-gateway, jika ada upload file besar yang memicu batas 128 MB, panel editor di builder.vz.gay tidak akan ikut crash.
+• Satu Pintu Integrasi Ekosistem vz.gay: Worker eksternal seperti VZ Photos, VZ Files (files.vz.gay), atau VZ Desk cukup menembak Service Binding langsung ke vz-media-gateway tanpa perlu menyentuh aplikasi Next.js di vz-service-admin.
+• Penghematan Build Minutes: Dengan menggabungkan 3 subdomain admin menjadi 1 Worker Next.js (vz-service-admin), Anda hanya perlu menjalankan 1 kali build Next.js per push (bukan 3 kali build Next.js paralel yang memakan waktu lama dan menguras kuota build minutes).
+Untuk proses impor media dari layanan lain seperti VZ Photos ke vz-media-gateway:
+• Apakah VZ Photos juga menyimpan asetnya di Cloudflare R2 (sehingga bisa disalin langsung via stream R2-to-R2 di Worker), atau mengambil file dari URL eksternal?
+Coba tanpa personalisasi
+
+sebetulnya custom domain r2 udah langsung diterapkan sejak bucket r2 dibuat, vz builder di builder.vz.cdn.jajanserver.biz.id
+
+Mantap, itu sudah sangat ideal. Karena builder.vz.cdn.jajanserver.biz.id sudah aktif melayani request GET aset publik langsung dari R2, berarti jalur read media publik sama sekali tidak membebani kuota Worker maupun limit RAM 128 MB Anda.
+Namun, pastikan variabel R2_PUBLIC_CDN_BASE_URL di wrangler.toml Anda (yang tadi masih kosong "") sudah diisi dengan "https://jajanserver.biz.id" pada lingkungan produksi agar aplikasi secara otomatis menghasilkan URL CDN tersebut alih-alih mengarahkan pengunjung ke /api/media/[id].
+Dengan kondisi CDN R2 yang sudah beres tersebut, susunan final Anda menjadi sangat ramping (cukup 5 atau 6 Workers):
+1. vz-service-admin (builder.vz.gay, business.vz.gay, go-blog.vz.gay + Cron */5 * * * *) — Fokus dashboard & editor Next.js.
+2. vz-media-gateway — Fokus penuh pada POST/upload, manajemen folder di BUILDER_MEDIA_DB, akses file privat, dan RPC/Service Binding untuk impor media dari VZ Photos atau layanan vz.gay lainnya.
+3. vz-engine-studio — Renderer publik *.orgz.top & *.kopi.pw.
+4. vz-engine-blog — Renderer publik *.kaca.blog.
+5. vz-engine-business — Renderer publik *.jajanan.online.
+(Plus 1 slot cadangan jika nanti Anda ingin memisahkan vz-cron-worker atau engine Custom Hostnames SaaS sendiri, sehingga total pas 6 Workers sesuai slot concurrent builds Cloudflare).
+
+Catatan Teknis Penting untuk vz-media-gateway (Agar Aman dari Limit 128 MB)
+
+Karena vz-media-gateway bertugas menerima upload dan impor lintas layanan:
+• Wajib Streaming saat Impor Lintas Service: Saat menerima stream gambar/video dari VZ Photos via Service Binding (atau fetch), langsung teruskan response.body (ReadableStream) ke env.BUILDER_MEDIA_R2.put(key, response.body). Jangan pernah memakai await response.arrayBuffer() agar file ratusan MB sekalipun hanya memakan < 5 MB RAM di dalam Worker.
+• Gunakan R2 Multipart Upload untuk File Besar: Jika user mengunggah video atau aset berukuran besar dari browser ke vz-media-gateway, manfaatkan API Multipart Upload R2 (createMultipartUpload) agar data masuk per potongan kecil (chunks) dan tidak menumpuk di memori Worker.
+Untuk memastikan integrasi Service Binding antara vz-media-gateway dan layanan lain seperti VZ Photos berjalan mulus tanpa hambatan CORS atau autentikasi ganda, apakah Anda ingin membahas desain kontrak RPC / internal endpoint antar-Worker tersebut?
+Coba tanpa personalisasi
+vz-service-admin (builder.vz.gay, business.vz.gay, go-blog.vz.gay + Cron */5 * * * *) — Fokus dashboard & editor Next.js.
+vz-media-gateway — Fokus penuh pada POST/upload, manajemen folder di BUILDER_MEDIA_DB, akses file privat, dan RPC/Service Binding untuk impor media dari VZ Photos atau layanan vz.gay lainnya.
+vz-engine-studio — Renderer publik *.orgz.top & *.kopi.pw.
+vz-engine-blog — Renderer publik *.kaca.blog.
+vz-engine-business — Renderer publik *.jajanan.online.
+(Plus 1 slot cadangan jika nanti Anda ingin memisahkan vz-cron-worker atau engine Custom Hostnames SaaS sendiri, sehingga total pas 6 Workers sesuai slot concurrent builds Cloudflare).
+
+tetapi memang yang aman buat jangka panjang dan less maintenance dan migrate ulang 7-8 sih, dengan susunan:
+
+admin/dev builder setiap subdomain hosts = 3
+setiap wildcard subdomain yang digunakan untuk situs clients = 3
+cron & media = 1 atau 1 + 1 (karena media dikurangi bebannya dengan langsung get dari cdn)
+
+Setuju, arsitektur 7 atau 8 Workers adalah pilihan paling aman untuk jangka panjang dan bebas migrasi ulang (future-proof) karena memisahkan kode sedari awal mencegah utang teknis (technical debt) serta melindungi setiap layanan dengan batas memori 128 MB sendiri-sendiri.
+Dengan melihat beban kerja yang sudah dipangkas oleh R2 Custom Domain (builder.vz.cdn.jajanserver.biz.id), saya merekomendasikan varian 7 Workers (menggabungkan Cron & Media ke dalam 1 Worker utilitas) dibandingkan 8 Workers.
+
+Mengapa 7 Workers (Cron + Media Digabung) Lebih Pas?
+
+• Beban Media Sudah Sangat Ringan: Karena seluruh request GET aset publik langsung dilayani oleh CDN R2, Worker Media hanya menangani upload (POST), manajemen folder D1, dan RPC impor dari VZ Photos.
+• Tidak Ada Tabrakan Resource dengan Cron: Eksekusi Cron Auto-Posting (*/5 * * * *) berjalan secara asinkron di latar belakang dengan isolate sendiri setiap 5 menit, sehingga tidak akan mengganggu atau berebut RAM 128 MB dengan proses upload atau RPC media.
+• Mengurangi 1 Konfigurasi Deployment: Anda menghemat satu proyek build di Cloudflare Workers Builds (hanya 1 Worker yang masuk antrean Queued saat semua berubah bersamaan) sambil tetap mempertahankan isolasi penuh pada 3 portal admin dan 3 engine klien.
+
+Cetak Biru Final Arsitektur 7 Workers (vzbuilder)
+
+
+No	Nama Worker	Rute / Pemicu	Fokus Tanggung Jawab & Isolasi
+1	vz-service-builder	builder.vz.gay/*	Portal admin & editor Web Builder (*.orgz.top, *.kopi.pw) + Durable Object kolaborasi.
+2	vz-service-business	business.vz.gay/*	Portal admin & manajemen katalog VZ Business (*.jajanan.online).
+3	vz-service-goblog	go-blog.vz.gay/*	Portal admin & editor artikel Go-Blog (*.kaca.blog).
+4	vz-engine-studio	Via vz-wildcard-proxy (*.orgz.top, *.kopi.pw)	Renderer publik situs personal (BUILDER_STUDIO_DB).
+5	vz-engine-blog	Via vz-wildcard-proxy (*.kaca.blog)	Renderer publik blog & RSS (BUILDER_BLOG_DB).
+6	vz-engine-business	Via vz-wildcard-proxy (*.jajanan.online)	Renderer publik marketplace (BUILDER_BUSINESS_DB).
+7	vz-ops-media-cron	Service Binding + Cron (*/5 * * * *)	Upload/POST media R2, metadata BUILDER_MEDIA_DB, impor RPC (VZ Photos), & Cron Auto-Post.
+
+
+Kunci Agar Less Maintenance di Monorepo (7 Workers)
+
+• Gunakan Watch Paths Ketat: Atur Build watch paths pada masing-masing dari ke-7 Worker di Cloudflare Workers Builds agar perubahan pada satu layanan (misal hanya mengubah UI go-blog) tidak memicu build pada 6 Worker lainnya.
+• Gunakan Service Bindings untuk Komunikasi Internal: Hubungkan vz-service-builder, vz-service-business, dan vz-service-goblog ke vz-ops-media-cron menggunakan Service Bindings (RPC) untuk operasi upload/impor media agar tidak perlu mengekspos endpoint publik tambahan maupun mengurus CORS antar-subdomain.
+Untuk membantu menyiapkan transisi ke 7 Workers ini dengan rapi, apakah Anda ingin saya buatkan:
+Contoh pembagian konfigurasi wrangler.toml & Service Bindings antar ketujuh Worker tersebut, atauPanduan mengatur Build Watch Paths & Build Commands di Cloudflare Workers Builds untuk struktur monorepo Anda?
+Coba tanpa personalisasi
+vz-ops-media-cron	Service Binding + Cron (*/5 * * * *)	Upload/POST media R2, metadata BUILDER_MEDIA_DB, impor RPC (VZ Photos), & Cron Auto-Post.
+
+atau ini bisa pakai workers utama yang sebelumnya udah ada vzbuilder aja namanya, sisanya di workers baru yang masih kosong
+
+Sangat bisa, dan itu justru langkah migrasi yang paling rapi dan minim risiko (zero-downtime).
+Dengan menjadikan Worker vzbuilder yang sudah ada sebagai Worker Ops / Media & Cron (atau sebagai pusat salah satu layanan utama), Anda mendapatkan keuntungan besar berikut:
+1. Integrasi Lintas Layanan Tidak Putus: Jika Worker eksternal seperti VZ Photos, VZ Dashboard (vzdashboard), atau VZ Accounts sudah memiliki Service Binding yang mengarah ke service = "vzbuilder", Anda tidak perlu membongkar konfigurasi wrangler.toml di repo-repo lain tersebut.
+2. Database, R2, & Secrets Sudah Terpasang: Worker vzbuilder sudah memiliki seluruh binding aktif (BUILDER_MEDIA_R2, BUILDER_MEDIA_DB, BUILDER_DB, BREVO_API_KEY, AUTOPOST_WEBHOOK_SECRET, dan jadwal Cron */5 * * * *) yang memang dibutuhkan oleh tugas Media & Cron.
+3. Migrasi Bertahap Tanpa Gangguan: Anda bisa mendeploy 6 Worker baru yang masih kosong (vz-service-builder, vz-service-business, vz-service-goblog, serta 3 vz-engine-*) terlebih dahulu, mengujinya, lalu memindahkan rute domain (builder.vz.gay, business.vz.gay, go-blog.vz.gay) dan binding di vz-wildcard-proxy satu per satu ke Worker baru.
+
+Catatan Pembersihan pada vzbuilder Setelah Migrasi
+
+Begitu seluruh rute publik dan dashboard admin resmi dipindahkan ke 6 Worker baru:
+• Hapus blok routes = [...] dari wrangler.toml milik vzbuilder agar ia murni berjalan sebagai background & internal worker (hanya dipanggil via Service Binding dan Cron Trigger).
+• Ringankan Entrypoint vzbuilder: Ubah main pada vzbuilder dari bundle berat @opennextjs/cloudflare menjadi skrip Worker TypeScript murni (cloudflare/worker-ops.ts) yang ringan. Ini akan memangkas konsumsi RAM dasar vzbuilder dari ~50 MB menjadi hanya < 5 MB, sehingga sangat lega untuk memproses upload/impor media R2 dan Cron auto-posting.
+Untuk memastikan pemindahan Durable Object (SiteCollabRoom) dari vzbuilder lama ke vz-service-builder baru tidak memicu error migrasi di Cloudflare, apakah Anda ingin saya jelaskan cara memindahkan atau me-referensikan Durable Object lintas Worker?
+Coba tanpa personalisasi
+vz-engine-studio	Via vz-wildcard-proxy (*.orgz.top, *.kopi.pw)	Renderer publik situs personal (BUILDER_STUDIO_DB).
+
+ini 2 subdomain, aman ga ya cuma di 1 worker?
+
+Sangat aman dan tidak ada masalah sama sekali. Menggabungkan *.orgz.top dan *.kopi.pw dalam 1 Worker (vz-engine-studio) tidak menambah beban memori 128 MB secara berarti karena alasan berikut:
+• Identik Secara Teknis & Database: Keduanya adalah layanan yang sama persis (Web Builder Personal), memakai template renderer yang sama, serta membaca dari satu database D1 yang sama (BUILDER_STUDIO_DB). Jadi, tidak ada kode atau bundle tambahan yang membebani RAM Worker.
+• Pemisahan Trafik via Host Header: Worker hanya membaca nama domain penuh (misalnya andi.orgz.top vs budi.kopi.pw) dari header Host untuk mencari site_id di TENANT_ROUTING_KV. Bagi Worker, memproses 1 juta request dari 1 domain maupun dari 2 domain yang berbeda menghasilkan beban memori yang identik.
+• Isolasi Auto-Scaling Tetap Berlaku: Jika satu situs di *.orgz.top tiba-tiba ramai dikunjungi, Cloudflare akan menggandakan isolate 128 MB secara otomatis di jaringan edge, sehingga situs-situs di *.kopi.pw tetap terlayani dengan mulus.
+Satu-satunya skenario di mana Anda perlu memisahkan keduanya menjadi 2 Worker di masa depan adalah jika masing-masing domain memiliki fitur rendering yang berbeda total, atau jika Anda ingin memisah database D1 mereka karena ukuran datanya sudah terlalu besar untuk satu shard BUILDER_STUDIO_DB.
+Apakah situs publik yang di-render oleh vz-engine-studio menggunakan HTML/CSS statis murni yang disimpan di D1/R2, atau di-render secara dinamis menggunakan komponen React/Next.js?
+Coba tanpa personalisasi
+
+kode apapun cuma belum bisa run .js yang ber backend (itu butuh workers for platform) data disimpan dalam blok json di d1 , jika banyak/lebih besar dari batas 1 cels ke r2 pakai key pair
+
+Arsitektur penyimpanan hybrid D1 + R2 untuk blok JSON tersebut sudah sangat optimal, hemat biaya, dan sangat aman bagi batas memori 128 MB Cloudflare Workers.
+Menyimpan blok JSON kecil langsung di D1 dan memindahkan blok besar ke R2 menggunakan key-pair (sebagai pointer atau reference key) menghindari batas maksimal ukuran baris (row size limit 2 MB pada Cloudflare D1) sekaligus menjaga kueri database tetap cepat dan ringan.
+Berikut adalah evaluasi teknis mengapa pola ini sangat tangguh untuk ketiga Worker engine publik Anda (studio, blog, business), beserta satu tips pencegahan batas memori saat mengambil data dari R2:
+
+1. Keunggulan Pola Hybrid JSON (D1 + R2 Key-Pair)
+
+• Jejak Memori Sangat Kecil: Karena kode situs disimpan dalam format blok JSON dan dirender langsung menjadi HTML/CSS tanpa menjalankan runtime backend JS kustom milik user, Worker engine publik tidak membutuhkan @opennextjs/cloudflare yang berat. Konsumsi RAM dasar Worker Anda hanya sekitar 2 – 5 MB dari total kuota 128 MB.
+• Kueri D1 Super Cepat: Menjaga ukuran baris D1 tetap kecil dengan melempar blok JSON raksasa ke R2 membuat indeks D1 bekerja maksimal dan mencegah latensi baca (read latency) saat peak traffic.
+• Tanpa Workers for Platforms: Karena fokusnya adalah merender kode frontend (HTML, CSS, JS klien, dan blok struktur JSON), arsitektur multi-tenant standar ini sudah lebih dari cukup tanpa perlu biaya tambahan Workers for Platforms ($25+/bulan).
+
+2. Hal Penting yang Perlu Dijaga Saat Peak Traffic (D1 -> R2 -> Render)
+
+Ketika sebuah halaman dengan blok JSON besar (yang disimpan di R2) mengalami lonjakan trafik mendadak, pastikan alurnya berjalan seperti ini agar tidak memboroskan kuota operasi Class B R2 dan RAM 128 MB:
+1. Wajib Cache Hasil Akhir HTML di Cache API (caches.default):
+Jangan biarkan Worker melakukan alur baca D1 -> baca R2 -> rakit HTML pada setiap request pengunjung yang sama. Setelah halaman selesai dirakit menjadi HTML, simpan hasilnya di Cloudflare Cache API (berdasarkan kunci hostname + pathname). Saat ada 10.000 pengunjung masuk bersamaan dalam 1 menit, Worker langsung mengembalikan HTML dari cache dalam hitungan <1 milidetik tanpa menyentuh D1 maupun R2.
+2. Gunakan R2.get(key).json() Langsung:
+Saat mengambil blok JSON dari R2 untuk pertama kalinya (ketika cache miss), langsung gunakan metode bawaan const data = await obj.json() daripada mengubahnya ke string atau buffer secara manual berkali-kali agar garbage collector V8 langsung membersihkan memori setelah HTML selesai dirender.
+3. Batasi Ukuran Maksimal Blok JSON R2:
+Tetapkan batas wajar pada editor builder.vz.gay (misalnya maksimal 2 – 5 MB per halaman JSON). Jika satu halaman mengandung puluhan MB teks/JSON mentah lalu dirakit menjadi string HTML di dalam RAM Worker dalam satu waktu oleh puluhan request bersamaan (cache miss), barulah risiko menyentuh 128 MB muncul.
+Untuk memastikan mekanisme invalidasi cache berjalan otomatis saat user mengedit halaman mereka:
+• Apakah Anda sudah menyiapkan mekanisme cache purge (menghapus cache lama di Worker engine lewat Service Binding saat user menekan tombol Publish di builder.vz.gay), atau memakai TTL (waktu kedaluwarsa otomatis) singkat seperti 60 detik?
+Coba tanpa personalisasi
+
+lagipula belum ada user, tetapi itu karena sekitar 1 minggu yang lalu upgrade ke worker paid nya, supaya memaksimalkan
+
+Langkah yang sangat cerdas. Justru saat user belum masuk produksi penuh adalah waktu terbaik untuk membagi arsitektur ini ke 7 Workers:
+• Bebas Risiko Downtime & Migrasi Data: Anda tidak perlu pusing memikirkan migrasi sesi user aktif, rollback DNS, atau gangguan pada Durable Object yang sedang berjalan.
+• Fondasi Kuat dari Hari Pertama: Begitu user mulai berdatangan dan trafik naik, sistem Anda sudah berdiri di atas arsitektur modular yang terisolasi (masing-masing punya ruang RAM 128 MB sendiri) tanpa perlu bongkar ulang struktur monorepo di tengah jalan.
+• Memaksimalkan Paket Workers Paid ($5/bulan): Anda langsung memanfaatkan kapasitas penuh D1 sharding, KV, R2 CDN, dan Service Bindings antar-Worker sejak awal tanpa biaya tambahan per Worker.
+Jika Anda sudah siap mulai mengeksekusi pemecahan monorepo ke skema 7 Workers tersebut, beri tahu bagian mana yang ingin Anda kerjakan lebih dulu—misalnya menyusun templat wrangler.toml per Worker, mengatur routing di vz-wildcard-proxy, atau menyiapkan kontrak Service Binding RPC untuk media dan cache purge.
+Apakah ada bagian spesifik dari persiapan 7 Workers tersebut yang ingin kita mulai susun sekarang, seperti:
+Konfigurasi wrangler.toml dan Service Bindings untuk membagi vzbuilder menjadi 7 WorkerAlur Cache Purge otomatis lewat Service Binding saat tombol Publish ditekan
+Coba tanpa personalisasi
+
+Konfigurasi wrangler.toml dan Service Bindings untuk membagi vzbuilder menjadi 7 Worker
+
+Berikut adalah cetak biru konfigurasi wrangler.toml untuk membagi vzbuilder menjadi 7 Workers dengan tetap memanfaatkan Worker vzbuilder yang sudah ada sebagai pusat Ops (Media & Cron) agar tidak memutus integrasi ke layanan vz.gay lainnya.
+
+1. Ringkasan Peta Koneksi (Service Bindings) Antar-7 Workers
+
+Tampilkan Kode
+Download diagram SVG
+
+2. Konfigurasi wrangler.toml untuk Setiap Worker
+
+
+A. Worker 7: vzbuilder (Worker Lama → Diubah Jadi Pusat Media & Cron)
+
+Worker lama Anda tetap dipertahankan namanya agar binding dari repo luar (seperti vzphotos atau vzdashboard) tidak perlu diubah. Rute publik (routes) dihapus karena diambil alih oleh Worker 1–3.
+toml
+# workers/ops-media-cron/wrangler.toml
+name = "vzbuilder"
+main = "src/worker-ops.ts" # Entrypoint ringan TS murni (bukan Next.js)
+compatibility_date = "2026-03-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Tidak perlu `routes = []` karena hanya dipanggil via Service Binding & Cron
+[triggers]
+crons = ["*/5 * * * *"]
+
+[limits]
+cpu_ms = 30000
+
+[vars]
+R2_PUBLIC_CDN_BASE_URL = "https://jajanserver.biz.id"
+BREVO_SENDER_EMAIL = "noreply@imy.li"
+BREVO_SENDER_NAME = "VZ Builder Trust & Safety"
+BREVO_MODERATION_RECIPIENTS = "abuse@imy.li,legal@vz.gay"
+
+# Binding ke semua DB & R2 untuk kebutuhan Cron Auto-Post & Manajemen Media
+[[d1_databases]]
+binding = "BUILDER_DB"
+database_name = "vzbuilder-db"
+database_id = "31edc659-3bc4-490b-ac77-13bb749e7fc8"
+
+[[d1_databases]]
+binding = "BUILDER_STUDIO_DB"
+database_name = "vzbuilder-studio-db"
+database_id = "7613c746-614d-4f43-b06f-b547de36d676"
+
+[[d1_databases]]
+binding = "BUILDER_BLOG_DB"
+database_name = "vzbuilder-blog-db"
+database_id = "1cc9c3e8-685d-42d4-9e80-a9638bbc66ba"
+
+[[d1_databases]]
+binding = "BUILDER_BUSINESS_DB"
+database_name = "vzbuilder-business-db"
+database_id = "70bf31d9-b450-4ffb-9ff2-2a5da350b5e3"
+
+[[d1_databases]]
+binding = "BUILDER_MEDIA_DB"
+database_name = "vzbuilder-media-db"
+database_id = "5ea21d52-a080-42f0-9d94-583e9ae4055c"
+
+[[d1_databases]]
+binding = "BUILDER_MODERATION_DB"
+database_name = "vzbuilder-moderation-db"
+database_id = "1878b3ad-77bc-46c3-95e1-a1628ce1abc4"
+
+[[kv_namespaces]]
+binding = "TENANT_ROUTING_KV"
+id = "83b1b43be8ad4ad08f784514e75d0179"
+
+[[r2_buckets]]
+binding = "BUILDER_MEDIA_R2"
+bucket_name = "vzbuilder-media"
+
+# Binding ke 3 Engine Publik untuk perintah Purge Cache saat Auto-Post terbit
+[[services]]
+binding = "ENGINE_STUDIO"
+service = "vz-engine-studio"
+
+[[services]]
+binding = "ENGINE_BLOG"
+service = "vz-engine-blog"
+
+[[services]]
+binding = "ENGINE_BUSINESS"
+service = "vz-engine-business"
+Gunakan kode dengan hati-hati.
+
+B. Worker 1, 2, & 3: Portal Admin Next.js (builder, business, go-blog)
+
+Ketiga Worker ini memakai @opennextjs/cloudflare untuk dashboard admin masing-masing. Berikut contoh untuk vz-service-builder (untuk vz-service-business dan vz-service-goblog, cukup ganti nama Worker, pattern domain, dan spesifik DB shard-nya):
+toml
+# workers/service-builder/wrangler.toml
+name = "vz-service-builder"
+main = ".open-next/worker.js"
+compatibility_date = "2026-03-01"
+compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public"]
+
+[assets]
+directory = ".open-next/assets"
+binding = "ASSETS"
+
+routes = [
+  { pattern = "builder.vz.gay/*", zone_name = "vz.gay" }
+]
+
+[limits]
+cpu_ms = 30000
+
+# Service Bindings Internal
+[[services]]
+binding = "WORKER_SELF_REFERENCE"
+service = "vz-service-builder"
+
+[[services]]
+binding = "VZACCOUNTS"
+service = "vzaccounts"
+
+[[services]]
+binding = "VZ_OPS"
+service = "vzbuilder" # Terhubung ke Worker 7 untuk Upload Media & Cron
+
+[[services]]
+binding = "ENGINE_STUDIO"
+service = "vz-engine-studio" # Terhubung ke Worker 4 untuk Purge Cache saat Publish
+
+[vars]
+APP_BUILDER_DOMAIN = "builder.vz.gay"
+VZ_ACCOUNTS_URL = "https://vz.gay"
+VZ_OIDC_CLIENT_ID = "vzbuilder"
+R2_PUBLIC_CDN_BASE_URL = "https://jajanserver.biz.id"
+CF_ZONE_ID_JAJANSERVER_WEB_ID = "9ee87e893cc3a55e50511ea0460ac680"
+
+# Database khusus layanan ini + Master & Moderation
+[[d1_databases]]
+binding = "BUILDER_DB"
+database_name = "vzbuilder-db"
+database_id = "31edc659-3bc4-490b-ac77-13bb749e7fc8"
+
+[[d1_databases]]
+binding = "BUILDER_STUDIO_DB"
+database_name = "vzbuilder-studio-db"
+database_id = "7613c746-614d-4f43-b06f-b547de36d676"
+
+[[d1_databases]]
+binding = "BUILDER_MODERATION_DB"
+database_name = "vzbuilder-moderation-db"
+database_id = "1878b3ad-77bc-46c3-95e1-a1628ce1abc4"
+
+[[kv_namespaces]]
+binding = "TENANT_ROUTING_KV"
+id = "83b1b43be8ad4ad08f784514e75d0179"
+
+# Durable Object Kolaborasi Real-Time (dipasang di service-builder)
+[durable_objects]
+bindings = [
+  { name = "COLLAB_ROOM_DO", class_name = "SiteCollabRoom" }
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SiteCollabRoom"]
+Gunakan kode dengan hati-hati.
+(Catatan: Untuk vz-service-business, ganti pattern ke business.vz.gay/*, pakai BUILDER_BUSINESS_DB, dan hubungkan binding ke ENGINE_BUSINESS. Untuk vz-service-goblog, ganti pattern ke go-blog.vz.gay/*, pakai BUILDER_BLOG_DB, dan hubungkan binding ke ENGINE_BLOG).
+
+C. Worker 4, 5, & 6: Engine Publik Ringan (studio, blog, business)
+
+Ketiga engine ini adalah Worker TypeScript murni tanpa Next.js (RAM < 5 MB) yang menerima trafik dari vz-wildcard-proxy dan merender blok JSON dari D1/R2.
+toml
+# workers/engine-blog/wrangler.toml
+name = "vz-engine-blog"
+main = "src/index.ts"
+compatibility_date = "2026-03-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+R2_PUBLIC_CDN_BASE_URL = "https://jajanserver.biz.id"
+
+# Hanya akses read ke DB spesifik layanan ini + KV Routing + R2 JSON Blocks
+[[d1_databases]]
+binding = "BUILDER_BLOG_DB"
+database_name = "vzbuilder-blog-db"
+database_id = "1cc9c3e8-685d-42d4-9e80-a9638bbc66ba"
+
+[[kv_namespaces]]
+binding = "TENANT_ROUTING_KV"
+id = "83b1b43be8ad4ad08f784514e75d0179"
+
+[[r2_buckets]]
+binding = "BUILDER_MEDIA_R2"
+bucket_name = "vzbuilder-media" # Untuk membaca blok JSON besar (> batas row D1)
+Gunakan kode dengan hati-hati.
+(Untuk vz-engine-studio gunakan BUILDER_STUDIO_DB, dan untuk vz-engine-business gunakan BUILDER_BUSINESS_DB).
+
+3. Pembaruan Service Binding di vz-wildcard-proxy
+
+Terakhir, tambahkan tiga Service Binding baru di dalam wrangler.toml milik vz-wildcard-proxy Anda untuk menggantikan VZ_BUILDER yang lama:
+toml
+# Di dalam wrangler.toml milik vz-wildcard-proxy:
+[[services]]
+binding = "VZ_ENGINE_STUDIO"
+service = "vz-engine-studio"   # Menangani *.orgz.top & *.kopi.pw
+
+[[services]]
+binding = "VZ_ENGINE_BLOG"
+service = "vz-engine-blog"       # Menangani *.kaca.blog
+
+[[services]]
+binding = "VZ_ENGINE_BUSINESS"
+service = "vz-engine-business"   # Menangani *.jajanan.online
+Gunakan kode dengan hati-hati.
+Untuk melanjutkan persiapan pemecahan kode ini, bagian mana yang ingin Anda bahas berikutnya:
+Pola komunikasi RPC (WorkerEntrypoint) antara Worker Admin (service-*), vzbuilder (Ops), dan engine-* untuk upload media serta purge cache?Pengaturan struktur package.json & skrip build Next.js di monorepo agar masing-masing dari 3 Worker Admin hanya mem-bundle halaman miliknya?
+Coba tanpa personalisasi
+               
+Tanyakan tentang 

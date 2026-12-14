@@ -723,7 +723,7 @@ test('R2 Public Custom Domain CDN helper strictly enforces HTTPS, blocks private
       'public_site',
       'https://builder.vz.cdn.jajanserver.biz.id'
     ),
-    'https://builder.vz.cdn.jajanserver.biz.id/media/med_public_99'
+    'https://builder.vz.cdn.jajanserver.biz.id/public/med_public_99'
   );
   assert.equal(
     buildMediaDeliveryUrl(

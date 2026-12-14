@@ -19,6 +19,7 @@ import {
   computeAccountStorageUsage,
   isSoftDeleted,
 } from '@/lib/recycleBin';
+import { buildNonPublicSecurityHeaders } from '@/lib/mediaDeliverySecurity';
 import {
   deleteMediaBinary,
   detectSafeAudioMagicMime,
@@ -45,7 +46,7 @@ export async function GET(req: NextRequest) {
   if (!actor.authenticated || !actor.email) {
     return NextResponse.json(
       { error: 'Autentikasi akun SSO diperlukan untuk melihat aset media Anda.' },
-      { status: 401, headers: { 'Cache-Control': 'no-store' } }
+      { status: 401, headers: buildNonPublicSecurityHeaders() }
     );
   }
 
@@ -100,7 +101,7 @@ export async function GET(req: NextRequest) {
       folders,
       vzFilesPolicy: VZ_FILES_EMBED_POLICY,
     },
-    { headers: { 'Cache-Control': 'no-store' } }
+    { headers: buildNonPublicSecurityHeaders() }
   );
 }
 

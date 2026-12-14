@@ -77,9 +77,11 @@ COMPANY_BRAND = "galbay"
 # Cloudflare for SaaS (Custom Hostnames API v4) — Isolated CNAME gateway (cname.jajanserver.web.id)
 # Primary vz.gay domain is intentionally excluded from customer CNAME targets to protect ecosystem reputation.
 CF_ZONE_ID_JAJANSERVER_WEB_ID = "9ee87e893cc3a55e50511ea0460ac680"
-# Optional R2 Public Custom Domain CDN base URL (e.g. "https://builder.vz.cdn.jajanserver.biz.id").
-# Leave empty to serve all assets through /api/media/[id]; when set, ONLY `public_site` assets offload to CDN.
-R2_PUBLIC_CDN_BASE_URL = ""
+# R2 Public Custom Domain CDN base URL — ONLY actively published site assets mirrored under `public/<id>`
+# offload to this CDN via 302 redirect. Private, shared, draft-only, and Recycle Bin assets stay strictly
+# under `media/<id>` (blocked by Cloudflare Zone WAF rule on `builder.vz.cdn.jajanserver.biz.id`) and stream
+# zero-buffer through authenticated /api/media/[id] with noindex/noarchive/noai headers.
+R2_PUBLIC_CDN_BASE_URL = "https://builder.vz.cdn.jajanserver.biz.id"
 
 # Production Bindings (6-Database Modular D1 Architecture on Cloudflare Workers Paid):
 # 1. Master Registry & Legacy Fallback (active immediately):

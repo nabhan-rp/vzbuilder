@@ -22,6 +22,7 @@ import { sanitizeSiteSeoConfig } from '@/lib/seoEngine';
 import {
   hydrateWorkspaceStoreFromEdge,
   listAllClaimedHostnames,
+  reconcilePublicMediaMirrorsForSite,
   removeSiteFromCloudflareEdge,
   saveAuditLogToCloudflareEdge,
   syncSiteToCloudflareEdge,
@@ -395,6 +396,7 @@ export async function PATCH(
     store.logs = appendAuditLogs(store.logs, newAuditLogs);
 
     writeWorkspaceStore(store);
+    await reconcilePublicMediaMirrorsForSite(updated, store.sites, current).catch(() => {});
     if (newAuditLogs.length > 0) {
       await Promise.all(newAuditLogs.map((entry) => saveAuditLogToCloudflareEdge(entry)));
     }
@@ -455,6 +457,11 @@ export async function DELETE(
     store.jobs = store.jobs.filter((j) => j.siteId !== id);
     writeWorkspaceStore(store);
     const edgeRemoved = await removeSiteFromCloudflareEdge(target);
+    await reconcilePublicMediaMirrorsForSite(
+      { ...target, status: 'draft', deletedAt: new Date().toISOString() },
+      store.sites,
+      target
+    ).catch(() => {});
     return NextResponse.json({ deleted: true, permanent: true, id, edgeRemoved });
   }
 
@@ -488,6 +495,7 @@ export async function DELETE(
   });
   store.logs = appendAuditLogs(store.logs, [deleteLog]);
   writeWorkspaceStore(store);
+  await reconcilePublicMediaMirrorsForSite(trashedSite, store.sites, target).catch(() => {});
   await saveAuditLogToCloudflareEdge(deleteLog);
 
   return NextResponse.json({

@@ -4,6 +4,8 @@ import { getActiveCloudflareEnv } from './cloudflareContext';
 import { cleanupSiteCloudflareCustomHostnames } from './customDomains';
 import {
   buildMediaDeliveryUrl,
+  buildR2PrivateMediaKey,
+  buildR2PublicMediaKey,
   createSingleMasterD1Bindings,
   ensureMediaShardSchema,
   ensureModerationShardSchema,
@@ -16,8 +18,18 @@ import {
   getSiteShardDbPair,
   hasAnyBoundD1,
   resolveR2PublicCdnBaseUrl,
+  sanitizeR2MediaAssetId,
   type MultiD1Bindings,
 } from './d1Router';
+import {
+  purgePublicMediaCdnEdgeCache,
+  purgeTenantEdgeCache,
+} from './edgeCache';
+import {
+  extractAllMediaIdsFromSite,
+  extractPublishedMediaIdsFromSite,
+  isMediaReferencedByAnyPublishedSite,
+} from './mediaDeliverySecurity';
 import {
   DEFAULT_BLOG_DAILY_FAIR_USE_LIMIT,
   DEFAULT_BLOG_FIXED_CAP_FALLBACK,
@@ -433,18 +445,29 @@ export function detectSafeAudioMagicMime(bytes: Uint8Array): string | null {
   return null;
 }
 
+export interface CloudflareR2ObjectBodyLike {
+  body?: ReadableStream<Uint8Array> | null;
+  size?: number;
+  etag?: string;
+  arrayBuffer(): Promise<ArrayBuffer>;
+  httpMetadata?: { contentType?: string; cacheControl?: string };
+  customMetadata?: Record<string, string>;
+}
+
 export interface CloudflareR2BucketLike {
   put(
     key: string,
-    value: ArrayBuffer | Uint8Array,
+    value: ArrayBuffer | Uint8Array | ReadableStream<Uint8Array>,
     options?: {
       httpMetadata?: { contentType?: string; cacheControl?: string };
       customMetadata?: Record<string, string>;
     }
   ): Promise<unknown>;
-  get(key: string): Promise<{
-    arrayBuffer(): Promise<ArrayBuffer>;
-    httpMetadata?: { contentType?: string };
+  get(key: string): Promise<CloudflareR2ObjectBodyLike | null>;
+  head?(key: string): Promise<{
+    size?: number;
+    etag?: string;
+    httpMetadata?: { contentType?: string; cacheControl?: string };
   } | null>;
   delete(key: string): Promise<void>;
 }
@@ -576,7 +599,16 @@ async function getOptionalR2Bucket(): Promise<CloudflareR2BucketLike | null> {
 }
 
 function sanitizeMediaId(id: string): string {
-  return id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+  return sanitizeR2MediaAssetId(id);
+}
+
+export interface StoredStreamMedia {
+  stream?: ReadableStream<Uint8Array>;
+  bytes?: Uint8Array;
+  mimeType: string;
+  size?: number;
+  etag?: string;
+  backend: 'r2' | 'local' | 'memory';
 }
 
 export async function saveMediaBinary(
@@ -584,35 +616,33 @@ export async function saveMediaBinary(
   bytes: Uint8Array
 ): Promise<'r2' | 'local' | 'memory'> {
   const safeId = sanitizeMediaId(asset.id);
-  const r2Key = `media/${safeId}`;
+  const r2PrivateKey = buildR2PrivateMediaKey(safeId);
 
   // 1. Prefer Cloudflare R2 bucket when bound in production (fail closed on write error!)
+  //    Store ONLY in the private vault prefix (`media/<id>`). Public mirrors under `public/<id>`
+  //    are created strictly when the asset is actively embedded on a live `published` site.
+  //    CRITICAL: Never populate `globalThis.__vzBuilderMediaMemory` when R2 is bound so Worker
+  //    isolates stay well below the 128 MB RAM limit under concurrent uploads.
   const r2 = await getOptionalR2Bucket();
   if (r2) {
-    await r2.put(r2Key, bytes, {
+    await r2.put(r2PrivateKey, bytes, {
       httpMetadata: {
         contentType: asset.mimeType,
-        cacheControl: 'public, max-age=31536000, immutable',
+        cacheControl: 'private, no-store',
       },
       customMetadata: {
         siteId: asset.siteId,
         filename: asset.filename,
         preset: asset.preset,
+        scope: 'private_vault',
       },
     });
-    const mem = getMediaMemoryMap();
-    mem.set(safeId, { bytes, mimeType: asset.mimeType });
-    if (mem.size > 60) {
-      const oldestKey = mem.keys().next().value;
-      if (oldestKey) mem.delete(oldestKey);
-    }
     return 'r2';
   }
 
-  // 2. Always keep in memory map (for Workers isolate fallback & fast local reads)
+  // 2. Always keep in memory map ONLY in local/test fallback runtimes without R2
   const mem = getMediaMemoryMap();
   mem.set(safeId, { bytes, mimeType: asset.mimeType });
-  // Keep memory cache bounded to 60 images in isolate fallback
   if (mem.size > 60) {
     const oldestKey = mem.keys().next().value;
     if (oldestKey) mem.delete(oldestKey);
@@ -635,6 +665,80 @@ export async function saveMediaBinary(
   }
 }
 
+/**
+ * Zero-buffer media reader: returns a direct `ReadableStream` from Cloudflare R2 (`obj.body`)
+ * without allocating `arrayBuffer()` copies into Worker RAM. Falls back seamlessly to local
+ * disk or dev memory map outside R2 runtimes.
+ */
+export async function readMediaStream(
+  rawId: string
+): Promise<StoredStreamMedia | null> {
+  const safeId = sanitizeMediaId(rawId);
+  if (!safeId) return null;
+
+  // 1. Prefer direct zero-buffer R2 ReadableStream from private vault (`media/<id>`)
+  const r2 = await getOptionalR2Bucket();
+  if (r2) {
+    const obj = await r2.get(buildR2PrivateMediaKey(safeId));
+    if (obj) {
+      const mimeType = obj.httpMetadata?.contentType || 'image/webp';
+      if (obj.body) {
+        return {
+          stream: obj.body,
+          mimeType,
+          size: typeof obj.size === 'number' ? obj.size : undefined,
+          etag: typeof obj.etag === 'string' ? obj.etag : undefined,
+          backend: 'r2',
+        };
+      }
+      const ab = await obj.arrayBuffer();
+      return {
+        bytes: new Uint8Array(ab),
+        mimeType,
+        size: ab.byteLength,
+        etag: typeof obj.etag === 'string' ? obj.etag : undefined,
+        backend: 'r2',
+      };
+    }
+    return null;
+  }
+
+  // 2. Check memory map (dev/test without R2)
+  const memHit = getMediaMemoryMap().get(safeId);
+  if (memHit) {
+    return {
+      bytes: memHit.bytes,
+      mimeType: memHit.mimeType,
+      size: memHit.bytes.byteLength,
+      backend: 'memory',
+    };
+  }
+
+  // 3. Check local disk store
+  try {
+    const binPath = path.resolve(MEDIA_DIR, `${safeId}.bin`);
+    const metaPath = path.resolve(MEDIA_DIR, `${safeId}.meta`);
+    assertConfinedPath(binPath, MEDIA_DIR);
+    assertConfinedPath(metaPath, MEDIA_DIR);
+    if (fs.existsSync(binPath)) {
+      const bytes = new Uint8Array(fs.readFileSync(binPath));
+      const mimeType = fs.existsSync(metaPath)
+        ? fs.readFileSync(metaPath, 'utf8').trim()
+        : detectSafeImageMagicMime(bytes) || 'image/webp';
+      return {
+        bytes,
+        mimeType,
+        size: bytes.byteLength,
+        backend: 'local',
+      };
+    }
+  } catch {
+    // ignore
+  }
+
+  return null;
+}
+
 export async function readMediaBinary(
   rawId: string
 ): Promise<StoredBinaryMedia | null> {
@@ -644,7 +748,7 @@ export async function readMediaBinary(
   // 1. Check Cloudflare R2 first when bound
   const r2 = await getOptionalR2Bucket();
   if (r2) {
-    const obj = await r2.get(`media/${safeId}`);
+    const obj = await r2.get(buildR2PrivateMediaKey(safeId));
     if (obj) {
       const ab = await obj.arrayBuffer();
       return {
@@ -652,6 +756,7 @@ export async function readMediaBinary(
         mimeType: obj.httpMetadata?.contentType || 'image/webp',
       };
     }
+    return null;
   }
 
   // 2. Check memory map
@@ -678,17 +783,144 @@ export async function readMediaBinary(
   return null;
 }
 
+/**
+ * Publishes/mirrors a verified public site asset from private vault `media/<id>` to the
+ * isolated public CDN prefix `public/<id>` inside R2.
+ * Returns `true` if `public/<id>` is confirmed present in R2.
+ */
+export async function ensurePublicMediaMirrorInR2(
+  asset: Pick<SiteMediaAsset, 'id' | 'mimeType' | 'siteId' | 'filename' | 'preset'>
+): Promise<boolean> {
+  const safeId = sanitizeMediaId(asset.id);
+  if (!safeId) return false;
+  const r2 = await getOptionalR2Bucket();
+  if (!r2) return false;
+
+  const publicKey = buildR2PublicMediaKey(safeId);
+  try {
+    if (typeof r2.head === 'function') {
+      const existing = await r2.head(publicKey);
+      if (existing) return true;
+    }
+  } catch {
+    // Proceed to copy from private vault
+  }
+
+  try {
+    const source = await r2.get(buildR2PrivateMediaKey(safeId));
+    if (!source) return false;
+
+    const contentType = source.httpMetadata?.contentType || asset.mimeType || 'image/webp';
+    const payload = source.body ?? new Uint8Array(await source.arrayBuffer());
+    await r2.put(publicKey, payload, {
+      httpMetadata: {
+        contentType,
+        cacheControl: 'public, max-age=31536000, immutable',
+      },
+      customMetadata: {
+        siteId: asset.siteId,
+        filename: asset.filename,
+        preset: asset.preset,
+        scope: 'public_published_mirror',
+      },
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Revokes an asset's public R2 CDN mirror (`public/<id>`) immediately and purges its CDN edge cache.
+ * Called whenever an asset becomes private, enters Recycle Bin, is deleted, or is no longer
+ * referenced by any live `published` site.
+ */
+export async function revokePublicMediaMirrorInR2(rawAssetId: string): Promise<boolean> {
+  const safeId = sanitizeMediaId(rawAssetId);
+  if (!safeId) return false;
+  const bindings = await getCloudflareBindings();
+  let deleted = false;
+  if (bindings.r2) {
+    try {
+      await bindings.r2.delete(buildR2PublicMediaKey(safeId));
+      deleted = true;
+    } catch {
+      // ignore
+    }
+  }
+  await purgePublicMediaCdnEdgeCache(safeId, bindings.r2PublicCdnBaseUrl).catch(() => {});
+  return deleted;
+}
+
+/**
+ * Reconciles R2 `public/<id>` mirrors for all media assets referenced by a site mutation
+ * (publish, edit, unpublish to draft, soft-delete, restore, or permanent purge).
+ * Ensures ONLY non-deleted, non-private assets actively embedded on at least one `published`
+ * site remain under `public/<id>`.
+ */
+export async function reconcilePublicMediaMirrorsForSite(
+  site: SiteProject,
+  allSites: readonly SiteProject[],
+  previousSite?: SiteProject | null
+): Promise<{ publishedCount: number; revokedCount: number }> {
+  const bindings = await getCloudflareBindings();
+  if (!bindings.r2) {
+    return { publishedCount: 0, revokedCount: 0 };
+  }
+
+  const candidateIds = new Set<string>();
+  for (const id of extractAllMediaIdsFromSite(site)) {
+    candidateIds.add(id);
+  }
+  if (previousSite) {
+    for (const id of extractAllMediaIdsFromSite(previousSite)) {
+      candidateIds.add(id);
+    }
+  }
+  if (candidateIds.size === 0) {
+    return { publishedCount: 0, revokedCount: 0 };
+  }
+
+  const publishedIdsOnCurrentSite = new Set(extractPublishedMediaIdsFromSite(site));
+  let publishedCount = 0;
+  let revokedCount = 0;
+
+  for (const assetId of candidateIds) {
+    const stillPublishedAnywhere = isMediaReferencedByAnyPublishedSite(assetId, allSites);
+    if (stillPublishedAnywhere && publishedIdsOnCurrentSite.has(assetId)) {
+      const meta = await findMediaByIdFromEdge(assetId);
+      if (meta && !meta.deletedAt && meta.visibility !== 'private') {
+        const ok = await ensurePublicMediaMirrorInR2(meta);
+        if (ok) publishedCount += 1;
+      } else {
+        const revoked = await revokePublicMediaMirrorInR2(assetId);
+        if (revoked) revokedCount += 1;
+      }
+    } else if (!stillPublishedAnywhere) {
+      const revoked = await revokePublicMediaMirrorInR2(assetId);
+      if (revoked) revokedCount += 1;
+    }
+  }
+
+  return { publishedCount, revokedCount };
+}
+
 export async function deleteMediaBinary(rawId: string): Promise<void> {
   const safeId = sanitizeMediaId(rawId);
   if (!safeId) return;
 
-  const r2 = await getOptionalR2Bucket();
+  const bindings = await getCloudflareBindings();
+  const r2 = bindings.r2;
   if (r2) {
     try {
-      await r2.delete(`media/${safeId}`);
+      await Promise.all([
+        r2.delete(buildR2PrivateMediaKey(safeId)),
+        r2.delete(buildR2PublicMediaKey(safeId)),
+      ]);
     } catch {
       // ignore
     }
+    await purgePublicMediaCdnEdgeCache(safeId, bindings.r2PublicCdnBaseUrl).catch(() => {});
   }
 
   getMediaMemoryMap().delete(safeId);
@@ -1148,6 +1380,10 @@ export async function syncSiteToCloudflareEdge(
     }
   }
 
+  // Auto-purge Cloudflare Edge Cache (`caches.default`) for this site's public HTML, RSS,
+  // Sitemap, and Favicon routes across its wildcard host, previous host (if renamed), and custom domains.
+  await purgeTenantEdgeCache(site, { previousHostname }).catch(() => {});
+
   return {
     kvSynced,
     d1Synced,
@@ -1217,6 +1453,8 @@ export async function removeSiteFromCloudflareEdge(
       // ignore
     }
   }
+
+  await purgeTenantEdgeCache(site).catch(() => {});
 
   return { kvDeleted, d1Deleted, customHostnamesDeleted };
 }
@@ -1401,6 +1639,12 @@ export async function syncMediaToCloudflareEdge(
     } catch {
       kvSynced = false;
     }
+  }
+
+  // Strictly revoke any public R2 CDN mirror (`public/<id>`) whenever an asset is moved to
+  // Recycle Bin or restricted to `private` visibility so it can never be downloaded publicly.
+  if (normalizedAsset.deletedAt || normalizedAsset.visibility === 'private') {
+    await revokePublicMediaMirrorInR2(normalizedAsset.id).catch(() => {});
   }
 
   return {
