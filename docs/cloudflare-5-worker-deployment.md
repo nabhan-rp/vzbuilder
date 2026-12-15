@@ -37,46 +37,63 @@ Hubungkan repositori Git yang sama ke **5 proyek Workers** di Cloudflare Dashboa
   - `package.json`
 
 ### B. Worker `vzbuilder-engine-studio`
-- **Root directory**: `/`
+- **Root directory**: `/workers/engine-studio` *(wajib agar Cloudflare membaca `workers/engine-studio/wrangler.toml`, bukan `wrangler.toml` di root)*
 - **Build command**: *(kosongkan / tidak perlu build Next.js)*
-- **Deploy command**: `npx wrangler deploy -c workers/engine-studio/wrangler.toml`
+- **Deploy command**: `npx wrangler deploy`
 - **Watch Paths**:
   - `workers/engine-studio/**`
   - `workers/shared/**`
   - `lib/domainRules.ts`
   - `lib/edgeCache.ts`
   - `lib/d1Router.ts`
+  - `lib/mediaDeliverySecurity.ts`
+  - `lib/safeMarkdown.ts`
+  - `lib/seoEngine.ts`
+  - `lib/types.ts`
 
 ### C. Worker `vzbuilder-engine-blog`
-- **Root directory**: `/`
+- **Root directory**: `/workers/engine-blog`
 - **Build command**: *(kosongkan)*
-- **Deploy command**: `npx wrangler deploy -c workers/engine-blog/wrangler.toml`
+- **Deploy command**: `npx wrangler deploy`
 - **Watch Paths**:
   - `workers/engine-blog/**`
   - `workers/shared/**`
   - `lib/domainRules.ts`
   - `lib/edgeCache.ts`
   - `lib/d1Router.ts`
+  - `lib/mediaDeliverySecurity.ts`
+  - `lib/safeMarkdown.ts`
+  - `lib/seoEngine.ts`
+  - `lib/types.ts`
 
 ### D. Worker `vzbuilder-engine-business`
-- **Root directory**: `/`
+- **Root directory**: `/workers/engine-business`
 - **Build command**: *(kosongkan)*
-- **Deploy command**: `npx wrangler deploy -c workers/engine-business/wrangler.toml`
+- **Deploy command**: `npx wrangler deploy`
 - **Watch Paths**:
   - `workers/engine-business/**`
   - `workers/shared/**`
   - `lib/domainRules.ts`
   - `lib/edgeCache.ts`
   - `lib/d1Router.ts`
+  - `lib/mediaDeliverySecurity.ts`
+  - `lib/safeMarkdown.ts`
+  - `lib/seoEngine.ts`
+  - `lib/types.ts`
 
 ### E. Worker `vzbuilder-media`
-- **Root directory**: `/`
+- **Root directory**: `/workers/media-gateway`
 - **Build command**: *(kosongkan)*
-- **Deploy command**: `npx wrangler deploy -c workers/media-gateway/wrangler.toml`
+- **Deploy command**: `npx wrangler deploy`
 - **Watch Paths**:
   - `workers/media-gateway/**`
   - `lib/mediaBinaryValidation.ts`
-  - `lib/mediaUrls.ts`
+  - `lib/mediaDeliverySecurity.ts`
+  - `lib/mediaManager.ts`
+  - `lib/identityOwnership.ts`
+  - `lib/edgeCache.ts`
+  - `lib/d1Router.ts`
+  - `lib/types.ts`
 
 ---
 
