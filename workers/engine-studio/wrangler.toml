@@ -1,0 +1,54 @@
+#:schema ../../node_modules/wrangler/config-schema.json
+name = "vzbuilder-engine-studio"
+main = "worker.ts"
+compatibility_date = "2026-03-01"
+compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public"]
+workers_dev = false
+preview_urls = false
+
+# Traffic enters via Service Binding (`VZ_BUILDER_ENGINE_STUDIO`) from `vz-wildcard-proxy`
+# for `*.orgz.top`, `*.kopi.pw`, apex redirects (`orgz.top`, `kopi.pw`), and Studio Custom Domains.
+
+[limits]
+cpu_ms = 30000
+
+[observability]
+enabled = true
+head_sampling_rate = 1
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+invocation_logs = true
+persist = true
+
+[vars]
+EDGE_CACHE_TTL_SECONDS = "120"
+
+# Least-privilege D1 bindings: ONLY Studio shard + Master Registry fallback
+[[d1_databases]]
+binding = "BUILDER_STUDIO_DB"
+database_name = "vzbuilder-studio-db"
+database_id = "7613c746-614d-4f43-b06f-b547de36d676"
+
+[[d1_databases]]
+binding = "BUILDER_DB"
+database_name = "vzbuilder-db"
+database_id = "31edc659-3bc4-490b-ac77-13bb749e7fc8"
+
+[[kv_namespaces]]
+binding = "TENANT_ROUTING_KV"
+id = "83b1b43be8ad4ad08f784514e75d0179"
+
+# Hybrid SSR fallback to Control Plane (`vzbuilder`) on Edge Cache miss (100% UI/UX parity)
+[[services]]
+binding = "VZ_BUILDER"
+service = "vzbuilder"
+
+# Optional Phase 3 Service Binding slot for NurDB (`vznurdb`) internal API:
+# [[services]]
+# binding = "VZNURDB"
+# service = "vznurdb"
+
+# Required Secret (set via Cloudflare Dashboard or `npx wrangler secret put INTERNAL_RPC_SECRET -c workers/engine-studio/wrangler.toml`):
+# - INTERNAL_RPC_SECRET (must match `vzbuilder` for `/internal/v1/cache/purge`)

@@ -1,0 +1,51 @@
+#:schema ../../node_modules/wrangler/config-schema.json
+name = "vzbuilder-media"
+main = "worker.ts"
+compatibility_date = "2026-03-01"
+compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public"]
+workers_dev = false
+preview_urls = false
+
+# Headless Internal Media Gateway — intentionally has ZERO public `routes` so it NEVER
+# collides with `media.vz.gay/*` (owned by `vzstudio`'s `vzmedia` Worker).
+# Accessed strictly over Cloudflare Service Binding (`VZBUILDER_MEDIA`) by:
+# - `vzbuilder` (Admin Control Plane uploads, zero-buffer R2 streaming, public/ mirror sync)
+# - `vzphotos`, `vzmedia`, `vzdesk`, `vzstudio` (Cross-service `/internal/v1/media/import`)
+
+[limits]
+cpu_ms = 30000
+
+[observability]
+enabled = true
+head_sampling_rate = 1
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+invocation_logs = true
+persist = true
+
+[vars]
+R2_PUBLIC_CDN_BASE_URL = "https://builder.vz.cdn.jajanserver.biz.id"
+
+# Least-privilege storage bindings: ONLY Media D1 shard + Master fallback + R2 bucket + KV
+[[d1_databases]]
+binding = "BUILDER_MEDIA_DB"
+database_name = "vzbuilder-media-db"
+database_id = "5ea21d52-a080-42f0-9d94-583e9ae4055c"
+
+[[d1_databases]]
+binding = "BUILDER_DB"
+database_name = "vzbuilder-db"
+database_id = "31edc659-3bc4-490b-ac77-13bb749e7fc8"
+
+[[kv_namespaces]]
+binding = "TENANT_ROUTING_KV"
+id = "83b1b43be8ad4ad08f784514e75d0179"
+
+[[r2_buckets]]
+binding = "BUILDER_MEDIA_R2"
+bucket_name = "vzbuilder-media"
+
+# Required Secret (set via Cloudflare Dashboard or `npx wrangler secret put INTERNAL_RPC_SECRET -c workers/media-gateway/wrangler.toml`):
+# - INTERNAL_RPC_SECRET (shared constant-time verified secret for internal Service Binding calls)

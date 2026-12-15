@@ -22,8 +22,10 @@ import {
   type MultiD1Bindings,
 } from './d1Router';
 import {
+  dispatchRemoteEngineCachePurge,
   purgePublicMediaCdnEdgeCache,
   purgeTenantEdgeCache,
+  type RemoteWorkerFetcherLike,
 } from './edgeCache';
 import {
   extractAllMediaIdsFromSite,
@@ -34,6 +36,7 @@ import {
   DEFAULT_BLOG_DAILY_FAIR_USE_LIMIT,
   DEFAULT_BLOG_FIXED_CAP_FALLBACK,
   LEGACY_BLOG_DAILY_FAIR_USE_LIMIT,
+  resolveEngineServiceForHostname,
 } from './domainRules';
 import {
   buildDualIdentityCandidates,
@@ -499,6 +502,14 @@ export interface CloudflareBindings {
   d1?: MultiD1Bindings;
   /** Optional validated `https://` R2 Custom Domain CDN base URL for `public_site` assets. */
   r2PublicCdnBaseUrl?: string | null;
+  /** Optional Service Bindings to the 3 dedicated Public Engine Workers (Skema 5 Workers) */
+  engineStudio?: RemoteWorkerFetcherLike | null;
+  engineBlog?: RemoteWorkerFetcherLike | null;
+  engineBusiness?: RemoteWorkerFetcherLike | null;
+  /** Optional Service Binding to Headless Media Gateway (`vzbuilder-media`) */
+  mediaGateway?: RemoteWorkerFetcherLike | null;
+  /** Shared internal secret for authenticated Service Binding RPC calls */
+  internalRpcSecret?: string | null;
 }
 
 export interface CloudMediaSyncResult {
@@ -529,6 +540,17 @@ export function resetIsolateMemoryStoreForTests(): void {
   globalThis.__vzBuilderMediaMemory = undefined;
 }
 
+function asFetcher(candidate: unknown): RemoteWorkerFetcherLike | null {
+  if (
+    candidate &&
+    typeof candidate === 'object' &&
+    typeof (candidate as RemoteWorkerFetcherLike).fetch === 'function'
+  ) {
+    return candidate as RemoteWorkerFetcherLike;
+  }
+  return null;
+}
+
 export async function getCloudflareBindings(): Promise<CloudflareBindings> {
   if (globalThis.__vzBuilderTestCloudflareBindings !== undefined) {
     const override = globalThis.__vzBuilderTestCloudflareBindings;
@@ -539,6 +561,11 @@ export async function getCloudflareBindings(): Promise<CloudflareBindings> {
         db: null,
         d1: createSingleMasterD1Bindings(null),
         r2PublicCdnBaseUrl: null,
+        engineStudio: null,
+        engineBlog: null,
+        engineBusiness: null,
+        mediaGateway: null,
+        internalRpcSecret: (process.env.INTERNAL_RPC_SECRET || '').trim() || null,
       };
     }
     return {
@@ -548,6 +575,14 @@ export async function getCloudflareBindings(): Promise<CloudflareBindings> {
         override.r2PublicCdnBaseUrl !== undefined
           ? override.r2PublicCdnBaseUrl
           : resolveR2PublicCdnBaseUrl(null),
+      engineStudio: override.engineStudio ?? null,
+      engineBlog: override.engineBlog ?? null,
+      engineBusiness: override.engineBusiness ?? null,
+      mediaGateway: override.mediaGateway ?? null,
+      internalRpcSecret:
+        override.internalRpcSecret !== undefined
+          ? override.internalRpcSecret
+          : (process.env.INTERNAL_RPC_SECRET || '').trim() || null,
     };
   }
   try {
@@ -557,12 +592,21 @@ export async function getCloudflareBindings(): Promise<CloudflareBindings> {
       const kv = env.TENANT_ROUTING_KV as CloudflareKVLike | undefined;
       const d1 = extractMultiD1Bindings(env);
       const r2PublicCdnBaseUrl = resolveR2PublicCdnBaseUrl(env);
+      const internalRpcSecret =
+        (typeof env.INTERNAL_RPC_SECRET === 'string' && env.INTERNAL_RPC_SECRET.trim()) ||
+        (process.env.INTERNAL_RPC_SECRET || '').trim() ||
+        null;
       return {
         r2: r2 && typeof r2.put === 'function' && typeof r2.get === 'function' ? r2 : null,
         kv: kv && typeof kv.get === 'function' && typeof kv.put === 'function' ? kv : null,
         db: d1.master,
         d1,
         r2PublicCdnBaseUrl,
+        engineStudio: asFetcher(env.VZ_BUILDER_ENGINE_STUDIO),
+        engineBlog: asFetcher(env.VZ_BUILDER_ENGINE_BLOG),
+        engineBusiness: asFetcher(env.VZ_BUILDER_ENGINE_BUSINESS),
+        mediaGateway: asFetcher(env.VZBUILDER_MEDIA),
+        internalRpcSecret,
       };
     }
   } catch {
@@ -574,7 +618,52 @@ export async function getCloudflareBindings(): Promise<CloudflareBindings> {
     db: null,
     d1: createSingleMasterD1Bindings(null),
     r2PublicCdnBaseUrl: resolveR2PublicCdnBaseUrl(null),
+    engineStudio: null,
+    engineBlog: null,
+    engineBusiness: null,
+    mediaGateway: null,
+    internalRpcSecret: (process.env.INTERNAL_RPC_SECRET || '').trim() || null,
   };
+}
+
+async function dispatchTargetedEnginePurgeForSite(
+  bindings: CloudflareBindings,
+  site: Pick<SiteProject, 'service' | 'hostname' | 'customDomains' | 'pages' | 'posts'>,
+  previousHostname?: string | null
+): Promise<void> {
+  const secret = (bindings.internalRpcSecret || '').trim();
+  if (!secret) return;
+
+  const targetServices = new Set([
+    resolveEngineServiceForHostname(site.hostname, site.service),
+  ]);
+  if (previousHostname) {
+    targetServices.add(resolveEngineServiceForHostname(previousHostname));
+  }
+
+  const payload = {
+    hostname: site.hostname,
+    previousHostname: previousHostname ?? null,
+    customDomains: (site.customDomains ?? []).map((cd) => ({ hostname: cd.hostname })),
+    pages: (site.pages ?? []).slice(0, 30).map((p) => ({ slug: p.slug })),
+    posts: (site.posts ?? []).slice(0, 40).map((p) => ({ slug: p.slug })),
+  };
+
+  const promises: Promise<unknown>[] = [];
+  for (const svc of targetServices) {
+    const fetcher =
+      svc === 'blog'
+        ? bindings.engineBlog
+        : svc === 'business'
+          ? bindings.engineBusiness
+          : bindings.engineStudio;
+    if (fetcher) {
+      promises.push(dispatchRemoteEngineCachePurge(fetcher, secret, payload));
+    }
+  }
+  if (promises.length > 0) {
+    await Promise.all(promises);
+  }
 }
 
 export async function getPublicMediaDeliveryUrl(
@@ -617,13 +706,42 @@ export async function saveMediaBinary(
 ): Promise<'r2' | 'local' | 'memory'> {
   const safeId = sanitizeMediaId(asset.id);
   const r2PrivateKey = buildR2PrivateMediaKey(safeId);
+  const bindings = await getCloudflareBindings();
+
+  // 0. When Headless Media Gateway (`VZBUILDER_MEDIA`) is bound in 5-Worker mode,
+  //    offload R2 binary write directly to the isolated 128 MB Media Worker.
+  if (bindings.mediaGateway && bindings.internalRpcSecret) {
+    try {
+      const copy = new Uint8Array(bytes.byteLength);
+      copy.set(bytes);
+      const res = await bindings.mediaGateway.fetch(
+        `https://internal.vz.gay/internal/v1/media/object/${encodeURIComponent(safeId)}`,
+        {
+          method: 'PUT',
+          headers: {
+            'Content-Type': asset.mimeType || 'application/octet-stream',
+            'X-VZ-Internal-Secret': bindings.internalRpcSecret,
+            'X-VZ-Site-Id': asset.siteId,
+            'X-VZ-Filename': asset.filename,
+            'X-VZ-Owner-Email': asset.ownerEmail || '',
+          },
+          body: copy.buffer,
+        }
+      );
+      if (res.ok) {
+        return 'r2';
+      }
+    } catch {
+      // Fall through to direct R2 binding for zero-downtime resilience
+    }
+  }
 
   // 1. Prefer Cloudflare R2 bucket when bound in production (fail closed on write error!)
   //    Store ONLY in the private vault prefix (`media/<id>`). Public mirrors under `public/<id>`
   //    are created strictly when the asset is actively embedded on a live `published` site.
   //    CRITICAL: Never populate `globalThis.__vzBuilderMediaMemory` when R2 is bound so Worker
   //    isolates stay well below the 128 MB RAM limit under concurrent uploads.
-  const r2 = await getOptionalR2Bucket();
+  const r2 = bindings.r2;
   if (r2) {
     await r2.put(r2PrivateKey, bytes, {
       httpMetadata: {
@@ -666,18 +784,46 @@ export async function saveMediaBinary(
 }
 
 /**
- * Zero-buffer media reader: returns a direct `ReadableStream` from Cloudflare R2 (`obj.body`)
- * without allocating `arrayBuffer()` copies into Worker RAM. Falls back seamlessly to local
- * disk or dev memory map outside R2 runtimes.
+ * Zero-buffer media reader: streams directly from `VZBUILDER_MEDIA` Service Binding or
+ * Cloudflare R2 (`obj.body`) without allocating `arrayBuffer()` copies into Worker RAM.
  */
 export async function readMediaStream(
   rawId: string
 ): Promise<StoredStreamMedia | null> {
   const safeId = sanitizeMediaId(rawId);
   if (!safeId) return null;
+  const bindings = await getCloudflareBindings();
+
+  // 0. Prefer zero-buffer stream from isolated `vzbuilder-media` Service Binding when attached
+  if (bindings.mediaGateway && bindings.internalRpcSecret) {
+    try {
+      const res = await bindings.mediaGateway.fetch(
+        `https://internal.vz.gay/internal/v1/media/stream/${encodeURIComponent(safeId)}`,
+        {
+          method: 'GET',
+          headers: {
+            'X-VZ-Internal-Secret': bindings.internalRpcSecret,
+          },
+        }
+      );
+      if (res.ok && res.body) {
+        const sizeHeader = Number(res.headers.get('Content-Length') || 0);
+        return {
+          stream: res.body,
+          mimeType: res.headers.get('Content-Type') || 'image/webp',
+          size: sizeHeader > 0 ? sizeHeader : undefined,
+          etag: res.headers.get('ETag') || undefined,
+          backend: 'r2',
+        };
+      }
+      if (res.status === 404) return null;
+    } catch {
+      // Fall through to direct R2 binding for zero-downtime resilience
+    }
+  }
 
   // 1. Prefer direct zero-buffer R2 ReadableStream from private vault (`media/<id>`)
-  const r2 = await getOptionalR2Bucket();
+  const r2 = bindings.r2;
   if (r2) {
     const obj = await r2.get(buildR2PrivateMediaKey(safeId));
     if (obj) {
@@ -793,7 +939,34 @@ export async function ensurePublicMediaMirrorInR2(
 ): Promise<boolean> {
   const safeId = sanitizeMediaId(asset.id);
   if (!safeId) return false;
-  const r2 = await getOptionalR2Bucket();
+  const bindings = await getCloudflareBindings();
+
+  if (bindings.mediaGateway && bindings.internalRpcSecret) {
+    try {
+      const res = await bindings.mediaGateway.fetch(
+        'https://internal.vz.gay/internal/v1/media/mirror',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-VZ-Internal-Secret': bindings.internalRpcSecret,
+          },
+          body: JSON.stringify({
+            action: 'ensure',
+            id: safeId,
+            mimeType: asset.mimeType,
+            siteId: asset.siteId,
+            filename: asset.filename,
+          }),
+        }
+      );
+      if (res.ok) return true;
+    } catch {
+      // Fall through to direct R2 binding
+    }
+  }
+
+  const r2 = bindings.r2;
   if (!r2) return false;
 
   const publicKey = buildR2PublicMediaKey(safeId);
@@ -832,13 +1005,34 @@ export async function ensurePublicMediaMirrorInR2(
 
 /**
  * Revokes an asset's public R2 CDN mirror (`public/<id>`) immediately and purges its CDN edge cache.
- * Called whenever an asset becomes private, enters Recycle Bin, is deleted, or is no longer
- * referenced by any live `published` site.
  */
 export async function revokePublicMediaMirrorInR2(rawAssetId: string): Promise<boolean> {
   const safeId = sanitizeMediaId(rawAssetId);
   if (!safeId) return false;
   const bindings = await getCloudflareBindings();
+
+  if (bindings.mediaGateway && bindings.internalRpcSecret) {
+    try {
+      const res = await bindings.mediaGateway.fetch(
+        'https://internal.vz.gay/internal/v1/media/mirror',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-VZ-Internal-Secret': bindings.internalRpcSecret,
+          },
+          body: JSON.stringify({ action: 'revoke', id: safeId }),
+        }
+      );
+      if (res.ok) {
+        await purgePublicMediaCdnEdgeCache(safeId, bindings.r2PublicCdnBaseUrl).catch(() => {});
+        return true;
+      }
+    } catch {
+      // Fall through to direct R2 binding
+    }
+  }
+
   let deleted = false;
   if (bindings.r2) {
     try {
@@ -855,8 +1049,6 @@ export async function revokePublicMediaMirrorInR2(rawAssetId: string): Promise<b
 /**
  * Reconciles R2 `public/<id>` mirrors for all media assets referenced by a site mutation
  * (publish, edit, unpublish to draft, soft-delete, restore, or permanent purge).
- * Ensures ONLY non-deleted, non-private assets actively embedded on at least one `published`
- * site remain under `public/<id>`.
  */
 export async function reconcilePublicMediaMirrorsForSite(
   site: SiteProject,
@@ -864,7 +1056,7 @@ export async function reconcilePublicMediaMirrorsForSite(
   previousSite?: SiteProject | null
 ): Promise<{ publishedCount: number; revokedCount: number }> {
   const bindings = await getCloudflareBindings();
-  if (!bindings.r2) {
+  if (!bindings.r2 && !(bindings.mediaGateway && bindings.internalRpcSecret)) {
     return { publishedCount: 0, revokedCount: 0 };
   }
 
@@ -910,8 +1102,24 @@ export async function deleteMediaBinary(rawId: string): Promise<void> {
   if (!safeId) return;
 
   const bindings = await getCloudflareBindings();
+  let gatewayDeleted = false;
+  if (bindings.mediaGateway && bindings.internalRpcSecret) {
+    try {
+      const res = await bindings.mediaGateway.fetch(
+        `https://internal.vz.gay/internal/v1/media/object/${encodeURIComponent(safeId)}`,
+        {
+          method: 'DELETE',
+          headers: { 'X-VZ-Internal-Secret': bindings.internalRpcSecret },
+        }
+      );
+      gatewayDeleted = res.ok;
+    } catch {
+      // Fall through to direct R2 delete
+    }
+  }
+
   const r2 = bindings.r2;
-  if (r2) {
+  if (r2 && !gatewayDeleted) {
     try {
       await Promise.all([
         r2.delete(buildR2PrivateMediaKey(safeId)),
@@ -1353,13 +1561,17 @@ export async function syncSiteToCloudflareEdge(
         );
       }
 
-      // Sync verified custom domain routes immediately after DoH verification
-      // without waiting for Cloudflare Custom Hostname SSL status to reach 'active'
+      // Sync verified custom domain routes + owning service tag (`custom_domain_service:<host>`)
+      // immediately after DoH verification so vz-wildcard-proxy and the 3 Public Engine Workers
+      // route Custom Domains directly to the owning service cluster (`builder` | `blog` | `business`).
       for (const cd of site.customDomains ?? []) {
+        const cdHost = cd.hostname.toLowerCase();
         if (cd.status === 'verified' && !site.deletedAt) {
-          await kv.put(`custom_domain:${cd.hostname.toLowerCase()}`, host);
+          await kv.put(`custom_domain:${cdHost}`, host);
+          await kv.put(`custom_domain_service:${cdHost}`, site.service);
         } else {
-          await kv.delete(`custom_domain:${cd.hostname.toLowerCase()}`);
+          await kv.delete(`custom_domain:${cdHost}`);
+          await kv.delete(`custom_domain_service:${cdHost}`);
         }
       }
       kvSynced = true;
@@ -1380,9 +1592,12 @@ export async function syncSiteToCloudflareEdge(
     }
   }
 
-  // Auto-purge Cloudflare Edge Cache (`caches.default`) for this site's public HTML, RSS,
-  // Sitemap, and Favicon routes across its wildcard host, previous host (if renamed), and custom domains.
-  await purgeTenantEdgeCache(site, { previousHostname }).catch(() => {});
+  // Auto-purge Cloudflare Edge Cache (`caches.default`) locally AND on the owning dedicated
+  // Public Engine Worker (`vzbuilder-engine-studio` / `blog` / `business`) via Service Binding.
+  await Promise.all([
+    purgeTenantEdgeCache(site, { previousHostname }).catch(() => {}),
+    dispatchTargetedEnginePurgeForSite(bindings, site, previousHostname).catch(() => {}),
+  ]);
 
   return {
     kvSynced,
@@ -1419,7 +1634,9 @@ export async function removeSiteFromCloudflareEdge(
       await kv.delete(`site:${host}`);
       await kv.delete(`site_claimed:${host}`);
       for (const cd of site.customDomains ?? []) {
-        await kv.delete(`custom_domain:${cd.hostname.toLowerCase()}`);
+        const cdHost = cd.hostname.toLowerCase();
+        await kv.delete(`custom_domain:${cdHost}`);
+        await kv.delete(`custom_domain_service:${cdHost}`);
       }
       kvDeleted = true;
     } catch {
@@ -1454,7 +1671,10 @@ export async function removeSiteFromCloudflareEdge(
     }
   }
 
-  await purgeTenantEdgeCache(site).catch(() => {});
+  await Promise.all([
+    purgeTenantEdgeCache(site).catch(() => {}),
+    dispatchTargetedEnginePurgeForSite(bindings, site).catch(() => {}),
+  ]);
 
   return { kvDeleted, d1Deleted, customHostnamesDeleted };
 }

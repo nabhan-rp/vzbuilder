@@ -11,6 +11,12 @@
     "cf:build": "opennextjs-cloudflare build",
     "cf:preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
     "cf:deploy": "opennextjs-cloudflare build && wrangler deploy",
+    "cf:deploy:studio": "wrangler deploy -c workers/engine-studio/wrangler.toml",
+    "cf:deploy:blog": "wrangler deploy -c workers/engine-blog/wrangler.toml",
+    "cf:deploy:business": "wrangler deploy -c workers/engine-business/wrangler.toml",
+    "cf:deploy:media": "wrangler deploy -c workers/media-gateway/wrangler.toml",
+    "cf:deploy:engines": "wrangler deploy -c workers/engine-studio/wrangler.toml && wrangler deploy -c workers/engine-blog/wrangler.toml && wrangler deploy -c workers/engine-business/wrangler.toml",
+    "cf:deploy:all": "opennextjs-cloudflare build && wrangler deploy && wrangler deploy -c workers/engine-studio/wrangler.toml && wrangler deploy -c workers/engine-blog/wrangler.toml && wrangler deploy -c workers/engine-business/wrangler.toml && wrangler deploy -c workers/media-gateway/wrangler.toml",
     "db:provision-d1": "node scripts/provision-d1.mjs"
   },
   "dependencies": {

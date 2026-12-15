@@ -1,13 +1,30 @@
 import { buildR2PublicMediaKey, normalizeR2PublicCdnBaseUrl } from './d1Router';
-import type { SiteProject } from './types';
+import type { ServiceType } from './types';
+
+export interface PurgeableTenantSiteShape {
+  hostname: string;
+  customDomains?: ReadonlyArray<{ hostname: string }>;
+  pages?: ReadonlyArray<{ slug: string }>;
+  posts?: ReadonlyArray<{ slug: string }>;
+}
 
 export const TENANT_EDGE_CACHE_TTL_SECONDS = 60;
 export const TENANT_EDGE_CACHE_SWR_SECONDS = 30;
+
+export const ENGINE_EDGE_CACHE_TTL_BY_SERVICE: Readonly<Record<ServiceType, number>> = {
+  builder: 120,
+  blog: 60,
+  business: 30,
+};
 
 export interface EdgeCacheLike {
   match(request: Request | string): Promise<Response | undefined>;
   put(request: Request | string, response: Response): Promise<void>;
   delete(request: Request | string): Promise<boolean>;
+}
+
+export interface RemoteWorkerFetcherLike {
+  fetch(input: Request | string, init?: RequestInit): Promise<Response>;
 }
 
 const TRACKING_QUERY_PARAMS = new Set([
@@ -203,7 +220,7 @@ export function prepareTenantEdgeCacheResponses(
  * optional previous hostname, root HTML, RSS, Sitemap, Favicon, custom pages, and recent posts).
  */
 export function collectPurgeableTenantUrls(
-  site: Pick<SiteProject, 'hostname' | 'customDomains' | 'pages' | 'posts'>,
+  site: PurgeableTenantSiteShape,
   extraHostnames: readonly (string | null | undefined)[] = []
 ): string[] {
   const hostSet = new Set<string>();
@@ -254,7 +271,7 @@ export function collectPurgeableTenantUrls(
  * (`caches.default`) whenever a site is saved, published, unpublished, renamed, deleted, or restored.
  */
 export async function purgeTenantEdgeCache(
-  site: Pick<SiteProject, 'hostname' | 'customDomains' | 'pages' | 'posts'>,
+  site: PurgeableTenantSiteShape,
   options: {
     previousHostname?: string | null;
     extraHostnames?: readonly string[];
@@ -305,5 +322,56 @@ export async function purgePublicMediaCdnEdgeCache(
     return await cache.delete(new Request(`${cdnBase}/${publicKey}`, { method: 'GET' }));
   } catch {
     return false;
+  }
+}
+
+export interface RemoteEnginePurgePayload {
+  hostname: string;
+  previousHostname?: string | null;
+  extraHostnames?: string[];
+  customDomains?: Array<{ hostname: string }>;
+  pages?: Array<{ slug: string }>;
+  posts?: Array<{ slug: string }>;
+}
+
+/**
+ * Dispatches a non-blocking targeted Edge Cache purge RPC to a remote Public Engine Worker
+ * (`vzbuilder-engine-studio`, `vzbuilder-engine-blog`, or `vzbuilder-engine-business`)
+ * over Cloudflare Service Binding using `X-VZ-Internal-Secret`.
+ */
+export async function dispatchRemoteEngineCachePurge(
+  engineFetcher: RemoteWorkerFetcherLike | null | undefined,
+  internalRpcSecret: string | null | undefined,
+  payload: RemoteEnginePurgePayload
+): Promise<{ ok: boolean; purgedCount: number; attemptedCount: number }> {
+  const secret = (internalRpcSecret || '').trim();
+  if (!engineFetcher || typeof engineFetcher.fetch !== 'function' || !secret) {
+    return { ok: false, purgedCount: 0, attemptedCount: 0 };
+  }
+
+  try {
+    const res = await engineFetcher.fetch('https://internal.vz.gay/internal/v1/cache/purge', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-VZ-Internal-Secret': secret,
+        'X-VZ-Source-Service': 'vzbuilder',
+      },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      return { ok: false, purgedCount: 0, attemptedCount: 0 };
+    }
+    const data = (await res.json().catch(() => ({}))) as {
+      purgedCount?: number;
+      attemptedCount?: number;
+    };
+    return {
+      ok: true,
+      purgedCount: Number(data.purgedCount || 0),
+      attemptedCount: Number(data.attemptedCount || 0),
+    };
+  } catch {
+    return { ok: false, purgedCount: 0, attemptedCount: 0 };
   }
 }

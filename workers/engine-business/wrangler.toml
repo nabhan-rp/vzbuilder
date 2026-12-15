@@ -1,0 +1,55 @@
+#:schema ../../node_modules/wrangler/config-schema.json
+name = "vzbuilder-engine-business"
+main = "worker.ts"
+compatibility_date = "2026-03-01"
+compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public"]
+workers_dev = false
+preview_urls = false
+
+# Traffic enters via Service Binding (`VZ_BUILDER_ENGINE_BUSINESS`) from `vz-wildcard-proxy`
+# for `*.jajanan.online`, `demo.jajanan.online` proxy guard, apex redirect (`jajanan.online` -> `business.vz.gay`),
+# and Marketplace Custom Domains.
+
+[limits]
+cpu_ms = 30000
+
+[observability]
+enabled = true
+head_sampling_rate = 1
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+invocation_logs = true
+persist = true
+
+[vars]
+EDGE_CACHE_TTL_SECONDS = "30"
+
+# Least-privilege D1 bindings: ONLY Marketplace shard + Master Registry fallback
+[[d1_databases]]
+binding = "BUILDER_BUSINESS_DB"
+database_name = "vzbuilder-business-db"
+database_id = "70bf31d9-b450-4ffb-9ff2-2a5da350b5e3"
+
+[[d1_databases]]
+binding = "BUILDER_DB"
+database_name = "vzbuilder-db"
+database_id = "31edc659-3bc4-490b-ac77-13bb749e7fc8"
+
+[[kv_namespaces]]
+binding = "TENANT_ROUTING_KV"
+id = "83b1b43be8ad4ad08f784514e75d0179"
+
+# Hybrid SSR fallback to Control Plane (`vzbuilder`) on Edge Cache miss (100% UI/UX parity)
+[[services]]
+binding = "VZ_BUILDER"
+service = "vzbuilder"
+
+# Optional Phase 3 Service Binding slot for NurDB (`vznurdb`) internal API:
+# [[services]]
+# binding = "VZNURDB"
+# service = "vznurdb"
+
+# Required Secret (set via Cloudflare Dashboard or `npx wrangler secret put INTERNAL_RPC_SECRET -c workers/engine-business/wrangler.toml`):
+# - INTERNAL_RPC_SECRET (must match `vzbuilder` for `/internal/v1/cache/purge`)

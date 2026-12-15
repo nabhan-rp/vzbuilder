@@ -26,11 +26,14 @@ import {
   buildTenantRssXml,
   buildTenantSitemapXml,
   escapeXml,
+  resolveApexOrAliasRedirect,
+  resolveEngineServiceForHostname,
   resolveIncomingHost,
   sanitizeMediaImageUrl,
 } from '../lib/domainRules';
 import {
   buildCanonicalTenantCacheUrl,
+  dispatchRemoteEngineCachePurge,
   getDefaultEdgeCache,
   isTenantResponseEligibleForEdgeCache,
   prepareTenantEdgeCacheResponses,
@@ -91,6 +94,13 @@ interface WorkerEnv {
   COLLAB_ROOM_DO?: DurableObjectNamespaceLike;
   /** Service Binding to Akun VZ OIDC Worker (`vzaccounts`) for zero-latency JWKS & token verification */
   VZACCOUNTS?: FetcherLike;
+  /** Optional Service Bindings to the 3 dedicated Public Engine Workers + Media Gateway (5-Worker mode) */
+  VZ_BUILDER_ENGINE_STUDIO?: FetcherLike;
+  VZ_BUILDER_ENGINE_BLOG?: FetcherLike;
+  VZ_BUILDER_ENGINE_BUSINESS?: FetcherLike;
+  VZBUILDER_MEDIA?: FetcherLike;
+  /** Optional Phase 3 Service Binding to NurDB (`vznurdb`) internal API */
+  VZNURDB?: FetcherLike;
   VZ_ACCOUNTS_URL?: string;
   VZ_OIDC_CLIENT_ID?: string;
   VZ_OIDC_CLIENT_SECRET?: string;
@@ -118,8 +128,10 @@ interface ExecutionContextLike {
   waitUntil(promise: Promise<unknown>): void;
 }
 
-const DEMO_JAJANAN_HOST = 'demo.jajanan.online';
-const DEMO_JAJANAN_PAGES_ORIGIN = 'jajananonline.pages.dev';
+const PROTECTED_PAGES_HOSTS: Readonly<Record<string, string>> = {
+  'demo.jajanan.online': 'jajananonline.pages.dev',
+  'lovelogicai.kopi.pw': 'lovelogicai.pages.dev',
+};
 const TRUSTED_PROXY_ORIGINS = new Set(['vz-wildcard-proxy', 'wiyataxlms']);
 
 /**
@@ -163,17 +175,22 @@ function resolveEffectiveHostname(request: Request, url: URL): string {
 }
 
 /**
- * Preserves `demo.jajanan.online` (self-hosted code demo hosted on jajananonline.pages.dev)
- * even when `vzbuilder` owns `*.jajanan.online/*` directly.
+ * Preserves protected Cloudflare Pages subdomains (`demo.jajanan.online` -> `jajananonline.pages.dev`,
+ * `lovelogicai.kopi.pw` -> `lovelogicai.pages.dev`) even if traffic hits `vzbuilder` directly.
  */
-async function proxyDemoJajanan(request: Request, url: URL): Promise<Response> {
+async function proxyProtectedPagesHost(
+  request: Request,
+  url: URL,
+  publicHost: string,
+  pagesOriginHost: string
+): Promise<Response> {
   const targetUrl = new URL(url.toString());
-  targetUrl.hostname = DEMO_JAJANAN_PAGES_ORIGIN;
+  targetUrl.hostname = pagesOriginHost;
 
   const headers = new Headers(request.headers);
-  headers.set('X-Forwarded-Host', DEMO_JAJANAN_HOST);
-  headers.set('X-Original-Host', DEMO_JAJANAN_HOST);
-  headers.set('X-Proxy-Origin', 'vzbuilder-demo-guard');
+  headers.set('X-Forwarded-Host', publicHost);
+  headers.set('X-Original-Host', publicHost);
+  headers.set('X-Proxy-Origin', 'vzbuilder-pages-guard');
 
   const response = await fetch(targetUrl.toString(), {
     method: request.method,
@@ -184,8 +201,8 @@ async function proxyDemoJajanan(request: Request, url: URL): Promise<Response> {
 
   const newHeaders = new Headers(response.headers);
   const location = newHeaders.get('Location');
-  if (location && location.includes(DEMO_JAJANAN_PAGES_ORIGIN)) {
-    newHeaders.set('Location', location.replace(DEMO_JAJANAN_PAGES_ORIGIN, DEMO_JAJANAN_HOST));
+  if (location && location.includes(pagesOriginHost)) {
+    newHeaders.set('Location', location.replace(pagesOriginHost, publicHost));
   }
 
   return new Response(response.body, {
@@ -632,9 +649,24 @@ const worker = {
 
     const effectiveHost = resolveEffectiveHostname(request, url);
 
-    // 1. Protect `demo.jajanan.online` so the self-hosted demo on jajananonline.pages.dev stays live
-    if (effectiveHost === DEMO_JAJANAN_HOST) {
-      return proxyDemoJajanan(request, url);
+    // 0b. Canonical Apex & Portal Alias 301 Redirects (kaca.blog -> go-blog.vz.gay,
+    //     orgz.top / kopi.pw -> builder.vz.gay, jajanan.online -> business.vz.gay, etc.)
+    const apexRedirect = resolveApexOrAliasRedirect(effectiveHost, url.pathname, url.search);
+    if (apexRedirect) {
+      return new Response(null, {
+        status: 301,
+        headers: {
+          Location: apexRedirect.location,
+          'Cache-Control': 'public, max-age=3600',
+          'X-VZ-Redirect-Source': 'vzbuilder-apex-guard',
+        },
+      });
+    }
+
+    // 1. Protect dedicated Cloudflare Pages subdomains (`demo.jajanan.online`, `lovelogicai.kopi.pw`)
+    const protectedPagesOrigin = PROTECTED_PAGES_HOSTS[effectiveHost];
+    if (protectedPagesOrigin) {
+      return proxyProtectedPagesHost(request, url, effectiveHost, protectedPagesOrigin);
     }
 
     const resolved = resolveIncomingHost(effectiveHost);
@@ -1043,12 +1075,22 @@ const worker = {
                   )
                   .run();
 
-                await purgeTenantEdgeCache({
-                  hostname: siteHostname,
-                  customDomains: [],
-                  pages: [],
-                  posts: [{ slug: slug || jobId } as SiteProject['posts'][number]],
-                }).catch(() => {});
+                await Promise.all([
+                  purgeTenantEdgeCache({
+                    hostname: siteHostname,
+                    customDomains: [],
+                    pages: [],
+                    posts: [{ slug: slug || jobId } as SiteProject['posts'][number]],
+                  }).catch(() => {}),
+                  dispatchRemoteEngineCachePurge(
+                    env.VZ_BUILDER_ENGINE_BLOG,
+                    env.INTERNAL_RPC_SECRET,
+                    {
+                      hostname: siteHostname,
+                      posts: [{ slug: slug || jobId }],
+                    }
+                  ).catch(() => {}),
+                ]);
               }
             } catch {
               // Non-fatal per shard
@@ -1106,16 +1148,33 @@ const worker = {
                   await env.TENANT_ROUTING_KV.delete(`site_claimed:${s.hostname}`);
                   for (const cd of parsedCustomDomains ?? []) {
                     if (cd?.hostname) {
-                      await env.TENANT_ROUTING_KV.delete(`custom_domain:${cd.hostname.toLowerCase()}`);
+                      const cdHost = cd.hostname.toLowerCase();
+                      await env.TENANT_ROUTING_KV.delete(`custom_domain:${cdHost}`);
+                      await env.TENANT_ROUTING_KV.delete(`custom_domain_service:${cdHost}`);
                     }
                   }
                 }
-                await purgeTenantEdgeCache({
-                  hostname: s.hostname,
-                  customDomains: parsedCustomDomains,
-                  pages: [],
-                  posts: [],
-                }).catch(() => {});
+                const expiredSvc = resolveEngineServiceForHostname(s.hostname);
+                const targetEngine =
+                  expiredSvc === 'blog'
+                    ? env.VZ_BUILDER_ENGINE_BLOG
+                    : expiredSvc === 'business'
+                      ? env.VZ_BUILDER_ENGINE_BUSINESS
+                      : env.VZ_BUILDER_ENGINE_STUDIO;
+                await Promise.all([
+                  purgeTenantEdgeCache({
+                    hostname: s.hostname,
+                    customDomains: parsedCustomDomains,
+                    pages: [],
+                    posts: [],
+                  }).catch(() => {}),
+                  dispatchRemoteEngineCachePurge(targetEngine, env.INTERNAL_RPC_SECRET, {
+                    hostname: s.hostname,
+                    customDomains: (parsedCustomDomains ?? []).map((cd) => ({
+                      hostname: cd.hostname,
+                    })),
+                  }).catch(() => {}),
+                ]);
               }
             } catch {
               // Non-fatal per shard

@@ -633,6 +633,75 @@ export function resolveIncomingHost(rawHost: string): ResolvedHostRoute {
   };
 }
 
+/**
+ * Canonical apex & alias redirects matching vz-wildcard-proxy behavior:
+ * - Root/apex domains (`kaca.blog`, `orgz.top`, `kopi.pw`, `jajanan.online` + `www.*`)
+ *   and portal aliases (`goblog.vz.gay`, `blog.vz.gay`, etc.) permanently redirect (301)
+ *   to their corresponding builder studio portal (`go-blog.vz.gay`, `builder.vz.gay`, `business.vz.gay`).
+ * - Tenant subdomains (e.g. `catatan.kaca.blog`, `demo.jajanan.online`) NEVER match here.
+ */
+export const APEX_AND_ALIAS_REDIRECT_TARGETS: Readonly<Record<string, PortalHost>> = {
+  // Go-Blog apex & aliases -> go-blog.vz.gay
+  'kaca.blog': 'go-blog.vz.gay',
+  'www.kaca.blog': 'go-blog.vz.gay',
+  'goblog.vz.gay': 'go-blog.vz.gay',
+  'blog.vz.gay': 'go-blog.vz.gay',
+  // VZ Web Builder Personal apex & aliases -> builder.vz.gay
+  'orgz.top': 'builder.vz.gay',
+  'www.orgz.top': 'builder.vz.gay',
+  'kopi.pw': 'builder.vz.gay',
+  'www.kopi.pw': 'builder.vz.gay',
+  'webbuilder.vz.gay': 'builder.vz.gay',
+  'sites.vz.gay': 'builder.vz.gay',
+  // VZ Business Marketplace apex & aliases -> business.vz.gay
+  'jajanan.online': 'business.vz.gay',
+  'www.jajanan.online': 'business.vz.gay',
+  'biz.vz.gay': 'business.vz.gay',
+  'marketplace.vz.gay': 'business.vz.gay',
+  'store.vz.gay': 'business.vz.gay',
+};
+
+export interface ApexOrAliasRedirectResult {
+  targetHost: PortalHost;
+  location: string;
+  status: 301;
+}
+
+export function resolveApexOrAliasRedirect(
+  rawHost: string,
+  pathname = '/',
+  search = ''
+): ApexOrAliasRedirectResult | null {
+  const host = rawHost.toLowerCase().trim().split(':')[0];
+  if (!host) return null;
+  const targetHost = APEX_AND_ALIAS_REDIRECT_TARGETS[host];
+  if (!targetHost) return null;
+  const safePath = pathname.startsWith('/') ? pathname : `/${pathname}`;
+  const safeSearch = search && !search.startsWith('?') ? `?${search}` : search;
+  return {
+    targetHost,
+    location: `https://${targetHost}${safePath}${safeSearch}`,
+    status: 301,
+  };
+}
+
+/**
+ * Classifies a tenant hostname (wildcard subdomain or explicit service tag) into
+ * its owning Engine Worker service cluster (`builder` | `blog` | `business`).
+ */
+export function resolveEngineServiceForHostname(
+  hostname: string,
+  explicitService?: ServiceType | null
+): ServiceType {
+  if (explicitService === 'blog' || explicitService === 'business' || explicitService === 'builder') {
+    return explicitService;
+  }
+  const clean = hostname.toLowerCase().trim().split(':')[0];
+  if (clean.endsWith('.kaca.blog') || clean === 'kaca.blog') return 'blog';
+  if (clean.endsWith('.jajanan.online') || clean === 'jajanan.online') return 'business';
+  return 'builder';
+}
+
 export type PortalNavigationAction =
   | { mode: 'redirect'; href: string; host: PortalHost }
   | { mode: 'local_switch'; host: PortalHost };
