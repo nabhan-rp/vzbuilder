@@ -718,6 +718,7 @@ export function createTenantEngineWorker(
               method: request.method,
               headers: hopHeaders,
               body: request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body,
+              redirect: 'manual',
             })
           );
         }
@@ -816,7 +817,11 @@ export function createTenantEngineWorker(
         const iconHeaders = new Headers(request.headers);
         iconHeaders.set('Host', 'builder.vz.gay');
         const iconRes = await env.VZ_BUILDER.fetch(
-          new Request(iconUrl.toString(), { method: 'GET', headers: iconHeaders })
+          new Request(iconUrl.toString(), {
+            method: 'GET',
+            headers: iconHeaders,
+            redirect: 'manual',
+          })
         );
         return finalizePublicResponse(iconRes);
       }
@@ -841,11 +846,14 @@ export function createTenantEngineWorker(
         passHeaders.set('Host', 'builder.vz.gay');
         passHeaders.set('X-VZ-Tenant-Host', tenantHostname);
         passHeaders.set('X-Proxy-Origin', profile.workerName);
+        // CRITICAL: `redirect: 'manual'` ensures 302 R2 CDN redirects from `/api/media/*`
+        // are returned directly to the browser instead of being auto-followed back into `VZ_BUILDER`.
         return env.VZ_BUILDER.fetch(
           new Request(passUrl.toString(), {
             method: request.method,
             headers: passHeaders,
             body: request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body,
+            redirect: 'manual',
           })
         );
       }
@@ -925,6 +933,7 @@ export function createTenantEngineWorker(
               method: request.method,
               headers: safeHeaders,
               body: request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body,
+              redirect: 'manual',
             })
           );
 
@@ -947,7 +956,7 @@ export function createTenantEngineWorker(
               });
             }
 
-            if (edgeSite && ssrResponse.status >= 200 && ssrResponse.status < 400) {
+            if (edgeSite && ssrResponse.status >= 200 && ssrResponse.status < 300) {
               responseHeaders.delete('x-robots-tag');
               responseHeaders.set('X-VZ-Tenant-Status', 'active');
               responseHeaders.set('X-VZ-Render-Mode', 'hybrid-opennext');

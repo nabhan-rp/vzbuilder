@@ -646,6 +646,7 @@ const worker = {
           method: request.method,
           headers: internalHeaders,
           body: request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body,
+          redirect: 'manual',
         }),
         env,
         ctx
@@ -760,7 +761,11 @@ const worker = {
         const iconHeaders = new Headers(request.headers);
         iconHeaders.set('Host', 'builder.vz.gay');
         const iconRes = await openNextWorker.fetch(
-          new Request(iconUrl.toString(), { method: 'GET', headers: iconHeaders }),
+          new Request(iconUrl.toString(), {
+            method: 'GET',
+            headers: iconHeaders,
+            redirect: 'manual',
+          }),
           env,
           ctx
         );
@@ -786,6 +791,7 @@ const worker = {
             method: request.method,
             headers: passHeaders,
             body: request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body,
+            redirect: 'manual',
           }),
           env,
           ctx
@@ -879,6 +885,7 @@ const worker = {
         method: request.method,
         headers: safeHeaders,
         body: request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body,
+        redirect: 'manual',
       });
 
       try {

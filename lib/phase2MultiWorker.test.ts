@@ -426,6 +426,39 @@ test('3 Engine Workers enforce per-service Edge Cache TTLs (120/60/30), Hybrid S
   const robotsTxt = await robotsRes.text();
   assert.match(robotsTxt, /Disallow: \/api\/media\//);
   assert.match(robotsTxt, /Disallow: \/internal\//);
+
+  // 10. Public /api/media/* pass-through MUST use `redirect: 'manual'` so 302 R2 CDN redirects
+  //     are returned verbatim to the browser instead of auto-following into VZ_BUILDER (404)
+  let capturedMediaReq: Request | null = null;
+  const mediaEnv: TenantEngineEnv = {
+    ...env,
+    VZ_BUILDER: {
+      async fetch(input) {
+        capturedMediaReq = input instanceof Request ? input : new Request(input);
+        return new Response(null, {
+          status: 302,
+          headers: {
+            Location: 'https://builder.vz.cdn.jajanserver.biz.id/public/med_demo_123',
+            'X-VZ-Media-Delivery': 'r2-cdn',
+            'Cache-Control': 'public, max-age=300',
+          },
+        });
+      },
+    },
+  };
+  const mediaRes = await studioWorker.fetch(
+    new Request('https://kopi.orgz.top/api/media/med_demo_123'),
+    mediaEnv,
+    fallbackCollector.ctx
+  );
+  assert.equal(mediaRes.status, 302);
+  assert.equal(
+    mediaRes.headers.get('location'),
+    'https://builder.vz.cdn.jajanserver.biz.id/public/med_demo_123'
+  );
+  assert.equal(mediaRes.headers.get('x-vz-media-delivery'), 'r2-cdn');
+  assert.ok(capturedMediaReq, 'VZ_BUILDER.fetch should receive the forwarded Request');
+  assert.equal((capturedMediaReq as Request).redirect, 'manual');
 });
 
 test('Headless vzbuilder-media Gateway enforces auth, zero-buffer R2 stream, mirror sync, anti-SSRF, SVG sanitize & private import dedup', async () => {

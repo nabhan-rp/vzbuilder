@@ -211,7 +211,7 @@ function buildForwardedRequest(request, originalHost) {
   headers.set("X-Forwarded-Host", originalHost);
   headers.set("X-Original-Host", originalHost);
   headers.set("X-Proxy-Origin", "vz-wildcard-proxy");
-  return new Request(request, { headers });
+  return new Request(request, { headers, redirect: "manual" });
 }
 
 function pickEngineBinding(env, service) {
