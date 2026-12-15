@@ -133,6 +133,11 @@ const PROTECTED_PAGES_HOSTS: Readonly<Record<string, string>> = {
   'lovelogicai.kopi.pw': 'lovelogicai.pages.dev',
 };
 const TRUSTED_PROXY_ORIGINS = new Set(['vz-wildcard-proxy', 'wiyataxlms']);
+const ENGINE_WORKER_ORIGINS = new Set([
+  'vzbuilder-engine-studio',
+  'vzbuilder-engine-blog',
+  'vzbuilder-engine-business',
+]);
 
 /**
  * Safely determines the effective hostname for routing.
@@ -985,8 +990,19 @@ const worker = {
     const portalRequest = new Request(request, { headers: portalHeaders });
     const response = await openNextWorker.fetch(portalRequest, env, ctx);
 
-    // Strictly enforce anti-SEO & anti-AI-crawler indexing on shared editor routes (`/edit/*`) and portal preview routes (`/preview/*`)
-    if (url.pathname.startsWith('/edit/') || url.pathname.startsWith('/preview/')) {
+    // Strictly enforce anti-SEO & anti-AI-crawler indexing on shared editor routes (`/edit/*`)
+    // and direct portal preview routes (`/preview/*`), except when invoked internally via
+    // Service Binding by one of the 3 Public Engine Workers to render a live public tenant site.
+    const proxyOrigin = (request.headers.get('X-Proxy-Origin') || '').trim();
+    const isInternalEngineSsr =
+      url.pathname.startsWith('/preview/') &&
+      ENGINE_WORKER_ORIGINS.has(proxyOrigin) &&
+      Boolean((request.headers.get('X-VZ-Tenant-Host') || '').trim());
+
+    if (
+      !isInternalEngineSsr &&
+      (url.pathname.startsWith('/edit/') || url.pathname.startsWith('/preview/'))
+    ) {
       const noIndexHeaders = new Headers(response.headers);
       noIndexHeaders.set('X-Robots-Tag', NON_PUBLIC_ROBOTS_HEADER);
       return new Response(response.body, {

@@ -948,6 +948,7 @@ export function createTenantEngineWorker(
             }
 
             if (edgeSite && ssrResponse.status >= 200 && ssrResponse.status < 400) {
+              responseHeaders.delete('x-robots-tag');
               responseHeaders.set('X-VZ-Tenant-Status', 'active');
               responseHeaders.set('X-VZ-Render-Mode', 'hybrid-opennext');
               responseHeaders.set('Cache-Control', 'public, max-age=0, must-revalidate');

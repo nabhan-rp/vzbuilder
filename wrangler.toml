@@ -18,29 +18,27 @@ service = "vzbuilder"
 binding = "VZACCOUNTS"
 service = "vzaccounts"
 
-# === BEGIN 5-WORKER MONOREPO SERVICE BINDINGS (Zero-Downtime Activation) ===
-# Deploy the 4 lightweight sibling Workers first (`npm run cf:deploy:engines` & `npm run cf:deploy:media`
-# or via Cloudflare Workers Builds), then uncomment these 4 bindings so `vzbuilder` automatically
-# dispatches targeted Edge Cache purges & offloads R2 binary media operations via Service Bindings.
-# Until uncommented, `vzbuilder` remains 100% self-sufficient with zero downtime.
-#
-# [[services]]
-# binding = "VZ_BUILDER_ENGINE_STUDIO"
-# service = "vzbuilder-engine-studio"
-#
-# [[services]]
-# binding = "VZ_BUILDER_ENGINE_BLOG"
-# service = "vzbuilder-engine-blog"
-#
-# [[services]]
-# binding = "VZ_BUILDER_ENGINE_BUSINESS"
-# service = "vzbuilder-engine-business"
-#
-# [[services]]
-# binding = "VZBUILDER_MEDIA"
-# service = "vzbuilder-media"
-#
-# Optional Phase 3 Service Binding to NurDB (`vznurdb`) internal API:
+# === BEGIN 5-WORKER MONOREPO SERVICE BINDINGS (Zero-Downtime Active) ===
+# All 4 sibling Workers are deployed and share `INTERNAL_RPC_SECRET`, so `vzbuilder`
+# dispatches targeted Edge Cache purges & offloads R2 binary media operations via Service Bindings
+# (with automatic direct-R2 fallback if any sibling gateway call is ever unreachable).
+[[services]]
+binding = "VZ_BUILDER_ENGINE_STUDIO"
+service = "vzbuilder-engine-studio"
+
+[[services]]
+binding = "VZ_BUILDER_ENGINE_BLOG"
+service = "vzbuilder-engine-blog"
+
+[[services]]
+binding = "VZ_BUILDER_ENGINE_BUSINESS"
+service = "vzbuilder-engine-business"
+
+[[services]]
+binding = "VZBUILDER_MEDIA"
+service = "vzbuilder-media"
+
+# Optional Phase 3 Service Binding to NurDB (`vznurdb`) internal API (keep commented until Phase 3):
 # [[services]]
 # binding = "VZNURDB"
 # service = "vznurdb"

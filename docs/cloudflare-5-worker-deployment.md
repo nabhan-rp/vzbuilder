@@ -20,13 +20,13 @@ Dokumen ini menjelaskan urutan deploy **1-kali setup** untuk arsitektur **Tahap 
 
 ## 2. Pengaturan Cloudflare Workers Builds (Git Integration & Watch Paths)
 
-Hubungkan repositori Git yang sama ke **5 proyek Workers** di Cloudflare Dashboard (**Workers & Pages → Create → Connect to Git**). Gunakan **Build Watch Paths** agar setiap `git push` hanya membangun Worker yang file-nya benar-benar berubah:
+Hubungkan repositori Git yang sama ke **5 proyek Workers** di Cloudflare Dashboard (**Workers & Pages → Create → Connect to Git**). Gunakan **Build Watch Paths** (selalu dihitung dari **root repository Git**, bukan dari `Root directory` sub-worker, dan mendukung sintaks glob `**` seperti bawaan UI `node_modules/**`) agar setiap `git push` hanya membangun Worker yang file-nya benar-benar berubah:
 
 ### A. Worker `vzbuilder` (Control Plane — sudah ada)
 - **Root directory**: `/`
 - **Build command**: `npm run cf:build`
 - **Deploy command**: `npx wrangler deploy`
-- **Watch Paths**:
+- **Watch Paths (Include)**:
   - `app/**`
   - `components/**`
   - `lib/**`
@@ -39,8 +39,8 @@ Hubungkan repositori Git yang sama ke **5 proyek Workers** di Cloudflare Dashboa
 ### B. Worker `vzbuilder-engine-studio`
 - **Root directory**: `/workers/engine-studio` *(wajib agar Cloudflare membaca `workers/engine-studio/wrangler.toml`, bukan `wrangler.toml` di root)*
 - **Build command**: *(kosongkan / tidak perlu build Next.js)*
-- **Deploy command**: `npx wrangler deploy`
-- **Watch Paths**:
+- **Deploy command**: `npx wrangler deploy` *(JANGAN tambahkan `-c workers/...` karena sudah masuk ke Root directory)*
+- **Watch Paths (Include — relatif dari root repo Git)**:
   - `workers/engine-studio/**`
   - `workers/shared/**`
   - `lib/domainRules.ts`
@@ -55,7 +55,7 @@ Hubungkan repositori Git yang sama ke **5 proyek Workers** di Cloudflare Dashboa
 - **Root directory**: `/workers/engine-blog`
 - **Build command**: *(kosongkan)*
 - **Deploy command**: `npx wrangler deploy`
-- **Watch Paths**:
+- **Watch Paths (Include — relatif dari root repo Git)**:
   - `workers/engine-blog/**`
   - `workers/shared/**`
   - `lib/domainRules.ts`
@@ -70,7 +70,7 @@ Hubungkan repositori Git yang sama ke **5 proyek Workers** di Cloudflare Dashboa
 - **Root directory**: `/workers/engine-business`
 - **Build command**: *(kosongkan)*
 - **Deploy command**: `npx wrangler deploy`
-- **Watch Paths**:
+- **Watch Paths (Include — relatif dari root repo Git)**:
   - `workers/engine-business/**`
   - `workers/shared/**`
   - `lib/domainRules.ts`
@@ -85,7 +85,7 @@ Hubungkan repositori Git yang sama ke **5 proyek Workers** di Cloudflare Dashboa
 - **Root directory**: `/workers/media-gateway`
 - **Build command**: *(kosongkan)*
 - **Deploy command**: `npx wrangler deploy`
-- **Watch Paths**:
+- **Watch Paths (Include — relatif dari root repo Git)**:
   - `workers/media-gateway/**`
   - `lib/mediaBinaryValidation.ts`
   - `lib/mediaDeliverySecurity.ts`

@@ -297,6 +297,7 @@ test('3 Engine Workers enforce per-service Edge Cache TTLs (120/60/30), Hybrid S
           headers: {
             'Content-Type': 'text/html; charset=utf-8',
             'X-VZ-Tenant-Status': 'active',
+            'X-Robots-Tag': NON_PUBLIC_ROBOTS_HEADER,
           },
         });
       },
@@ -323,7 +324,7 @@ test('3 Engine Workers enforce per-service Edge Cache TTLs (120/60/30), Hybrid S
   assert.equal(apexRes.status, 301);
   assert.equal(apexRes.headers.get('location'), 'https://builder.vz.gay/promo?x=1');
 
-  // 2. Hybrid SSR cache MISS -> puts into Edge Cache with 120s TTL
+  // 2. Hybrid SSR cache MISS -> puts into Edge Cache with 120s TTL and strips portal noindex header
   const c1 = createWaitUntilCollector();
   const res1 = await studioWorker.fetch(new Request('https://kopi.orgz.top/'), env, c1.ctx);
   await c1.flush();
@@ -331,6 +332,7 @@ test('3 Engine Workers enforce per-service Edge Cache TTLs (120/60/30), Hybrid S
   assert.equal(res1.headers.get('x-vz-edge-cache'), 'MISS');
   assert.equal(res1.headers.get('x-vz-render-mode'), 'hybrid-opennext');
   assert.equal(res1.headers.get('x-vz-engine'), 'vzbuilder-engine-studio');
+  assert.equal(res1.headers.get('x-robots-tag'), null);
   assert.equal(ssrCalls, 1);
 
   const cachedObj = cache.store.get('https://kopi.orgz.top/');
